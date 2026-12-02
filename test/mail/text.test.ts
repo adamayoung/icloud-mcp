@@ -1,0 +1,42 @@
+import { describe, expect, it } from 'vitest';
+import { htmlToPlainText, tidy, truncate } from '../../src/tools/mail/text.js';
+
+describe('htmlToPlainText', () => {
+  it('keeps text and links, drops images, styles and scripts', () => {
+    const text = htmlToPlainText(
+      '<html><head><style>p{color:red}</style><script>x()</script></head><body>' +
+        '<h1>Hello</h1><p>See <a href="https://example.com/a">the docs</a>.</p>' +
+        '<img src="cid:logo"><p>Bye</p></body></html>',
+    );
+    expect(text).toContain('Hello');
+    expect(text).toContain('the docs [https://example.com/a]');
+    expect(text).toContain('Bye');
+    expect(text).not.toMatch(/color|x\(\)|cid:/);
+  });
+
+  it('does not repeat a link whose text is the URL', () => {
+    expect(htmlToPlainText('<a href="https://a.example/">https://a.example/</a>')).toBe(
+      'https://a.example/',
+    );
+  });
+});
+
+describe('tidy', () => {
+  it('normalises newlines and collapses blank runs', () => {
+    expect(tidy('a  \r\n\r\n\r\n\r\nb\r  c\n')).toBe('a\n\nb\n  c');
+  });
+});
+
+describe('truncate', () => {
+  it('leaves short text alone', () => {
+    expect(truncate('abc', 5)).toEqual({ text: 'abc', truncated: false });
+  });
+
+  it('cuts long text', () => {
+    expect(truncate('abcdef', 4)).toEqual({ text: 'abcd', truncated: true });
+  });
+
+  it('does not split a surrogate pair', () => {
+    expect(truncate('ab😀c', 3)).toEqual({ text: 'ab', truncated: true });
+  });
+});
