@@ -79,7 +79,7 @@ Add a row to the tool table for the area in `README.md`, and any new behaviour n
 npm run format && npm run check
 ```
 
-All of it must pass: GitHub Actions doesn't run on PRs here. If you can reach iCloud (usually
+All of it must pass before you push (CI runs the same checks on Node 22 and 24). If you can reach iCloud (usually
 only on Adam's Mac, not a cloud session), also run the `icloud-smoke-test` skill with
 `npm run smoke -- <tool> '<json args>'`. In the PR, list the new tool, say `npm run check` passed,
 and say whether it was smoke-tested against real iCloud.

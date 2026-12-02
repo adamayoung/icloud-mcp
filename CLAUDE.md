@@ -16,8 +16,8 @@ npm run build        # tsc -> dist/ (src only)
 npm run smoke        # real-iCloud smoke test against a running server, see .claude/skills
 ```
 
-GitHub Actions does not run on PRs in this repo, so `npm run check` passing locally is the only
-signal. Say in the PR that you ran it.
+CI (`.github/workflows/ci.yml`) runs the same steps plus `npm run build` on Node 22 and 24 for
+every PR. Run `npm run check` locally before pushing anyway, and say in the PR that you ran it.
 
 ## Non-negotiable rules
 
