@@ -77,9 +77,9 @@ scripts/smoke.ts             manual smoke test against real iCloud (not part of 
 - A tool area is a `ToolModule` created by a factory that takes its upstream dependency, so tests
   can inject a fake: `createMailTools(connect: ImapConnector)`, `createCalendarTools({ fetch })`.
   The default export (`mailTools`, `calendarTools`) is listed in `src/tools/index.ts`.
-- `register(server, context)` runs once per request and calls `server.registerTool(name, config,
-handler)` with `config = { title, description, inputSchema, annotations }`. `inputSchema` is a raw zod shape
-  with `.describe()` on every field; bound sizes (`.max()`) and give defaults.
+- `register(server, context)` runs once per request and calls `server.registerTool` with a name,
+  a config (`title`, `description`, `inputSchema`, `annotations`) and a handler. `inputSchema` is
+  a raw zod shape with `.describe()` on every field; bound sizes (`.max()`) and give defaults.
 - Tool names are `<area>_<verb>_<noun>` in snake case (`mail_search_messages`,
   `calendar_get_event`).
 - Keep the upstream logic in plain functions (`operations.ts`, `caldav.ts`, `events.ts`) and the
