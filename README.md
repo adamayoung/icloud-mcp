@@ -116,6 +116,29 @@ The server can't check an app-specific password itself; only iCloud can. So:
   `Host` header on `/mcp`.
 - **Small bodies.** JSON bodies over 1 MB are refused, and only after auth succeeds.
 
+## Calendar tools
+
+Read-only, over CalDAV at `caldav.icloud.com`. The calendar home is discovered on each call through
+the principal, so nothing about the account is cached between requests.
+
+| Tool                      | What it returns                                                                         |
+| ------------------------- | --------------------------------------------------------------------------------------- |
+| `calendar_list_calendars` | Calendars that hold events: `id`, name, description, colour, time zone, read-only flag  |
+| `calendar_list_events`    | Occurrences overlapping `start`..`end` (up to 366 days), across all or chosen calendars |
+| `calendar_get_event`      | One event in full (description, organizer, attendees, RRULE, alarms count, ...)         |
+
+- **Recurring events are expanded** client-side with [ical.js](https://github.com/kewisch/ical.js),
+  honouring `RRULE`, `RDATE`, `EXDATE` and moved or edited occurrences. Each occurrence carries a
+  `recurrenceId` that `calendar_get_event` accepts.
+- **Times** are ISO 8601 with an offset, shown in the event's own zone, or in `timeZone` if given.
+  All-day events use plain dates with an exclusive end, like iCalendar. Floating times (no zone)
+  are returned without an offset. Dates and times without an offset in arguments are read in
+  `timeZone` (default UTC).
+- **Ids** are `calendarId` (the collection name, e.g. `home`) and `calendarId/resource.ics` for
+  events. They are resolved inside the caller's own calendar home and nowhere else.
+- **Credentials only go to `*.icloud.com` over HTTPS.** Redirects are followed by hand and each hop
+  is checked, and a CalDAV `401` counts towards the failed-auth rate limit.
+
 ## Project layout
 
 ```

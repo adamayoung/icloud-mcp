@@ -1,0 +1,119 @@
+const NEW_YORK = `BEGIN:VTIMEZONE
+TZID:America/New_York
+BEGIN:DAYLIGHT
+TZOFFSETFROM:-0500
+TZOFFSETTO:-0400
+DTSTART:20070311T020000
+RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=2SU
+TZNAME:EDT
+END:DAYLIGHT
+BEGIN:STANDARD
+TZOFFSETFROM:-0400
+TZOFFSETTO:-0500
+DTSTART:20071104T020000
+RRULE:FREQ=YEARLY;BYMONTH=11;BYDAY=1SU
+TZNAME:EST
+END:STANDARD
+END:VTIMEZONE`;
+
+const wrap = (...parts: string[]) =>
+  ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Apple Inc.//iCloud//EN', ...parts, 'END:VCALENDAR']
+    .join('\n')
+    .replace(/\n/g, '\r\n');
+
+/** A one-off meeting in New York time with a VTIMEZONE, attendees and an alarm. */
+export const singleEvent = wrap(
+  NEW_YORK,
+  `BEGIN:VEVENT
+UID:single-1
+DTSTAMP:20261101T120000Z
+CREATED:20261101T120000Z
+LAST-MODIFIED:20261102T080000Z
+DTSTART;TZID=America/New_York:20261203T090000
+DTEND;TZID=America/New_York:20261203T100000
+SUMMARY:Design review
+LOCATION:Room 4
+DESCRIPTION:Bring the mocks.\\nAnd coffee.
+URL:https://example.com/meet
+STATUS:CONFIRMED
+CATEGORIES:Work,Design
+ORGANIZER;CN=Jo Bloggs:mailto:jo@example.com
+ATTENDEE;CN=Adam;PARTSTAT=ACCEPTED;ROLE=REQ-PARTICIPANT:mailto:adam@example.com
+ATTENDEE;PARTSTAT=NEEDS-ACTION;ROLE=OPT-PARTICIPANT:mailto:sam@example.com
+BEGIN:VALARM
+ACTION:DISPLAY
+TRIGGER:-PT15M
+DESCRIPTION:Reminder
+END:VALARM
+END:VEVENT`,
+);
+
+/** An all-day event spanning two days (DTEND exclusive). */
+export const allDayEvent = wrap(`BEGIN:VEVENT
+UID:allday-1
+DTSTAMP:20261101T120000Z
+DTSTART;VALUE=DATE:20261205
+DTEND;VALUE=DATE:20261207
+SUMMARY:Weekend away
+TRANSP:TRANSPARENT
+END:VEVENT`);
+
+/**
+ * Weekly standup on Mondays 09:30 London time from 2 Nov 2026, with 16 Nov cancelled (EXDATE)
+ * and 23 Nov moved to 11:00 with a new title. The TZID has no VTIMEZONE in the file.
+ */
+export const weeklyEvent = wrap(
+  `BEGIN:VEVENT
+UID:weekly-1
+DTSTAMP:20261101T120000Z
+DTSTART;TZID=Europe/London:20261102T093000
+DTEND;TZID=Europe/London:20261102T100000
+RRULE:FREQ=WEEKLY;BYDAY=MO;COUNT=10
+EXDATE;TZID=Europe/London:20261116T093000
+SUMMARY:Standup
+END:VEVENT`,
+  `BEGIN:VEVENT
+UID:weekly-1
+DTSTAMP:20261101T120000Z
+RECURRENCE-ID;TZID=Europe/London:20261123T093000
+DTSTART;TZID=Europe/London:20261123T110000
+DTEND;TZID=Europe/London:20261123T113000
+SUMMARY:Standup (moved)
+END:VEVENT`,
+);
+
+/** A daily all-day series that started long ago, to exercise the recurrence walk. */
+export const oldDailyEvent = wrap(`BEGIN:VEVENT
+UID:daily-1
+DTSTAMP:20000101T000000Z
+DTSTART;VALUE=DATE:20000101
+RRULE:FREQ=DAILY
+SUMMARY:Take vitamins
+END:VEVENT`);
+
+/** A floating time (no zone) and a UTC event. */
+export const floatingEvent = wrap(`BEGIN:VEVENT
+UID:floating-1
+DTSTAMP:20261101T120000Z
+DTSTART:20261203T080000
+DTEND:20261203T083000
+SUMMARY:Gym
+END:VEVENT`);
+
+export const utcEvent = wrap(`BEGIN:VEVENT
+UID:utc-1
+DTSTAMP:20261101T120000Z
+DTSTART:20261203T140000Z
+DURATION:PT45M
+SUMMARY:Call with Tokyo
+END:VEVENT`);
+
+/** An invitation to one occurrence of someone else's series: an override with no master. */
+export const orphanOccurrence = wrap(`BEGIN:VEVENT
+UID:orphan-1
+DTSTAMP:20261101T120000Z
+RECURRENCE-ID:20261204T150000Z
+DTSTART:20261204T160000Z
+DTEND:20261204T170000Z
+SUMMARY:Quarterly sync
+END:VEVENT`);
