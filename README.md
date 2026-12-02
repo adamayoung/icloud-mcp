@@ -139,6 +139,21 @@ the principal, so nothing about the account is cached between requests.
 - **Credentials only go to `*.icloud.com` over HTTPS.** Redirects are followed by hand and each hop
   is checked, and a CalDAV `401` counts towards the failed-auth rate limit.
 
+## Mail tools
+
+All mail tools open a fresh IMAP connection to `imap.mail.me.com:993` with the request's
+credentials and log out before returning. Every folder is opened with `EXAMINE` and bodies are
+fetched with `BODY.PEEK`, so nothing is ever marked as read, moved or changed.
+
+| Tool                   | What it does                                                                                                                                                                                            |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `mail_list_folders`    | Every folder with its path, special use (Inbox, Sent, Drafts, Trash, Junk, Archive) and total/unread counts.                                                                                            |
+| `mail_search_messages` | Newest-first message list for one folder (default `INBOX`), filtered by `since`/`before` day, `from`, `to`, `subject`, `text`, unread, flagged. Paged with `limit` (max 100) and `offset`/`nextOffset`. |
+| `mail_read_message`    | Headers, body as plain text (HTML-only mail converted to text, truncated at `maxBodyChars`) and attachment metadata, by `folder` + `uid`.                                                               |
+| `mail_get_attachments` | Attachment metadata only (filename, MIME type, size, part number). Contents are never downloaded.                                                                                                       |
+
+Messages are addressed by `folder` + `uid` as returned by `mail_search_messages`.
+
 ## Project layout
 
 ```

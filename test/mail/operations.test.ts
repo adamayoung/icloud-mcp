@@ -1,0 +1,349 @@
+import type { ListResponse } from 'imapflow';
+import { describe, expect, it } from 'vitest';
+import {
+  listAttachments,
+  listFolders,
+  NotFoundError,
+  readMessage,
+  searchMessages,
+  toSearchQuery,
+  type SearchCriteria,
+} from '../../src/tools/mail/operations.js';
+import { createFakeSession, message } from './fakeSession.js';
+
+const folderEntry = (path: string, extra: Partial<ListResponse> = {}): ListResponse => ({
+  path,
+  pathAsListed: path,
+  name: path.split('/').pop() ?? path,
+  delimiter: '/',
+  parent: [],
+  parentPath: '',
+  flags: new Set(),
+  listed: true,
+  subscribed: true,
+  ...extra,
+});
+
+const criteria = (overrides: Partial<SearchCriteria> = {}): SearchCriteria => ({
+  folder: 'INBOX',
+  limit: 25,
+  offset: 0,
+  ...overrides,
+});
+
+describe('listFolders', () => {
+  it('maps folders with counts, special use and selectability, sorted by path', async () => {
+    const { session } = createFakeSession({}, [
+      folderEntry('Sent Messages', {
+        specialUse: '\\Sent',
+        status: { path: 'Sent Messages', messages: 10, unseen: 0 },
+      }),
+      folderEntry('INBOX', {
+        specialUse: '\\Inbox',
+        status: { path: 'INBOX', messages: 42, unseen: 3 },
+      }),
+      folderEntry('Archive', { flags: new Set(['\\Noselect']) }),
+    ]);
+
+    const folders = await listFolders(session);
+
+    expect(session.list).toHaveBeenCalledWith({ statusQuery: { messages: true, unseen: true } });
+    expect(folders.map((f) => f.path)).toEqual(['Archive', 'INBOX', 'Sent Messages']);
+    expect(folders[1]).toEqual({
+      path: 'INBOX',
+      name: 'INBOX',
+      delimiter: '/',
+      specialUse: '\\Inbox',
+      subscribed: true,
+      selectable: true,
+      messages: 42,
+      unseen: 3,
+    });
+    expect(folders[0]).toMatchObject({ selectable: false, messages: null, unseen: null });
+  });
+});
+
+describe('toSearchQuery', () => {
+  it('lists everything when there are no filters', () => {
+    expect(toSearchQuery(criteria())).toEqual({ all: true });
+  });
+
+  it('maps every filter', () => {
+    expect(
+      toSearchQuery(
+        criteria({
+          since: '2026-11-01',
+          before: '2026-12-01',
+          from: 'alice',
+          to: 'me',
+          subject: 'invoice',
+          text: 'paid',
+          unreadOnly: true,
+          flaggedOnly: true,
+        }),
+      ),
+    ).toEqual({
+      since: '2026-11-01',
+      before: '2026-12-01',
+      from: 'alice',
+      to: 'me',
+      subject: 'invoice',
+      text: 'paid',
+      seen: false,
+      flagged: true,
+    });
+  });
+
+  it('ignores false boolean filters', () => {
+    expect(toSearchQuery(criteria({ unreadOnly: false, flaggedOnly: false }))).toEqual({
+      all: true,
+    });
+  });
+});
+
+describe('searchMessages', () => {
+  const inbox = () =>
+    createFakeSession({
+      INBOX: {
+        messages: [1, 2, 3, 4, 5].map((uid) =>
+          message(uid, uid === 4 ? { flags: new Set(['\\Seen', '\\Flagged']) } : {}),
+        ),
+      },
+    });
+
+  it('returns the newest page first, opened read-only, and releases the lock', async () => {
+    const { session, opens } = inbox();
+
+    const page = await searchMessages(session, criteria({ limit: 2 }));
+
+    expect(opens).toEqual([{ path: 'INBOX', readOnly: true, released: true }]);
+    expect(session.search).toHaveBeenCalledWith({ all: true }, { uid: true });
+    expect(session.fetchAll).toHaveBeenCalledWith('5,4', expect.any(Object), { uid: true });
+    expect(page).toMatchObject({ folder: 'INBOX', total: 5, offset: 0, limit: 2, nextOffset: 2 });
+    expect(page.messages.map((m) => m.uid)).toEqual([5, 4]);
+    expect(page.messages[1]).toMatchObject({ seen: true, flagged: true, answered: false });
+    expect(page.messages[0]).toEqual({
+      uid: 5,
+      subject: 'Message 5',
+      from: [{ name: 'Alice', address: 'alice@example.com' }],
+      to: [{ name: null, address: 'me@icloud.com' }],
+      date: '2026-11-05T00:00:00.000Z',
+      seen: false,
+      flagged: false,
+      answered: false,
+      hasAttachments: false,
+      size: 1000,
+      messageId: '<5@example.com>',
+    });
+  });
+
+  it('pages to the end', async () => {
+    const { session } = inbox();
+    const page = await searchMessages(session, criteria({ limit: 2, offset: 4 }));
+    expect(page.messages.map((m) => m.uid)).toEqual([1]);
+    expect(page.nextOffset).toBeNull();
+  });
+
+  it('does not fetch when nothing matches', async () => {
+    const { session } = createFakeSession({ INBOX: { messages: [], searchResult: [] } });
+    const page = await searchMessages(session, criteria({ subject: 'nope' }));
+    expect(page).toMatchObject({ total: 0, nextOffset: null, messages: [] });
+    expect(session.fetchAll).not.toHaveBeenCalled();
+  });
+
+  it('copes with search returning false', async () => {
+    const { session } = createFakeSession({ INBOX: { messages: [] } });
+    session.search.mockResolvedValueOnce(false as unknown as number[]);
+    const page = await searchMessages(session, criteria());
+    expect(page.total).toBe(0);
+  });
+
+  it('releases the lock when the search fails', async () => {
+    const { session, opens } = inbox();
+    session.search.mockRejectedValueOnce(new Error('boom'));
+    await expect(searchMessages(session, criteria())).rejects.toThrow('boom');
+    expect(opens[0]?.released).toBe(true);
+  });
+});
+
+describe('readMessage', () => {
+  it('returns headers, the plain-text body and attachments', async () => {
+    const { session, opens } = createFakeSession({
+      INBOX: {
+        messages: [
+          message(7, {
+            flags: new Set(['\\Answered']),
+            envelope: {
+              subject: 'Invoice',
+              date: new Date('2026-11-20T09:30:00Z'),
+              from: [{ name: 'Shop', address: 'billing@shop.example' }],
+              to: [{ address: 'me@icloud.com' }],
+              cc: [{ name: 'Bob', address: 'bob@example.com' }],
+              replyTo: [{ address: 'support@shop.example' }],
+              inReplyTo: '<prev@shop.example>',
+              messageId: '<7@shop.example>',
+            },
+            bodyStructure: {
+              type: 'multipart/mixed',
+              childNodes: [
+                {
+                  part: '1',
+                  type: 'multipart/alternative',
+                  childNodes: [
+                    { part: '1.1', type: 'text/plain' },
+                    { part: '1.2', type: 'text/html' },
+                  ],
+                },
+                {
+                  part: '2',
+                  type: 'application/pdf',
+                  size: 2048,
+                  disposition: 'attachment',
+                  dispositionParameters: { filename: 'invoice.pdf' },
+                },
+              ],
+            },
+          }),
+        ],
+        parts: { '7:1.1': 'Hi,\r\n\r\n\r\n\r\nYour invoice is attached.\r\n', '7:1.2': '<p>x</p>' },
+      },
+    });
+
+    const result = await readMessage(session, 'INBOX', 7, 20_000);
+
+    expect(opens).toEqual([{ path: 'INBOX', readOnly: true, released: true }]);
+    expect(session.download).toHaveBeenCalledTimes(1);
+    expect(session.download).toHaveBeenCalledWith('7', '1.1', {
+      uid: true,
+      maxBytes: expect.any(Number),
+    });
+    expect(result).toMatchObject({
+      folder: 'INBOX',
+      uid: 7,
+      subject: 'Invoice',
+      date: '2026-11-20T09:30:00.000Z',
+      answered: true,
+      hasAttachments: true,
+      cc: [{ name: 'Bob', address: 'bob@example.com' }],
+      bcc: [],
+      replyTo: [{ name: null, address: 'support@shop.example' }],
+      inReplyTo: '<prev@shop.example>',
+      bodyFormat: 'text/plain',
+      body: 'Hi,\n\nYour invoice is attached.',
+      bodyTruncated: false,
+    });
+    expect(result.attachments).toEqual([
+      expect.objectContaining({ part: '2', filename: 'invoice.pdf', size: 2048 }),
+    ]);
+  });
+
+  it('converts HTML-only mail to text', async () => {
+    const { session } = createFakeSession({
+      INBOX: {
+        messages: [message(3, { bodyStructure: { type: 'text/html' } })],
+        parts: { '3:1': '<div><b>Hello</b> <i>there</i></div><script>evil()</script>' },
+      },
+    });
+    const result = await readMessage(session, 'INBOX', 3, 20_000);
+    expect(result).toMatchObject({ bodyFormat: 'text/html', body: 'Hello there' });
+  });
+
+  it('falls back to HTML when the plain part is empty', async () => {
+    const { session } = createFakeSession({
+      INBOX: {
+        messages: [
+          message(3, {
+            bodyStructure: {
+              type: 'multipart/alternative',
+              childNodes: [
+                { part: '1', type: 'text/plain' },
+                { part: '2', type: 'text/html' },
+              ],
+            },
+          }),
+        ],
+        parts: { '3:1': '  \r\n', '3:2': '<p>Real body</p>' },
+      },
+    });
+    const result = await readMessage(session, 'INBOX', 3, 20_000);
+    expect(result).toMatchObject({ bodyFormat: 'text/html', body: 'Real body' });
+  });
+
+  it('truncates long bodies', async () => {
+    const { session } = createFakeSession({
+      INBOX: { messages: [message(1)], parts: { '1:1': 'x'.repeat(500) } },
+    });
+    const result = await readMessage(session, 'INBOX', 1, 100);
+    expect(result.body).toHaveLength(100);
+    expect(result.bodyTruncated).toBe(true);
+  });
+
+  it('reports no body for attachment-only mail', async () => {
+    const { session } = createFakeSession({
+      INBOX: {
+        messages: [
+          message(1, {
+            bodyStructure: { type: 'image/jpeg', disposition: 'attachment', size: 10 },
+          }),
+        ],
+      },
+    });
+    const result = await readMessage(session, 'INBOX', 1, 100);
+    expect(result).toMatchObject({ bodyFormat: 'none', body: '', hasAttachments: true });
+    expect(session.download).not.toHaveBeenCalled();
+  });
+
+  it('throws NotFoundError for an unknown UID', async () => {
+    const { session, opens } = createFakeSession({ INBOX: { messages: [] } });
+    await expect(readMessage(session, 'INBOX', 99, 100)).rejects.toBeInstanceOf(NotFoundError);
+    expect(opens[0]?.released).toBe(true);
+  });
+});
+
+describe('listAttachments', () => {
+  it('returns attachment metadata without downloading anything', async () => {
+    const { session } = createFakeSession({
+      Archive: {
+        messages: [
+          message(2, {
+            bodyStructure: {
+              type: 'multipart/mixed',
+              childNodes: [
+                { part: '1', type: 'text/plain' },
+                {
+                  part: '2',
+                  type: 'image/jpeg',
+                  size: 99,
+                  disposition: 'attachment',
+                  dispositionParameters: { filename: 'photo.jpg' },
+                },
+              ],
+            },
+          }),
+        ],
+      },
+    });
+    const attachments = await listAttachments(session, 'Archive', 2);
+    expect(attachments).toEqual([
+      {
+        part: '2',
+        filename: 'photo.jpg',
+        mimeType: 'image/jpeg',
+        size: 99,
+        disposition: 'attachment',
+        contentId: null,
+      },
+    ]);
+    expect(session.fetchOne).toHaveBeenCalledWith(
+      '2',
+      { uid: true, bodyStructure: true },
+      { uid: true },
+    );
+    expect(session.download).not.toHaveBeenCalled();
+  });
+
+  it('throws NotFoundError for an unknown UID', async () => {
+    const { session } = createFakeSession({ INBOX: { messages: [] } });
+    await expect(listAttachments(session, 'INBOX', 1)).rejects.toBeInstanceOf(NotFoundError);
+  });
+});

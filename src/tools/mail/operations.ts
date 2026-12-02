@@ -1,0 +1,258 @@
+import type {
+  FetchMessageObject,
+  ListResponse,
+  MessageAddressObject,
+  MessageEnvelopeObject,
+  SearchObject,
+} from 'imapflow';
+import { analyseStructure, type AttachmentInfo } from './mime.js';
+import { withReadOnlyMailbox, type ImapSession } from './session.js';
+import { htmlToPlainText, tidy, truncate } from './text.js';
+
+/** Largest text part we will pull down for one message body. */
+const MAX_BODY_PART_BYTES = 2 * 1024 * 1024;
+
+export interface Folder {
+  path: string;
+  name: string;
+  delimiter: string;
+  /** "\\Inbox", "\\Sent", "\\Drafts", "\\Trash", "\\Junk", "\\Archive"... when the server says so. */
+  specialUse: string | null;
+  subscribed: boolean;
+  /** False for container-only folders that hold no messages (`\Noselect`). */
+  selectable: boolean;
+  messages: number | null;
+  unseen: number | null;
+}
+
+export interface Address {
+  name: string | null;
+  address: string | null;
+}
+
+export interface MessageSummary {
+  uid: number;
+  subject: string | null;
+  from: Address[];
+  to: Address[];
+  /** Date header, falling back to the server's received date. ISO 8601. */
+  date: string | null;
+  seen: boolean;
+  flagged: boolean;
+  answered: boolean;
+  hasAttachments: boolean;
+  size: number | null;
+  messageId: string | null;
+}
+
+export interface SearchCriteria {
+  folder: string;
+  since?: string;
+  before?: string;
+  from?: string;
+  to?: string;
+  subject?: string;
+  text?: string;
+  unreadOnly?: boolean;
+  flaggedOnly?: boolean;
+  limit: number;
+  offset: number;
+}
+
+export interface SearchPage {
+  folder: string;
+  total: number;
+  offset: number;
+  limit: number;
+  /** Pass as `offset` to get the next page; null when this is the last one. */
+  nextOffset: number | null;
+  messages: MessageSummary[];
+}
+
+export interface FullMessage extends MessageSummary {
+  folder: string;
+  cc: Address[];
+  bcc: Address[];
+  replyTo: Address[];
+  inReplyTo: string | null;
+  /** Which part the body text came from. */
+  bodyFormat: 'text/plain' | 'text/html' | 'none';
+  body: string;
+  bodyTruncated: boolean;
+  attachments: AttachmentInfo[];
+}
+
+/** Thrown when a folder or message doesn't exist; tools turn it into a tool error. */
+export class NotFoundError extends Error {
+  override readonly name = 'NotFoundError';
+}
+
+export async function listFolders(session: ImapSession): Promise<Folder[]> {
+  const entries: ListResponse[] = await session.list({
+    statusQuery: { messages: true, unseen: true },
+  });
+  return entries
+    .map((entry) => {
+      const flags = [...entry.flags].map((f) => f.toLowerCase());
+      return {
+        path: entry.path,
+        name: entry.name,
+        delimiter: entry.delimiter,
+        specialUse: entry.specialUse ?? null,
+        subscribed: entry.subscribed,
+        selectable: !flags.includes('\\noselect') && !flags.includes('\\nonexistent'),
+        messages: entry.status?.messages ?? null,
+        unseen: entry.status?.unseen ?? null,
+      };
+    })
+    .sort((a, b) => a.path.localeCompare(b.path));
+}
+
+/** Build an IMAP SEARCH from the tool's criteria. Dates are compared by day, as IMAP does. */
+export function toSearchQuery(criteria: SearchCriteria): SearchObject {
+  const query: SearchObject = {};
+  if (criteria.since !== undefined) query.since = criteria.since;
+  if (criteria.before !== undefined) query.before = criteria.before;
+  if (criteria.from !== undefined) query.from = criteria.from;
+  if (criteria.to !== undefined) query.to = criteria.to;
+  if (criteria.subject !== undefined) query.subject = criteria.subject;
+  if (criteria.text !== undefined) query.text = criteria.text;
+  if (criteria.unreadOnly === true) query.seen = false;
+  if (criteria.flaggedOnly === true) query.flagged = true;
+  if (Object.keys(query).length === 0) query.all = true;
+  return query;
+}
+
+const SUMMARY_FETCH = {
+  uid: true,
+  envelope: true,
+  flags: true,
+  internalDate: true,
+  size: true,
+  bodyStructure: true,
+} as const;
+
+/** Newest first (highest UID first), paged with `offset`/`limit`. */
+export async function searchMessages(
+  session: ImapSession,
+  criteria: SearchCriteria,
+): Promise<SearchPage> {
+  return withReadOnlyMailbox(session, criteria.folder, async () => {
+    const found = await session.search(toSearchQuery(criteria), { uid: true });
+    const uids = (found || []).slice().sort((a, b) => b - a);
+    const page = uids.slice(criteria.offset, criteria.offset + criteria.limit);
+
+    let messages: MessageSummary[] = [];
+    if (page.length > 0) {
+      const fetched = await session.fetchAll(page.join(','), SUMMARY_FETCH, { uid: true });
+      messages = fetched.map(toSummary).sort((a, b) => b.uid - a.uid);
+    }
+
+    const end = criteria.offset + page.length;
+    return {
+      folder: criteria.folder,
+      total: uids.length,
+      offset: criteria.offset,
+      limit: criteria.limit,
+      nextOffset: end < uids.length ? end : null,
+      messages,
+    };
+  });
+}
+
+export async function readMessage(
+  session: ImapSession,
+  folder: string,
+  uid: number,
+  maxBodyChars: number,
+): Promise<FullMessage> {
+  return withReadOnlyMailbox(session, folder, async () => {
+    const message = await session.fetchOne(String(uid), SUMMARY_FETCH, { uid: true });
+    if (message === false) throw new NotFoundError(`No message with UID ${uid} in "${folder}"`);
+
+    const layout = analyseStructure(message.bodyStructure);
+    let bodyFormat: FullMessage['bodyFormat'] = 'none';
+    let body = '';
+    if (layout.body.plain !== undefined) {
+      bodyFormat = 'text/plain';
+      body = tidy(await downloadText(session, uid, layout.body.plain));
+    }
+    if (body === '' && layout.body.html !== undefined) {
+      bodyFormat = 'text/html';
+      body = htmlToPlainText(await downloadText(session, uid, layout.body.html));
+    }
+
+    const cut = truncate(body, maxBodyChars);
+    const envelope: MessageEnvelopeObject = message.envelope ?? {};
+    return {
+      ...toSummary(message),
+      folder,
+      cc: addresses(envelope.cc),
+      bcc: addresses(envelope.bcc),
+      replyTo: addresses(envelope.replyTo),
+      inReplyTo: envelope.inReplyTo ?? null,
+      bodyFormat,
+      body: cut.text,
+      bodyTruncated: cut.truncated,
+      attachments: layout.attachments,
+    };
+  });
+}
+
+export async function listAttachments(
+  session: ImapSession,
+  folder: string,
+  uid: number,
+): Promise<AttachmentInfo[]> {
+  return withReadOnlyMailbox(session, folder, async () => {
+    const message = await session.fetchOne(
+      String(uid),
+      { uid: true, bodyStructure: true },
+      { uid: true },
+    );
+    if (message === false) throw new NotFoundError(`No message with UID ${uid} in "${folder}"`);
+    return analyseStructure(message.bodyStructure).attachments;
+  });
+}
+
+/** Download one text part, decoded from its transfer encoding and charset to a UTF-8 string. */
+async function downloadText(session: ImapSession, uid: number, part: string): Promise<string> {
+  const download = await session.download(String(uid), part, {
+    uid: true,
+    maxBytes: MAX_BODY_PART_BYTES,
+  });
+  if (download.content === undefined) return '';
+  const chunks: Buffer[] = [];
+  for await (const chunk of download.content) {
+    chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : (chunk as Buffer));
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+function toSummary(message: FetchMessageObject): MessageSummary {
+  const envelope: MessageEnvelopeObject = message.envelope ?? {};
+  const flags = message.flags ?? new Set<string>();
+  return {
+    uid: message.uid,
+    subject: envelope.subject ?? null,
+    from: addresses(envelope.from),
+    to: addresses(envelope.to),
+    date: isoDate(envelope.date) ?? isoDate(message.internalDate),
+    seen: flags.has('\\Seen'),
+    flagged: flags.has('\\Flagged'),
+    answered: flags.has('\\Answered'),
+    hasAttachments: analyseStructure(message.bodyStructure).attachments.length > 0,
+    size: message.size ?? null,
+    messageId: envelope.messageId ?? null,
+  };
+}
+
+function addresses(list: MessageAddressObject[] | undefined): Address[] {
+  return (list ?? []).map((a) => ({ name: a.name || null, address: a.address || null }));
+}
+
+function isoDate(value: Date | string | undefined): string | null {
+  if (value === undefined) return null;
+  const date = value instanceof Date ? value : new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date.toISOString();
+}
