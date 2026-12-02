@@ -1,0 +1,42 @@
+# Runs the iCloud MCP server on the VM.
+# Host networking + HOST=127.0.0.1 means the server listens on the VM's
+# loopback only: the sole way in is Tailscale Serve/Funnel on the host, which
+# terminates HTTPS and proxies here. It also means the app sees Tailscale's
+# proxy as 127.0.0.1, so Express "trust proxy: loopback" picks up the real
+# client IP from X-Forwarded-For for rate limiting. (With Docker's bridge
+# network the proxy would appear as 172.x and the client IP would be lost.)
+services:
+  icloud-mcp:
+    build: .
+    image: icloud-mcp:local
+    container_name: icloud-mcp
+    restart: unless-stopped
+    init: true
+    network_mode: host
+    environment:
+      NODE_ENV: production
+      HOST: 127.0.0.1
+      PORT: ${PORT:-3000}
+      # Public hostname(s) clients use, e.g. icloud-mcp.tail1234.ts.net.
+      # Set in deploy/.env (written by deploy/setup-vm.sh).
+      ALLOWED_HOSTS: ${ALLOWED_HOSTS:-}
+      # Optional comma-separated allowlist of Apple IDs the server will accept.
+      # Strongly recommended with Funnel.
+      ALLOWED_APPLE_IDS: ${ALLOWED_APPLE_IDS:-}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    # No credentials live here: callers send Apple ID + app-specific
+    # password per request. Keep it that way.
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    pids_limit: 256
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
