@@ -1,0 +1,122 @@
+# CLAUDE.md
+
+Read-only MCP server for iCloud Mail (IMAP) and iCloud Calendar (CalDAV), served over the MCP
+Streamable HTTP transport. TypeScript, ESM, Node >= 22, official `@modelcontextprotocol/sdk`,
+Express 5, zod 4, vitest. `README.md` has the user-facing docs (endpoints, config, tool tables).
+
+## Commands
+
+```sh
+npm ci
+npm run check        # typecheck + lint + format:check + tests. THE gate: run before every commit/PR
+npm test             # vitest only; `npx vitest run test/mail` for one area
+npm run format       # prettier --write (format:check fails otherwise)
+npm run dev          # tsx watch src/index.ts, listens on 0.0.0.0:3000
+npm run build        # tsc -> dist/ (src only)
+npm run smoke        # real-iCloud smoke test against a running server, see .claude/skills
+```
+
+GitHub Actions does not run on PRs in this repo, so `npm run check` passing locally is the only
+signal. Say in the PR that you ran it.
+
+## Non-negotiable rules
+
+1. **v1 is read-only.** No tool may send, move, delete, flag, mark as read, create or edit
+   anything. Register every tool with `readOnlyHint: true` and `destructiveHint: false`.
+   - IMAP: open mailboxes only through `withReadOnlyMailbox` (EXAMINE, `readOnly: true`); bodies
+     are fetched with BODY.PEEK. Never set `\Seen`. `ImapSession` in `src/tools/mail/session.ts`
+     is a `Pick` of read-only `ImapFlow` methods on purpose: don't widen it with write methods.
+   - CalDAV: `CalDavClient` only sends `PROPFIND` and `REPORT`. Don't add PUT/DELETE/POST/MKCALENDAR.
+2. **Credentials are per request and never stored or logged.** Callers send HTTP Basic
+   `appleId:appPassword` (an app-specific password) on every `POST /mcp`. The server is stateless:
+   a new `McpServer` and transport per HTTP request, no sessions, no caches keyed by account.
+   - Credentials reach tools only as `context.credentials` (`AppleCredentials`, which redacts
+     itself in JSON, inspect and string interpolation). Read `.appPassword` only at the point you
+     hand it to IMAP/CalDAV.
+   - Never log headers, bodies, the password, or the Apple ID (it's personal data). Never put
+     credentials in a tool result or error message. `no-console` is a lint error: use the logger.
+   - Keep third-party loggers off (`logger: false` on ImapFlow): they print the Apple ID and mail.
+   - `test/app.test.ts` asserts the request log holds neither the password, the auth header nor
+     the Apple ID; the tool tests assert the password never shows up in results or logs. Keep
+     those passing and add the same assertion for new tools.
+3. **Credentials only go to `*.icloud.com` over HTTPS** (plus `imap.mail.me.com:993` for IMAP).
+   CalDAV redirects are followed by hand (`redirect: 'manual'`) and every hop is checked against
+   `ICLOUD_HOST` in `src/tools/calendar/caldav.ts`. Never use `fetch`'s automatic redirects
+   with credentials, and never let a caller-supplied URL or id choose the host.
+4. **Report iCloud auth rejections.** When iCloud rejects the credentials (IMAP
+   `authenticationFailed`, CalDAV 401), call `context.reportAuthFailure()`. It feeds the per-IP
+   failed-auth rate limiter, which is the only brute-force protection the server has.
+5. **One upstream connection per tool call.** Open it with the request's credentials and close it
+   before returning (`withImapSession` does logout/close in `finally`). Nothing pooled or shared.
+
+## Layout
+
+```
+src/index.ts                 entry: loadConfig, logger, listen, graceful shutdown
+src/config.ts                env vars, validated with zod (HOST, PORT, LOG_LEVEL, ALLOWED_HOSTS,
+                             ALLOWED_APPLE_IDS, AUTH_FAILURE_LIMIT, AUTH_FAILURE_WINDOW_SECONDS)
+src/http/app.ts              Express: /healthz, POST /mcp (stateless), request log, error handler
+src/auth/                    credentials.ts (AppleCredentials + Basic parser), middleware.ts
+                             (401/403/429), rateLimiter.ts (FailedAuthLimiter, in memory)
+src/mcp/context.ts           ToolContext { credentials, logger, reportAuthFailure }
+src/mcp/server.ts            createMcpServer(context, modules) + SERVER_INSTRUCTIONS
+src/tools/index.ts           defaultToolModules: the list of ToolModules the server exposes
+src/tools/types.ts           ToolModule { name, register(server, context) }
+src/tools/result.ts          jsonResult(data) / errorResult(message)
+src/tools/mail/              index.ts (tool registration + error mapping), operations.ts (IMAP
+                             logic), session.ts (connect, read-only session), mime.ts, text.ts
+src/tools/calendar/          index.ts (tools), caldav.ts (CalDavClient), events.ts (ical.js
+                             parsing + recurrence expansion), time.ts (zones, ISO parsing)
+test/                        mirrors src; test/mail/fakeSession.ts and test/calendar/fakeICloud.ts
+                             are the fakes for IMAP and CalDAV
+scripts/smoke.ts             manual smoke test against real iCloud (not part of `check`)
+```
+
+## How tools are built
+
+- A tool area is a `ToolModule` created by a factory that takes its upstream dependency, so tests
+  can inject a fake: `createMailTools(connect: ImapConnector)`, `createCalendarTools({ fetch })`.
+  The default export (`mailTools`, `calendarTools`) is listed in `src/tools/index.ts`.
+- `register(server, context)` runs once per request and calls `server.registerTool(name, config,
+handler)` with `config = { title, description, inputSchema, annotations }`. `inputSchema` is a raw zod shape
+  with `.describe()` on every field; bound sizes (`.max()`) and give defaults.
+- Tool names are `<area>_<verb>_<noun>` in snake case (`mail_search_messages`,
+  `calendar_get_event`).
+- Keep the upstream logic in plain functions (`operations.ts`, `caldav.ts`, `events.ts`) and the
+  MCP wiring in `index.ts`. Handlers return `jsonResult({...})` on success.
+- Errors the model can act on are tool results (`errorResult(message)`, `isError: true`), not
+  thrown protocol errors. Each area maps upstream errors in one place (`toToolError` in mail,
+  `run` in calendar): auth failure -> `reportAuthFailure()` + friendly message; not found ->
+  message pointing at the listing tool; anything else -> log it (no credentials) and return a
+  generic "Could not reach iCloud ..." message.
+- Ids returned by list tools are what get/read tools accept (`folder` + `uid` for mail,
+  `calendarId/resource.ics` + optional `recurrenceId` for calendar). Validate id segments so
+  they can't escape the caller's own calendar home.
+- Mail and calendar annotate slightly differently today; prefer mail's `READ_ONLY` constant
+  (`readOnlyHint: true, destructiveHint: false, openWorldHint: true`) for new tools.
+
+To add a tool end to end, use the `add-mcp-tool` skill in `.claude/skills/`.
+
+## Tests
+
+- vitest, in `test/**/*.test.ts`. Tool tests drive the real MCP server through the SDK `Client`
+  over `InMemoryTransport` (see `test/mail/tools.test.ts`); HTTP tests use supertest against
+  `createApp` (`test/app.test.ts`). Tests never touch the network or real iCloud.
+- Every tool needs: a registration/annotation check, a happy path through the fake, the auth
+  failure path (asserts `reportAuthFailure` was called and the password isn't in the logs), and
+  input validation edge cases.
+
+## Style
+
+- Prettier (single quotes, 100 cols) and typescript-eslint `recommendedTypeChecked`. Use
+  `import type` for type-only imports and `.js` extensions on relative imports (NodeNext).
+- `strict` + `noUncheckedIndexedAccess`: handle `undefined` from indexing instead of using `!`.
+- Private class state uses `#fields`. Short doc comments explain why, not what.
+- TypeScript is pinned to `~6.0` because typescript-eslint doesn't support 7 yet. Don't bump it.
+- Update the tool tables in `README.md` when you add or change a tool.
+
+## Out of scope for now
+
+Deployment (Docker, reverse proxy, VM setup) is on hold; don't add deployment config in feature
+PRs. Write tools, attachment downloads and any server-side credential storage (OAuth, token
+stores) are out of scope for v1.
