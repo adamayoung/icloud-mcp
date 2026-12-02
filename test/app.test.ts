@@ -1,0 +1,232 @@
+import request from 'supertest';
+import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
+import { loadConfig } from '../src/config.js';
+import { createApp } from '../src/http/app.js';
+import { jsonResult } from '../src/tools/result.js';
+import type { ToolModule } from '../src/tools/types.js';
+import { createLogger } from '../src/util/logger.js';
+
+const APPLE_ID = 'me@icloud.com';
+const PASSWORD = 'abcd-efgh-ijkl-mnop';
+const basic = (user: string, pass: string) =>
+  `Basic ${Buffer.from(`${user}:${pass}`).toString('base64')}`;
+const AUTH = basic(APPLE_ID, PASSWORD);
+const MCP_HEADERS = { Accept: 'application/json, text/event-stream' };
+
+/** Test-only module proving that tool handlers receive the request's credentials. */
+const probeTools: ToolModule = {
+  name: 'probe',
+  register(server, context) {
+    server.registerTool(
+      'whoami',
+      { description: 'Echo the caller Apple ID', annotations: { readOnlyHint: true } },
+      () => jsonResult({ appleId: context.credentials.appleId }),
+    );
+    server.registerTool(
+      'reject',
+      { description: 'Simulate iCloud rejecting the password', inputSchema: { n: z.number() } },
+      () => {
+        context.reportAuthFailure();
+        return {
+          content: [{ type: 'text', text: 'iCloud rejected the credentials' }],
+          isError: true,
+        };
+      },
+    );
+  },
+};
+
+function setup(env: NodeJS.ProcessEnv = {}) {
+  const lines: string[] = [];
+  const logger = createLogger({ level: 'debug', sink: (line) => lines.push(line) });
+  const app = createApp(loadConfig({ AUTH_FAILURE_LIMIT: '3', ...env }), {
+    logger,
+    toolModules: [probeTools],
+  });
+  return { app, lines };
+}
+
+const rpc = (method: string, params: Record<string, unknown> = {}, id = 1) => ({
+  jsonrpc: '2.0',
+  id,
+  method,
+  params,
+});
+
+const initialize = rpc('initialize', {
+  protocolVersion: '2025-06-18',
+  capabilities: {},
+  clientInfo: { name: 'test', version: '0.0.0' },
+});
+
+describe('HTTP app', () => {
+  it('serves an unauthenticated health check', async () => {
+    const { app } = setup();
+    const res = await request(app).get('/healthz');
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ status: 'ok' });
+  });
+
+  it('challenges requests without credentials', async () => {
+    const { app } = setup();
+    const res = await request(app).post('/mcp').set(MCP_HEADERS).send(initialize);
+    expect(res.status).toBe(401);
+    expect(res.headers['www-authenticate']).toMatch(/^Basic realm="icloud-mcp"/);
+  });
+
+  it('only allows POST on /mcp', async () => {
+    const { app } = setup();
+    const res = await request(app).get('/mcp').set('Authorization', AUTH);
+    expect(res.status).toBe(405);
+    expect(res.headers.allow).toBe('POST');
+  });
+
+  it('initializes and lists tools with valid credentials', async () => {
+    const { app } = setup();
+    const init = await request(app)
+      .post('/mcp')
+      .set(MCP_HEADERS)
+      .set('Authorization', AUTH)
+      .send(initialize);
+    expect(init.status).toBe(200);
+    expect(init.body.result.serverInfo.name).toBe('icloud-mcp');
+    expect(init.headers['mcp-session-id']).toBeUndefined(); // stateless
+
+    const list = await request(app)
+      .post('/mcp')
+      .set(MCP_HEADERS)
+      .set('Authorization', AUTH)
+      .send(rpc('tools/list'));
+    expect(list.body.result.tools.map((t: { name: string }) => t.name)).toEqual([
+      'whoami',
+      'reject',
+    ]);
+  });
+
+  it('gives tool handlers the credentials of their own request only', async () => {
+    const { app } = setup();
+    const call = (user: string) =>
+      request(app)
+        .post('/mcp')
+        .set(MCP_HEADERS)
+        .set('Authorization', basic(user, PASSWORD))
+        .send(rpc('tools/call', { name: 'whoami', arguments: {} }));
+    const [a, b] = await Promise.all([call('a@icloud.com'), call('b@icloud.com')]);
+    expect(a.body.result.structuredContent).toEqual({ appleId: 'a@icloud.com' });
+    expect(b.body.result.structuredContent).toEqual({ appleId: 'b@icloud.com' });
+  });
+
+  it('never writes the password or Authorization header to the log', async () => {
+    const { app, lines } = setup();
+    await request(app).post('/mcp').set(MCP_HEADERS).set('Authorization', AUTH).send(initialize);
+    await request(app)
+      .post('/mcp')
+      .set(MCP_HEADERS)
+      .set('Authorization', AUTH)
+      .send(rpc('tools/call', { name: 'reject', arguments: { n: 1 } }));
+    const log = lines.join('\n');
+    expect(lines.length).toBeGreaterThan(0);
+    expect(log).not.toContain(PASSWORD);
+    expect(log).not.toContain(AUTH.slice(6));
+    expect(log).not.toContain(APPLE_ID);
+  });
+
+  it('enforces the Apple ID allowlist', async () => {
+    const { app } = setup({ ALLOWED_APPLE_IDS: 'Me@iCloud.com' });
+    const ok = await request(app)
+      .post('/mcp')
+      .set(MCP_HEADERS)
+      .set('Authorization', AUTH)
+      .send(initialize);
+    expect(ok.status).toBe(200);
+    const denied = await request(app)
+      .post('/mcp')
+      .set(MCP_HEADERS)
+      .set('Authorization', basic('someone@else.com', PASSWORD))
+      .send(initialize);
+    expect(denied.status).toBe(403);
+  });
+
+  it('rate limits an IP after repeated malformed credentials', async () => {
+    const { app } = setup();
+    for (let i = 0; i < 3; i += 1) {
+      const res = await request(app)
+        .post('/mcp')
+        .set('Authorization', 'Basic !!!')
+        .send(initialize);
+      expect(res.status).toBe(401);
+    }
+    const blocked = await request(app).post('/mcp').set('Authorization', AUTH).send(initialize);
+    expect(blocked.status).toBe(429);
+    expect(Number(blocked.headers['retry-after'])).toBeGreaterThan(0);
+  });
+
+  it('rate limits when tools report iCloud rejected the credentials', async () => {
+    const { app } = setup();
+    for (let i = 0; i < 3; i += 1) {
+      await request(app)
+        .post('/mcp')
+        .set(MCP_HEADERS)
+        .set('Authorization', AUTH)
+        .send(rpc('tools/call', { name: 'reject', arguments: { n: i } }));
+    }
+    const blocked = await request(app)
+      .post('/mcp')
+      .set(MCP_HEADERS)
+      .set('Authorization', AUTH)
+      .send(initialize);
+    expect(blocked.status).toBe(429);
+  });
+
+  it('honours X-Forwarded-For only from a loopback proxy', async () => {
+    const { app } = setup();
+    // supertest connects over loopback, so the forwarded address is the rate-limit key.
+    for (let i = 0; i < 3; i += 1) {
+      await request(app)
+        .post('/mcp')
+        .set('X-Forwarded-For', '203.0.113.7')
+        .set('Authorization', 'Basic !!!')
+        .send(initialize);
+    }
+    const other = await request(app)
+      .post('/mcp')
+      .set(MCP_HEADERS)
+      .set('X-Forwarded-For', '203.0.113.8')
+      .set('Authorization', AUTH)
+      .send(initialize);
+    expect(other.status).toBe(200);
+  });
+
+  it('rejects unexpected Host headers when ALLOWED_HOSTS is set', async () => {
+    const { app } = setup({ ALLOWED_HOSTS: 'vm.example.ts.net' });
+    const bad = await request(app)
+      .post('/mcp')
+      .set(MCP_HEADERS)
+      .set('Host', 'evil.example.com')
+      .set('Authorization', AUTH)
+      .send(initialize);
+    expect(bad.status).toBe(403);
+    const good = await request(app)
+      .post('/mcp')
+      .set(MCP_HEADERS)
+      .set('Host', 'vm.example.ts.net')
+      .set('Authorization', AUTH)
+      .send(initialize);
+    expect(good.status).toBe(200);
+    const health = await request(app).get('/healthz').set('Host', 'evil.example.com');
+    expect(health.status).toBe(200);
+  });
+
+  it('returns a JSON-RPC parse error for invalid JSON', async () => {
+    const { app } = setup();
+    const res = await request(app)
+      .post('/mcp')
+      .set(MCP_HEADERS)
+      .set('Authorization', AUTH)
+      .set('Content-Type', 'application/json')
+      .send('{not json');
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe(-32700);
+  });
+});
