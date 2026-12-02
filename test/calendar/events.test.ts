@@ -1,0 +1,201 @@
+import { describe, expect, it } from 'vitest';
+import { expandEvents, findEvent, type FormatOptions } from '../../src/tools/calendar/events.js';
+import {
+  allDayEvent,
+  floatingEvent,
+  oldDailyEvent,
+  orphanOccurrence,
+  singleEvent,
+  utcEvent,
+  weeklyEvent,
+} from './fixtures.js';
+
+const source = { id: 'home/event.ics', calendarId: 'home', calendarName: 'Home' };
+const utc: FormatOptions = { rangeTimeZone: 'UTC' };
+const at = (iso: string) => Date.parse(iso);
+
+const expand = (ics: string, start: string, end: string, options: FormatOptions = utc) =>
+  expandEvents(ics, source, at(start), at(end), options).map((e) => e.event);
+
+describe('expandEvents', () => {
+  it('returns a timed event in its own zone, resolved through the VTIMEZONE', () => {
+    const [event, ...rest] = expand(singleEvent, '2026-12-01T00:00:00Z', '2026-12-08T00:00:00Z');
+    expect(rest).toHaveLength(0);
+    expect(event).toEqual({
+      id: 'home/event.ics',
+      calendarId: 'home',
+      calendarName: 'Home',
+      uid: 'single-1',
+      recurrenceId: null,
+      recurring: false,
+      title: 'Design review',
+      start: '2026-12-03T09:00:00-05:00',
+      end: '2026-12-03T10:00:00-05:00',
+      allDay: false,
+      timeZone: 'America/New_York',
+      location: 'Room 4',
+      status: 'confirmed',
+    });
+  });
+
+  it('converts to a display time zone when asked', () => {
+    const [event] = expand(singleEvent, '2026-12-01T00:00:00Z', '2026-12-08T00:00:00Z', {
+      rangeTimeZone: 'UTC',
+      displayTimeZone: 'Europe/Paris',
+    });
+    expect(event?.start).toBe('2026-12-03T15:00:00+01:00');
+    expect(event?.timeZone).toBe('America/New_York');
+  });
+
+  it('drops events outside the range, with an exclusive end', () => {
+    expect(expand(singleEvent, '2026-12-03T15:00:00Z', '2026-12-04T00:00:00Z')).toEqual([]);
+    expect(expand(singleEvent, '2026-12-03T00:00:00Z', '2026-12-03T14:00:00Z')).toEqual([]);
+    expect(expand(singleEvent, '2026-12-03T14:59:00Z', '2026-12-03T15:00:00Z')).toHaveLength(1);
+  });
+
+  it('returns all-day events as dates with an exclusive end', () => {
+    const [event] = expand(allDayEvent, '2026-12-06T00:00:00Z', '2026-12-07T00:00:00Z');
+    expect(event).toMatchObject({
+      start: '2026-12-05',
+      end: '2026-12-07',
+      allDay: true,
+      timeZone: null,
+    });
+    expect(expand(allDayEvent, '2026-12-07T00:00:00Z', '2026-12-08T00:00:00Z')).toEqual([]);
+  });
+
+  it('reads all-day dates in the range time zone', () => {
+    // 6 Dec 23:30 in Los Angeles is 7 Dec in UTC, so the event (ending 7 Dec 00:00) still overlaps.
+    const options = { rangeTimeZone: 'America/Los_Angeles' };
+    const events = expand(allDayEvent, '2026-12-07T07:00:00Z', '2026-12-07T08:00:00Z', options);
+    expect(events).toHaveLength(1);
+  });
+
+  it('expands a weekly series with EXDATE and a moved occurrence', () => {
+    const events = expand(weeklyEvent, '2026-11-01T00:00:00Z', '2026-12-01T00:00:00Z');
+    expect(events.map((e) => [e.start, e.title, e.recurrenceId])).toEqual([
+      ['2026-11-02T09:30:00+00:00', 'Standup', '2026-11-02T09:30:00Z'],
+      ['2026-11-09T09:30:00+00:00', 'Standup', '2026-11-09T09:30:00Z'],
+      ['2026-11-23T11:00:00+00:00', 'Standup (moved)', '2026-11-23T09:30:00Z'],
+      ['2026-11-30T09:30:00+00:00', 'Standup', '2026-11-30T09:30:00Z'],
+    ]);
+    expect(events.every((e) => e.recurring && e.timeZone === 'Europe/London')).toBe(true);
+  });
+
+  it('handles DST in a TZID that has no VTIMEZONE in the file', () => {
+    // COUNT=10 runs to 4 Jan; London is on GMT then. A summer series would show +01:00.
+    const summer = weeklyEvent
+      .replace(/20261102T/g, '20260601T')
+      .replace(/20261116T/g, '20260615T')
+      .replace(/20261123T/g, '20260622T');
+    const [first] = expand(summer, '2026-06-01T00:00:00Z', '2026-06-02T00:00:00Z');
+    expect(first?.start).toBe('2026-06-01T09:30:00+01:00');
+    expect(first?.recurrenceId).toBe('2026-06-01T08:30:00Z');
+  });
+
+  it('walks long-running series to the requested range', () => {
+    const events = expand(oldDailyEvent, '2026-12-03T00:00:00Z', '2026-12-05T00:00:00Z');
+    expect(events.map((e) => e.start)).toEqual(['2026-12-03', '2026-12-04']);
+    expect(events[0]?.recurrenceId).toBe('2026-12-03');
+  });
+
+  it('leaves floating times without an offset unless a display zone is set', () => {
+    const [plain] = expand(floatingEvent, '2026-12-03T00:00:00Z', '2026-12-04T00:00:00Z');
+    expect(plain).toMatchObject({ start: '2026-12-03T08:00:00', timeZone: null });
+
+    // 08:00 in Tokyo is 23:00 UTC the day before.
+    const [shown] = expand(floatingEvent, '2026-12-02T23:00:00Z', '2026-12-02T23:01:00Z', {
+      rangeTimeZone: 'Asia/Tokyo',
+      displayTimeZone: 'Asia/Tokyo',
+    });
+    expect(shown?.start).toBe('2026-12-03T08:00:00+09:00');
+  });
+
+  it('applies DURATION and labels UTC events', () => {
+    const [event] = expand(utcEvent, '2026-12-03T00:00:00Z', '2026-12-04T00:00:00Z');
+    expect(event).toMatchObject({
+      start: '2026-12-03T14:00:00+00:00',
+      end: '2026-12-03T14:45:00+00:00',
+      timeZone: 'UTC',
+    });
+  });
+
+  it('shows an override with no master as a single occurrence', () => {
+    const [event] = expand(orphanOccurrence, '2026-12-04T00:00:00Z', '2026-12-05T00:00:00Z');
+    expect(event).toMatchObject({
+      title: 'Quarterly sync',
+      recurring: true,
+      recurrenceId: '2026-12-04T15:00:00Z',
+      start: '2026-12-04T16:00:00+00:00',
+    });
+  });
+
+  it('ignores data that is not iCalendar', () => {
+    expect(expand('garbage', '2026-01-01T00:00:00Z', '2027-01-01T00:00:00Z')).toEqual([]);
+  });
+});
+
+describe('findEvent', () => {
+  it('returns full detail for a single event', () => {
+    expect(findEvent(singleEvent, source, undefined, utc)).toEqual({
+      id: 'home/event.ics',
+      calendarId: 'home',
+      calendarName: 'Home',
+      uid: 'single-1',
+      recurrenceId: null,
+      recurring: false,
+      title: 'Design review',
+      start: '2026-12-03T09:00:00-05:00',
+      end: '2026-12-03T10:00:00-05:00',
+      allDay: false,
+      timeZone: 'America/New_York',
+      location: 'Room 4',
+      status: 'confirmed',
+      description: 'Bring the mocks.\nAnd coffee.',
+      url: 'https://example.com/meet',
+      organizer: { name: 'Jo Bloggs', email: 'jo@example.com' },
+      attendees: [
+        { name: 'Adam', email: 'adam@example.com', role: 'req-participant', status: 'accepted' },
+        { name: null, email: 'sam@example.com', role: 'opt-participant', status: 'needs-action' },
+      ],
+      recurrenceRule: null,
+      availability: 'busy',
+      categories: ['Work', 'Design'],
+      alarms: 1,
+      created: '2026-11-01T12:00:00Z',
+      lastModified: '2026-11-02T08:00:00Z',
+    });
+  });
+
+  it('returns the series with its rule when no recurrenceId is given', () => {
+    const event = findEvent(weeklyEvent, source, undefined, utc);
+    expect(event).toMatchObject({
+      title: 'Standup',
+      start: '2026-11-02T09:30:00+00:00',
+      recurrenceId: null,
+      recurring: true,
+      recurrenceRule: 'FREQ=WEEKLY;COUNT=10;BYDAY=MO',
+    });
+  });
+
+  it('returns one occurrence, including a moved one', () => {
+    expect(findEvent(weeklyEvent, source, '2026-11-30T09:30:00Z', utc)).toMatchObject({
+      title: 'Standup',
+      start: '2026-11-30T09:30:00+00:00',
+      recurrenceRule: null,
+    });
+    expect(findEvent(weeklyEvent, source, '2026-11-23T09:30:00Z', utc)).toMatchObject({
+      title: 'Standup (moved)',
+      start: '2026-11-23T11:00:00+00:00',
+    });
+  });
+
+  it('returns null for an occurrence that does not exist', () => {
+    expect(findEvent(weeklyEvent, source, '2026-11-16T09:30:00Z', utc)).toBeNull();
+    expect(findEvent(weeklyEvent, source, '2026-11-24T09:30:00Z', utc)).toBeNull();
+  });
+
+  it('marks transparent events as free', () => {
+    expect(findEvent(allDayEvent, source, undefined, utc)?.availability).toBe('free');
+  });
+});
