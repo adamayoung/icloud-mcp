@@ -23,6 +23,9 @@ services:
       # Optional comma-separated allowlist of Apple IDs the server will accept.
       # Strongly recommended with Funnel.
       ALLOWED_APPLE_IDS: ${ALLOWED_APPLE_IDS:-}
+      # Failed-auth rate limiting per client IP.
+      AUTH_FAILURE_LIMIT: ${AUTH_FAILURE_LIMIT:-10}
+      AUTH_FAILURE_WINDOW_SECONDS: ${AUTH_FAILURE_WINDOW_SECONDS:-900}
       LOG_LEVEL: ${LOG_LEVEL:-info}
     # No credentials live here: callers send Apple ID + app-specific
     # password per request. Keep it that way.
