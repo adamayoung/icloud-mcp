@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Read-only MCP server for iCloud Mail (IMAP) and iCloud Calendar (CalDAV), served over the MCP
+Read-only MCP server for iCloud Mail (IMAP), Calendar (CalDAV) and Contacts (CardDAV), served over the MCP
 Streamable HTTP transport. TypeScript, ESM, Node >= 22, official `@modelcontextprotocol/sdk`,
 Express 5, zod 4, vitest. `README.md` has the user-facing docs (endpoints, config, tool tables).
 
@@ -26,7 +26,8 @@ every PR. Run `npm run check` locally before pushing anyway, and say in the PR t
    - IMAP: open mailboxes only through `withReadOnlyMailbox` (EXAMINE, `readOnly: true`); bodies
      are fetched with BODY.PEEK. Never set `\Seen`. `ImapSession` in `src/tools/mail/session.ts`
      is a `Pick` of read-only `ImapFlow` methods on purpose: don't widen it with write methods.
-   - CalDAV: `CalDavClient` only sends `PROPFIND` and `REPORT`. Don't add PUT/DELETE/POST/MKCALENDAR.
+   - CalDAV/CardDAV: `CalDavClient` and `CardDavClient` only send `PROPFIND` and `REPORT`. Don't
+     add PUT/DELETE/POST/MKCALENDAR.
 2. **Credentials are per request and never stored or logged.** Callers send HTTP Basic
    `appleId:appPassword` (an app-specific password) on every `POST /mcp`, or a bearer token from
    our OAuth server (`src/oauth/`). The server is stateless: a new `McpServer` and transport per
@@ -80,8 +81,10 @@ src/tools/mail/              index.ts (tool registration + error mapping), opera
                              logic), session.ts (connect, read-only session), mime.ts, text.ts
 src/tools/calendar/          index.ts (tools), caldav.ts (CalDavClient), events.ts (ical.js
                              parsing + recurrence expansion), time.ts (zones, ISO parsing)
-test/                        mirrors src; test/mail/fakeSession.ts and test/calendar/fakeICloud.ts
-                             are the fakes for IMAP and CalDAV
+src/tools/contacts/          index.ts (tools), carddav.ts (CardDavClient: PROPFIND/REPORT only),
+                             vcard.ts (ical.js vCard parsing + local search matching)
+test/                        mirrors src; test/mail/fakeSession.ts, test/calendar/fakeICloud.ts and
+                             test/contacts/fakeICloud.ts are the fakes for IMAP, CalDAV, CardDAV
 scripts/smoke.ts             manual smoke test against real iCloud (not part of `check`)
 Dockerfile                   production image (node:22-alpine, non-root)
 infra/                       Bicep for Azure App Service (app.bicep) + one-time setup scripts

@@ -4,7 +4,7 @@ import { SERVER_NAME, SERVER_VERSION } from '../version.js';
 import type { ToolContext } from './context.js';
 
 export const SERVER_INSTRUCTIONS =
-  'Read-only access to the iCloud Mail and Calendar of the Apple ID in the request credentials. ' +
+  'Read-only access to the iCloud Mail, Calendar and Contacts of the Apple ID in the request credentials. ' +
   'No tool can send, move, delete or change anything.';
 
 /** Build an MCP server bound to one request's context, with every tool module registered. */

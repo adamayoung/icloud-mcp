@@ -1,0 +1,99 @@
+import { vi } from 'vitest';
+import type { FetchFn } from '../../src/tools/contacts/carddav.js';
+
+export const ROOT = 'https://contacts.icloud.com/';
+export const PRINCIPAL = 'https://contacts.icloud.com/123456/principal/';
+export const HOME = 'https://p42-contacts.icloud.com/123456/carddav/';
+export const BOOK = `${HOME}card/`;
+/** iCloud writes the home with an explicit port; URL parsing drops it. */
+const HOME_HREF = 'https://p42-contacts.icloud.com:443/123456/carddav/';
+
+export const multistatus = (inner: string) =>
+  `<?xml version="1.0" encoding="UTF-8"?>
+<multistatus xmlns="DAV:" xmlns:card="urn:ietf:params:xml:ns:carddav">${inner}</multistatus>`;
+
+const ok = (prop: string) =>
+  `<propstat><prop>${prop}</prop><status>HTTP/1.1 200 OK</status></propstat>`;
+
+export const principalResponse = multistatus(
+  `<response><href>/</href>${ok('<current-user-principal><href>/123456/principal/</href></current-user-principal>')}</response>`,
+);
+
+export const homeResponse = multistatus(
+  `<response><href>/123456/principal/</href>${ok(`<card:addressbook-home-set><href xmlns="DAV:">${HOME_HREF}</href></card:addressbook-home-set>`)}</response>`,
+);
+
+export const addressBooksResponse = multistatus(`
+<response>
+  <href>/123456/carddav/</href>
+  ${ok('<resourcetype><collection/></resourcetype>')}
+</response>
+<response>
+  <href>/123456/carddav/card/</href>
+  ${ok('<resourcetype><collection/><card:addressbook/></resourcetype><displayname>card</displayname>')}
+</response>`);
+
+const escape = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+
+export const cardsResponse = (cards: Record<string, string>) =>
+  multistatus(
+    Object.entries(cards)
+      .map(
+        ([href, vcf]) =>
+          `<response><href>${href}</href>${ok(`<getetag>"etag-1"</getetag><card:address-data>${escape(vcf)}</card:address-data>`)}</response>`,
+      )
+      .join(''),
+  );
+
+export interface FakeRequest {
+  method: string;
+  url: string;
+  headers: Record<string, string>;
+  body: string;
+}
+
+export type Route = (req: FakeRequest) => Response | undefined;
+
+export const xmlResponse = (body: string, status = 207) =>
+  new Response(body, { status, headers: { 'Content-Type': 'application/xml' } });
+
+/**
+ * A fetch that answers iCloud's CardDAV discovery and serves `cards` (resource name -> vCard)
+ * from the `card` address book to addressbook-query and addressbook-multiget REPORTs.
+ */
+export function fakeICloud(cards: Record<string, string> = {}, routes: Route[] = []) {
+  const requests: FakeRequest[] = [];
+  const fetch = vi.fn<FetchFn>((input, init) => {
+    const req: FakeRequest = {
+      method: init?.method ?? 'GET',
+      url: input instanceof Request ? input.url : input.toString(),
+      headers: Object.fromEntries(new Headers(init?.headers).entries()),
+      body: typeof init?.body === 'string' ? init.body : '',
+    };
+    requests.push(req);
+    for (const route of routes) {
+      const response = route(req);
+      if (response) return Promise.resolve(response);
+    }
+    if (req.method === 'PROPFIND' && req.url === ROOT) {
+      return Promise.resolve(xmlResponse(principalResponse));
+    }
+    if (req.method === 'PROPFIND' && req.url === PRINCIPAL) {
+      return Promise.resolve(xmlResponse(homeResponse));
+    }
+    if (req.method === 'PROPFIND' && req.url === HOME) {
+      return Promise.resolve(xmlResponse(addressBooksResponse));
+    }
+    if (req.method === 'REPORT' && req.url === BOOK) {
+      const entries = Object.entries(cards).map(
+        ([name, vcf]) => [`/123456/carddav/card/${name}`, vcf] as const,
+      );
+      const wanted = req.body.includes('addressbook-multiget')
+        ? entries.filter(([href]) => req.body.includes(`<d:href>${href}</d:href>`))
+        : entries;
+      return Promise.resolve(xmlResponse(cardsResponse(Object.fromEntries(wanted))));
+    }
+    return Promise.resolve(new Response('not found', { status: 404 }));
+  });
+  return { fetch, requests };
+}
