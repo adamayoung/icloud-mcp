@@ -196,7 +196,10 @@ export async function diagnoseCalDav(
   };
 }
 
-/** CardDAV discovery (principal, address book home) and an address book listing. PROPFIND only. */
+/**
+ * CardDAV discovery (principal, address book home), the address books and how many vCards they
+ * hold. PROPFIND only.
+ */
 export async function diagnoseCardDav(
   client: CardDavClient,
   baseUrl: string,
@@ -219,9 +222,23 @@ export async function diagnoseCardDav(
           (b) => `${b.length} address books`,
           describeDavError,
         );
+  const cards =
+    books === undefined
+      ? undefined
+      : await timed(
+          steps,
+          'count contacts',
+          async () => {
+            let total = 0;
+            for (const book of books) total += (await client.listCardHrefs(book.url)).length;
+            return total;
+          },
+          (n) => `${n} vCards`,
+          describeDavError,
+        );
   return {
     service: 'carddav',
-    ok: books !== undefined,
+    ok: cards !== undefined,
     host: new URL(baseUrl).host,
     homeHost: home === undefined ? null : new URL(home).host,
     steps,

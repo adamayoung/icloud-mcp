@@ -161,7 +161,7 @@ describe('findEvent', () => {
       recurrenceRule: null,
       availability: 'busy',
       categories: ['Work', 'Design'],
-      alarms: 1,
+      alarms: [{ action: 'display', minutesBefore: 15, relativeTo: 'start', at: null }],
       created: '2026-11-01T12:00:00Z',
       lastModified: '2026-11-02T08:00:00Z',
     });
@@ -197,5 +197,47 @@ describe('findEvent', () => {
 
   it('marks transparent events as free', () => {
     expect(findEvent(allDayEvent, source, undefined, utc)?.availability).toBe('free');
+  });
+
+  it('reports events without STATUS as confirmed', () => {
+    expect(findEvent(allDayEvent, source, undefined, utc)?.status).toBe('confirmed');
+  });
+
+  it('returns each alarm trigger, skipping Apple’s ACTION:NONE placeholder', () => {
+    const ics = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'BEGIN:VEVENT',
+      'UID:alarms-1',
+      'DTSTART:20261211T090000Z',
+      'DTEND:20261211T100000Z',
+      'STATUS:TENTATIVE',
+      'BEGIN:VALARM',
+      'ACTION:AUDIO',
+      'TRIGGER:-P1D',
+      'END:VALARM',
+      'BEGIN:VALARM',
+      'ACTION:DISPLAY',
+      'TRIGGER;RELATED=END:PT5M',
+      'END:VALARM',
+      'BEGIN:VALARM',
+      'ACTION:EMAIL',
+      'TRIGGER;VALUE=DATE-TIME:20261210T180000Z',
+      'END:VALARM',
+      'BEGIN:VALARM',
+      'ACTION:NONE',
+      'TRIGGER;VALUE=DATE-TIME:19760401T005545Z',
+      'END:VALARM',
+      'END:VEVENT',
+      'END:VCALENDAR',
+      '',
+    ].join('\r\n');
+    const event = findEvent(ics, source, undefined, utc);
+    expect(event?.status).toBe('tentative');
+    expect(event?.alarms).toEqual([
+      { action: 'audio', minutesBefore: 1440, relativeTo: 'start', at: null },
+      { action: 'display', minutesBefore: -5, relativeTo: 'end', at: null },
+      { action: 'email', minutesBefore: null, relativeTo: null, at: '2026-12-10T18:00:00Z' },
+    ]);
   });
 });

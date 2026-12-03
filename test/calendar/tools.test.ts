@@ -175,6 +175,8 @@ describe('calendar tools', () => {
     const { call } = await connect([calendarData(objects)]);
     const single = await call('calendar_get_event', { eventId: 'home/single.ics' });
     expect(single.structuredContent!.event).toMatchObject({
+      calendarId: 'home',
+      calendarName: 'Home',
       title: 'Design review',
       description: 'Bring the mocks.\nAnd coffee.',
       attendees: [{ email: 'alex@example.com' }, { email: 'sam@example.com' }],
@@ -272,7 +274,7 @@ describe('calendar tools', () => {
     },
   };
 
-  it('finds free time inside working hours, skipping free, cancelled and all-day events', async () => {
+  it('finds free time inside working hours, blocking busy all-day events but skipping free and cancelled ones', async () => {
     const { call } = await connect([calendarData(freeSlotObjects)]);
     const result = await call('calendar_find_free_slots', {
       start: '2026-11-30',
@@ -289,19 +291,36 @@ describe('calendar tools', () => {
       timeZone: 'Europe/London',
       durationMinutes: 30,
       workingHours: { start: '09:00', end: '17:00', days: ['mon', 'tue', 'wed', 'thu', 'fri'] },
-      busyEvents: 2,
+      busyEvents: 3,
       truncated: false,
     });
     expect(content.slots.map((s) => [s.start, s.end, s.minutes])).toEqual([
       ['2026-11-30T09:00:00+00:00', '2026-11-30T09:30:00+00:00', 30],
       ['2026-11-30T10:00:00+00:00', '2026-11-30T17:00:00+00:00', 420],
       ['2026-12-01T09:00:00+00:00', '2026-12-01T17:00:00+00:00', 480],
-      ['2026-12-02T09:00:00+00:00', '2026-12-02T17:00:00+00:00', 480],
       ['2026-12-03T09:00:00+00:00', '2026-12-03T14:00:00+00:00', 300],
       ['2026-12-03T15:00:00+00:00', '2026-12-03T17:00:00+00:00', 120],
       ['2026-12-04T09:00:00+00:00', '2026-12-04T17:00:00+00:00', 480],
     ]);
-    expect(content).toMatchObject({ count: 7 });
+    // The busy all-day day off (Wednesday) blocks the day; the free all-day event doesn't.
+    expect(content).toMatchObject({ count: 6 });
+  });
+
+  it('ignores all-day events when includeAllDayEvents is false', async () => {
+    const { call } = await connect([calendarData(freeSlotObjects)]);
+    const result = await call('calendar_find_free_slots', {
+      start: '2026-12-02',
+      end: '2026-12-03',
+      durationMinutes: 30,
+      timeZone: 'Europe/London',
+      includeAllDayEvents: false,
+    });
+    expect(result.structuredContent).toMatchObject({
+      busyEvents: 0,
+      slots: [
+        { start: '2026-12-02T09:00:00+00:00', end: '2026-12-02T17:00:00+00:00', minutes: 480 },
+      ],
+    });
   });
 
   it('honours custom hours, days, duration and busy all-day events', async () => {
@@ -314,7 +333,6 @@ describe('calendar tools', () => {
       workdayStart: '08:00',
       workdayEnd: '10:30',
       workingDays: ['wed', 'thu'],
-      includeAllDayEvents: true,
     });
     const slots = (result.structuredContent as { slots: { start: string; end: string }[] }).slots;
     // Wednesday is the busy day off; Thursday has the 09:00 New York design review.
@@ -328,7 +346,6 @@ describe('calendar tools', () => {
       workdayStart: '08:00',
       workdayEnd: '10:30',
       workingDays: ['wed', 'thu'],
-      includeAllDayEvents: true,
     });
     expect(
       (shorter.structuredContent as { slots: { start: string; end: string }[] }).slots,

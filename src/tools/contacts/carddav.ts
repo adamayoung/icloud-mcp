@@ -8,6 +8,8 @@ export const ICLOUD_CARDDAV_URL = 'https://contacts.icloud.com/';
 const ICLOUD_HOST = /^([a-z0-9-]+\.)*icloud\.com$/i;
 const MAX_REDIRECTS = 5;
 const DEFAULT_TIMEOUT_MS = 30_000;
+/** vCards per addressbook-multiget. Kept modest because cards with photos are large. */
+const MULTIGET_BATCH = 100;
 
 export type FetchFn = typeof fetch;
 
@@ -53,6 +55,9 @@ const xml = new XMLParser({
   ignoreAttributes: true,
   parseTagValue: false,
   trimValues: true,
+  // iCloud escapes the CR of every vCard line as `&#13;`; without decoding numeric references the
+  // card starts `BEGIN:VCARD&#13;` and no longer parses.
+  htmlEntities: true,
   isArray: (name) => ['response', 'propstat', 'href'].includes(name),
 });
 
@@ -181,13 +186,47 @@ export class CardDavClient {
   }
 
   /**
-   * Every vCard in an address book (RFC 6352 addressbook-query with no filter). Matching is done
-   * by the caller, since iCloud's support for server-side text-match filters is not documented.
+   * Every vCard in an address book. The members are listed with a Depth 1 PROPFIND and fetched in
+   * batches with addressbook-multiget (as DAVx5 does), rather than with an unfiltered
+   * addressbook-query, which returned no contacts from iCloud. Matching is done by the caller,
+   * since iCloud ignores parts of CardDAV filters.
    */
   async listCards(addressBookUrl: string): Promise<VCardObject[]> {
-    const body = `<card:addressbook-query ${NS}>
+    const hrefs = await this.listCardHrefs(addressBookUrl);
+    const cards: VCardObject[] = [];
+    for (let i = 0; i < hrefs.length; i += MULTIGET_BATCH) {
+      cards.push(...(await this.#multiget(addressBookUrl, hrefs.slice(i, i + MULTIGET_BATCH))));
+    }
+    return cards;
+  }
+
+  /** Paths of the vCard resources in an address book (members that aren't collections). */
+  async listCardHrefs(addressBookUrl: string): Promise<string[]> {
+    const result = await this.#propfind(
+      addressBookUrl,
+      1,
+      `<d:propfind ${NS}><d:prop><d:resourcetype/><d:getetag/></d:prop></d:propfind>`,
+    );
+    const book = new URL(result.url);
+    const bookPath = book.pathname.endsWith('/') ? book.pathname : `${book.pathname}/`;
+    const hrefs: string[] = [];
+    for (const response of result.responses) {
+      const url = new URL(response.href, result.url);
+      if (url.host !== book.host || !url.pathname.startsWith(bookPath)) continue;
+      if (url.pathname === bookPath || url.pathname.endsWith('/')) continue;
+      const resourceType = asNode(response.props.resourcetype);
+      if (resourceType && 'collection' in resourceType) continue;
+      hrefs.push(url.pathname);
+    }
+    return hrefs;
+  }
+
+  async #multiget(addressBookUrl: string, paths: string[]): Promise<VCardObject[]> {
+    if (paths.length === 0) return [];
+    const body = `<card:addressbook-multiget ${NS}>
   <d:prop><d:getetag/><card:address-data/></d:prop>
-</card:addressbook-query>`;
+${paths.map((p) => `  <d:href>${escapeXml(p)}</d:href>`).join('\n')}
+</card:addressbook-multiget>`;
     const result = await this.#send('REPORT', addressBookUrl, body, 1);
     return this.#objects(result.url, parseMultistatus(result.body));
   }
@@ -195,18 +234,14 @@ export class CardDavClient {
   /** One vCard, or `null` if it doesn't exist. */
   async getCard(cardUrl: string): Promise<VCardObject | null> {
     const parent = cardUrl.slice(0, cardUrl.lastIndexOf('/') + 1);
-    const body = `<card:addressbook-multiget ${NS}>
-  <d:prop><d:getetag/><card:address-data/></d:prop>
-  <d:href>${escapeXml(new URL(cardUrl).pathname)}</d:href>
-</card:addressbook-multiget>`;
-    const result = await this.#send('REPORT', parent, body, 1);
-    const [object] = this.#objects(result.url, parseMultistatus(result.body));
+    const [object] = await this.#multiget(parent, [new URL(cardUrl).pathname]);
     return object ?? null;
   }
 
   #objects(baseUrl: string, responses: DavResponse[]): VCardObject[] {
     return responses.flatMap((response) => {
-      const data = text(response.props['address-data']);
+      // Trimmed again: the CR of the last line is only decoded after the parser trims.
+      const data = text(response.props['address-data'])?.trim();
       if (!data) return [];
       return [
         { url: new URL(response.href, baseUrl).href, etag: text(response.props.getetag), data },

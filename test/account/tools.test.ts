@@ -49,6 +49,19 @@ const cardDav: Route = (req) => {
       ),
     );
   }
+  if (req.url === 'https://p42-contacts.icloud.com/123456/carddavhome/card/') {
+    return xmlResponse(
+      multistatus(
+        '<response><href>/123456/carddavhome/card/</href><propstat><prop><resourcetype><collection/><addressbook xmlns="urn:ietf:params:xml:ns:carddav"/></resourcetype></prop><status>HTTP/1.1 200 OK</status></propstat></response>' +
+          ['a', 'b', 'c']
+            .map(
+              (n) =>
+                `<response><href>/123456/carddavhome/card/${n}.vcf</href><propstat><prop><resourcetype/><getetag>"${n}"</getetag></prop><status>HTTP/1.1 200 OK</status></propstat></response>`,
+            )
+            .join(''),
+      ),
+    );
+  }
   return undefined;
 };
 
@@ -435,6 +448,7 @@ describe('account tools', () => {
             steps: [
               { step: 'find principal and address book home', ok: true },
               { step: 'list address books', ok: true, detail: '1 address books' },
+              { step: 'count contacts', ok: true, detail: '3 vCards' },
             ],
           },
         ],

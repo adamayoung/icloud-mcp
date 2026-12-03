@@ -1,3 +1,4 @@
+import { deflateRawSync, inflateRawSync } from 'node:zlib';
 import { z } from 'zod';
 
 /**
@@ -5,14 +6,19 @@ import { z } from 'zod';
  * to answer "what changed since then" travels in the cursor: per mail folder the UIDVALIDITY and
  * UIDNEXT seen last time, per calendar the RFC 6578 sync token, and when the cursor was issued.
  *
- * It's base64url JSON, not encrypted or signed. That's fine: it holds no credentials, and a
+ * It's deflated JSON in base64url (`c2.`; the older uncompressed `c1.` form is still read), not
+ * encrypted or signed. Sync tokens and folder names repeat a lot, so deflate roughly halves it or
+ * better. That's fine: it holds no credentials, and a
  * tampered cursor can only make the caller's own query start from somewhere else. Everything in
  * it is still validated, and folder paths and calendar ids are only ever used to look up entries
  * for folders and calendars the caller is asking about now.
  */
 
 export const MAX_CURSOR_LENGTH = 32_768;
-const PREFIX = 'c1.';
+/** Inflated JSON can't be bigger than this, so a crafted cursor can't balloon in memory. */
+const MAX_JSON_LENGTH = 256 * 1024;
+const PLAIN_PREFIX = 'c1.';
+const PREFIX = 'c2.';
 
 const cursorSchema = z.object({
   /** Issued at, epoch ms. */
@@ -42,18 +48,21 @@ export class InvalidCursorError extends Error {
 }
 
 export function encodeCursor(cursor: ChangeCursor): string {
-  return PREFIX + Buffer.from(JSON.stringify(cursor), 'utf8').toString('base64url');
+  const json = Buffer.from(JSON.stringify(cursor), 'utf8');
+  return PREFIX + deflateRawSync(json, { level: 9 }).toString('base64url');
 }
 
 export function decodeCursor(value: string): ChangeCursor {
-  if (!value.startsWith(PREFIX) || value.length > MAX_CURSOR_LENGTH) {
-    throw new InvalidCursorError();
-  }
+  if (value.length > MAX_CURSOR_LENGTH) throw new InvalidCursorError();
+  const compressed = value.startsWith(PREFIX);
+  if (!compressed && !value.startsWith(PLAIN_PREFIX)) throw new InvalidCursorError();
   const payload = value.slice(PREFIX.length);
   if (!/^[A-Za-z0-9_-]*$/.test(payload)) throw new InvalidCursorError();
   let json: unknown;
   try {
-    json = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+    const bytes = Buffer.from(payload, 'base64url');
+    const raw = compressed ? inflateRawSync(bytes, { maxOutputLength: MAX_JSON_LENGTH }) : bytes;
+    json = JSON.parse(raw.toString('utf8'));
   } catch {
     throw new InvalidCursorError();
   }

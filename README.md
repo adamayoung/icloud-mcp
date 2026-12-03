@@ -197,7 +197,7 @@ the principal, so nothing about the account is cached between requests.
 | `calendar_list_events`     | Occurrences overlapping `start`..`end` (up to 366 days), across all or chosen calendars                        |
 | `calendar_search_events`   | Occurrences in `start`..`end` whose title, location, notes, organizer, attendees or categories contain `query` |
 | `calendar_find_free_slots` | Free gaps of at least `durationMinutes` in `start`..`end`, inside working hours, in `timeZone`                 |
-| `calendar_get_event`       | One event in full (description, organizer, attendees, RRULE, alarms count, ...)                                |
+| `calendar_get_event`       | One event in full (calendar name, description, organizer, attendees, RRULE, alarm triggers, ...)               |
 
 - **Recurring events are expanded** client-side with [ical.js](https://github.com/kewisch/ical.js),
   honouring `RRULE`, `RDATE`, `EXDATE` and moved or edited occurrences. Each occurrence carries a
@@ -210,9 +210,15 @@ the principal, so nothing about the account is cached between requests.
   events. They are resolved inside the caller's own calendar home and nowhere else.
 - **Free slots** default to 09:00 to 17:00, Monday to Friday (`workdayStart`, `workdayEnd`,
   `workingDays`). Every occurrence is busy except ones marked free (`TRANSP:TRANSPARENT`) or
-  cancelled. All-day events are ignored unless `includeAllDayEvents` is true. Each slot is the whole
-  free gap, not cut into `durationMinutes` pieces. Your reply to an invitation isn't checked, so a
+  cancelled, so a busy all-day event (annual leave, say) blocks its whole day; all-day events
+  marked free don't. Set `includeAllDayEvents` to false to ignore all-day events. Each slot is the
+  whole free gap, not cut into `durationMinutes` pieces. Your reply to an invitation isn't checked, so a
   declined event still counts as busy.
+- **Status** is `confirmed`, `tentative` or `cancelled`. Apple Calendar only writes `STATUS` on
+  invitations, so an event without one is reported as `confirmed`.
+- **Alarms** come back as triggers: `{ action, minutesBefore, relativeTo, at }`, e.g.
+  `minutesBefore: 15, relativeTo: "start"` for "15 minutes before", or an absolute `at` instant.
+  Apple's `ACTION:NONE` placeholder alarms are left out.
 - **Search** is a case-insensitive substring match done by the server after expanding the range,
   so it finds moved or renamed occurrences of a series too.
 - **Credentials only go to `*.icloud.com` over HTTPS.** Redirects are followed by hand and each hop
@@ -228,9 +234,10 @@ through the principal, like calendar.
 | `contacts_search_contacts` | Contacts matching every word of `query` (name, nickname, org, title, email, phone): `id`, name, organization, emails, phones |
 | `contacts_get_contact`     | One contact in full: names, org, emails, phones, postal addresses, URLs, birthday and other dates, related names, note       |
 
-- **Search runs on the server, not in iCloud.** iCloud's support for CardDAV text-match filters
-  isn't documented, so each search fetches the address book once (`addressbook-query` with no
-  filter) and matches locally. Phone numbers also match on digits alone (`7700900123`).
+- **Search runs on the server, not in iCloud.** iCloud ignores parts of CardDAV filters, so each
+  search lists the address book with a `Depth: 1` `PROPFIND`, fetches the cards in batches of 100
+  with `addressbook-multiget`, and matches locally. (An unfiltered `addressbook-query` returned
+  no contacts from iCloud.) Phone numbers also match on digits alone (`7700900123`).
 - **Groups are left out**, photos are never returned (only `hasPhoto`), and notes are cut at
   10,000 characters. Apple's labels (`_$!<Mobile>!$_`, `X-ABLabel`) come back as plain lowercase
   labels such as `mobile`, `home` or a custom one.
@@ -273,7 +280,7 @@ Tools that span mail and calendar. Like the rest, they only read: folders are ch
 | `account_list_changes`  | What changed since a `cursor` from an earlier call: new mail in up to 5 folders (sender, subject, date, mailing-list flag; never bodies) and events added, changed or removed per calendar. |
 | `account_get_identity`  | Who the credentials belong to, as iCloud describes the account: display name and email addresses, preferred first.                                                                          |
 | `account_diagnose_mail` | IMAP step by step (TLS login, `LIST`, `STATUS INBOX`) with timings, the server's capabilities, and why a failed step failed.                                                                |
-| `account_diagnose_dav`  | CalDAV (`caldav.icloud.com`) and CardDAV (`contacts.icloud.com`) discovery step by step with timings and the shard host each home lives on.                                                 |
+| `account_diagnose_dav`  | CalDAV (`caldav.icloud.com`) and CardDAV (`contacts.icloud.com`) discovery step by step with timings, the shard host each home lives on, and how many vCards the address books hold.        |
 
 - **The changes cursor carries all the state.** The server stores nothing, so the cursor holds,
   per folder, the `UIDVALIDITY` and `UIDNEXT` seen last time, and per calendar the RFC 6578 sync
@@ -284,7 +291,8 @@ Tools that span mail and calendar. Like the rest, they only read: folders are ch
 - **States.** `baseline` means the folder or calendar wasn't in the cursor and is tracked from now.
   `reset` means iCloud can't compare any more (`UIDVALIDITY` changed or the sync token expired),
   so it starts again from now. `untracked` means iCloud gave the calendar no sync token.
-- **The cursor isn't secret.** It's base64url JSON with no credentials. Tampering with it only
+- **The cursor isn't secret.** It's deflated JSON in base64url (`c2.`), with no credentials.
+  Older uncompressed `c1.` cursors are still accepted. Tampering with it only
   changes where the caller's own query starts; it's validated before use.
 - **Diagnostics never echo upstream error text,** only our own description plus a status or
   socket error code (for example `HTTP 503` or `ENOTFOUND`), and they report hosts, not URLs,
