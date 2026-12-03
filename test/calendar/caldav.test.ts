@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { AppleCredentials } from '../../src/auth/credentials.js';
 import { CalDavClient, CalDavError, parseMultistatus } from '../../src/tools/calendar/caldav.js';
-import { HOME, ROOT, eventsResponse, fakeICloud, xmlResponse } from './fakeICloud.js';
+import { HOME, ROOT, eventsResponse, fakeICloud, multistatus, xmlResponse } from './fakeICloud.js';
 import { singleEvent } from './fixtures.js';
 
 const credentials = new AppleCredentials('me@icloud.com', 'abcd-efgh-ijkl-mnop');
@@ -35,6 +35,7 @@ describe('CalDavClient', () => {
         timeZone: 'Europe/London',
         components: ['VEVENT'],
         readOnly: false,
+        syncToken: 'home-token-1',
       },
       {
         url: 'https://p42-caldav.icloud.com/123456/calendars/ABC-DEF/',
@@ -44,6 +45,7 @@ describe('CalDavClient', () => {
         timeZone: null,
         components: ['VEVENT'],
         readOnly: true,
+        syncToken: 'work-token-1',
       },
       {
         url: 'https://p42-caldav.icloud.com/123456/calendars/tasks/',
@@ -53,6 +55,7 @@ describe('CalDavClient', () => {
         timeZone: null,
         components: ['VTODO'],
         readOnly: false,
+        syncToken: null,
       },
     ]);
   });
@@ -185,6 +188,94 @@ describe('CalDavClient', () => {
       .calendarHome()
       .catch((e: unknown) => e);
     expect(error).toMatchObject({ status: 503, isAuthFailure: false });
+  });
+});
+
+describe('CalDavClient sync and identity', () => {
+  const calendar = 'https://p42-caldav.icloud.com/123456/calendars/home/';
+
+  it('reports changed and removed members and the new token (RFC 6578)', async () => {
+    const { fetch, requests } = fakeICloud([
+      (req) =>
+        req.method === 'REPORT' && req.url === calendar
+          ? xmlResponse(
+              multistatus(`
+<response><href>/123456/calendars/home/</href><propstat><prop><getetag>"c"</getetag></prop><status>HTTP/1.1 200 OK</status></propstat></response>
+<response><href>/123456/calendars/home/new.ics</href><propstat><prop><getetag>"1"</getetag></prop><status>HTTP/1.1 200 OK</status></propstat></response>
+<response><href>/123456/calendars/home/gone.ics</href><status>HTTP/1.1 404 Not Found</status></response>
+<sync-token>home-token-2</sync-token>`),
+            )
+          : undefined,
+    ]);
+    const result = await new CalDavClient(credentials, { fetch }).syncCollection(
+      calendar,
+      'home-token-1',
+    );
+    expect(result).toEqual({
+      expired: false,
+      token: 'home-token-2',
+      changed: [`${calendar}new.ics`],
+      removed: [`${calendar}gone.ics`],
+    });
+    const [report] = requests;
+    expect(report?.body).toContain('<d:sync-token>home-token-1</d:sync-token>');
+    expect(report?.body).toContain('<d:sync-level>1</d:sync-level>');
+  });
+
+  it('escapes the token it sends back', async () => {
+    const { fetch, requests } = fakeICloud([
+      () => xmlResponse(multistatus('<sync-token>t2</sync-token>')),
+    ]);
+    await new CalDavClient(credentials, { fetch }).syncCollection(calendar, '<x>&"');
+    expect(requests[0]?.body).not.toContain('<x>');
+  });
+
+  it.each([403, 409])('treats a %i from sync-collection as an expired token', async (status) => {
+    const { fetch } = fakeICloud([() => new Response('valid-sync-token', { status })]);
+    const result = await new CalDavClient(credentials, { fetch }).syncCollection(calendar, 'old');
+    expect(result).toEqual({ expired: true });
+  });
+
+  it('still throws auth failures from sync-collection', async () => {
+    const { fetch } = fakeICloud([() => new Response('no', { status: 401 })]);
+    await expect(
+      new CalDavClient(credentials, { fetch }).syncCollection(calendar, 'old'),
+    ).rejects.toMatchObject({ isAuthFailure: true });
+  });
+
+  it('fetches several objects in one multiget', async () => {
+    const { fetch, requests } = fakeICloud([
+      (req) =>
+        req.method === 'REPORT'
+          ? xmlResponse(eventsResponse({ '/123456/calendars/home/a.ics': singleEvent }))
+          : undefined,
+    ]);
+    const objects = await new CalDavClient(credentials, { fetch }).multiget(calendar, [
+      `${calendar}a.ics`,
+      `${calendar}b.ics`,
+    ]);
+    expect(objects.map((o) => o.url)).toEqual([`${calendar}a.ics`]);
+    expect(requests[0]?.body).toContain('<d:href>/123456/calendars/home/b.ics</d:href>');
+    expect(await new CalDavClient(credentials, { fetch }).multiget(calendar, [])).toEqual([]);
+    expect(requests).toHaveLength(1);
+  });
+
+  it('reads the principal display name and emails, preferred first', async () => {
+    const { fetch } = fakeICloud([
+      (req) =>
+        req.url === 'https://caldav.icloud.com/123456/principal/' &&
+        req.body.includes('calendar-user-address-set')
+          ? xmlResponse(
+              multistatus(
+                `<response><href>/123456/principal/</href><propstat><prop><displayname>Sam Example</displayname><cal:calendar-user-address-set><href>urn:uuid:abc</href><href>mailto:sam@example.com</href><href preferred="1">mailto:sam@icloud.com</href><href>mailto:sam@icloud.com</href></cal:calendar-user-address-set></prop><status>HTTP/1.1 200 OK</status></propstat></response>`,
+              ),
+            )
+          : undefined,
+    ]);
+    expect(await new CalDavClient(credentials, { fetch }).principalInfo()).toEqual({
+      displayName: 'Sam Example',
+      emails: ['sam@icloud.com', 'sam@example.com'],
+    });
   });
 });
 

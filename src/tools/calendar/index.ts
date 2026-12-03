@@ -29,12 +29,13 @@ const SEGMENT = /^[^/\\]{1,255}$/;
 const isSafeSegment = (s: string) => SEGMENT.test(s) && s !== '.' && s !== '..';
 
 /** Last path segment of a collection URL, used as the calendar's id. */
-function calendarIdOf(url: string): string {
+export function calendarIdOf(url: string): string {
   const segments = new URL(url).pathname.split('/').filter(Boolean);
   return decodeURIComponent(segments.at(-1) ?? '');
 }
 
-function resourceNameOf(url: string): string {
+/** Last path segment of an object URL, e.g. `event.ics`. */
+export function resourceNameOf(url: string): string {
   return decodeURIComponent(new URL(url).pathname.split('/').filter(Boolean).at(-1) ?? '');
 }
 
@@ -51,7 +52,7 @@ function eventUrl(home: string, eventId: string): { calendarId: string; url: str
   };
 }
 
-const holdsEvents = (c: CalendarCollection) =>
+export const holdsEvents = (c: CalendarCollection) =>
   c.components.length === 0 || c.components.includes('VEVENT');
 
 function calendarJson(c: CalendarCollection) {

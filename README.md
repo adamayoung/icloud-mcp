@@ -245,6 +245,34 @@ fetched with `BODY.PEEK`, so nothing is ever marked as read, moved or changed.
 
 Messages are addressed by `folder` + `uid` as returned by `mail_search_messages`.
 
+## Account tools
+
+Tools that span mail and calendar. Like the rest, they only read: folders are checked with IMAP
+`STATUS` or opened with `EXAMINE`, and DAV requests are `PROPFIND` and `REPORT`.
+
+| Tool                    | What it does                                                                                                                                                                                |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `account_list_changes`  | What changed since a `cursor` from an earlier call: new mail in up to 5 folders (sender, subject, date, mailing-list flag; never bodies) and events added, changed or removed per calendar. |
+| `account_get_identity`  | Who the credentials belong to, as iCloud describes the account: display name and email addresses, preferred first.                                                                          |
+| `account_diagnose_mail` | IMAP step by step (TLS login, `LIST`, `STATUS INBOX`) with timings, the server's capabilities, and why a failed step failed.                                                                |
+| `account_diagnose_dav`  | CalDAV (`caldav.icloud.com`) and CardDAV (`contacts.icloud.com`) discovery step by step with timings and the shard host each home lives on.                                                 |
+
+- **The changes cursor carries all the state.** The server stores nothing, so the cursor holds,
+  per folder, the `UIDVALIDITY` and `UIDNEXT` seen last time, and per calendar the RFC 6578 sync
+  token. Call without a cursor to set a baseline, then pass back the `cursor` from each result.
+  New mail is the UIDs between the old and new `UIDNEXT`. Calendars whose sync token hasn't moved
+  cost no extra request; the others get a `sync-collection` `REPORT` and a `calendar-multiget` for
+  what changed. An event counts as `added` if its `CREATED` is after the cursor was issued.
+- **States.** `baseline` means the folder or calendar wasn't in the cursor and is tracked from now.
+  `reset` means iCloud can't compare any more (`UIDVALIDITY` changed or the sync token expired),
+  so it starts again from now. `untracked` means iCloud gave the calendar no sync token.
+- **The cursor isn't secret.** It's base64url JSON with no credentials. Tampering with it only
+  changes where the caller's own query starts; it's validated before use.
+- **Diagnostics never echo upstream error text,** only our own description plus a status or
+  socket error code (for example `HTTP 503` or `ENOTFOUND`), and they report hosts, not URLs,
+  since iCloud paths contain the account's numeric id. Rejected credentials still count towards
+  the failed-auth rate limit.
+
 ## Project layout
 
 ```
@@ -264,6 +292,7 @@ src/
   tools/mail/           iCloud Mail (IMAP) tools
   tools/calendar/       iCloud Calendar (CalDAV) tools
   tools/contacts/       iCloud Contacts (CardDAV) tools
+  tools/account/        changes feed, identity and connection diagnostics (mail + DAV)
 test/                   vitest + supertest
 ```
 

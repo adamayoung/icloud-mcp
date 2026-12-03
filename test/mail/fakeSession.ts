@@ -9,6 +9,10 @@ export interface FakeMailbox {
   parts?: Record<string, string>;
   /** UIDs `search` returns. Defaults to every message. */
   searchResult?: number[];
+  /** STATUS UIDVALIDITY. Defaults to 1. */
+  uidValidity?: bigint;
+  /** STATUS UIDNEXT. Defaults to the highest UID + 1. */
+  uidNext?: number;
 }
 
 /**
@@ -31,6 +35,25 @@ export function createFakeSession(
 
   const session = {
     list: vi.fn(() => Promise.resolve(folders)),
+    status: vi.fn((path: string) => {
+      const found = mailboxes[path];
+      if (found === undefined) {
+        return Promise.reject(
+          Object.assign(new Error(`Mailbox doesn't exist: ${path}`), { code: 'NotFound' }),
+        );
+      }
+      return Promise.resolve({
+        path,
+        messages: found.messages.length,
+        uidValidity: found.uidValidity ?? 1n,
+        uidNext: found.uidNext ?? Math.max(0, ...found.messages.map((m) => m.uid)) + 1,
+      });
+    }),
+    capabilities: new Map<string, boolean | number>([
+      ['IMAP4rev1', true],
+      ['IDLE', true],
+    ]),
+    serverInfo: { name: 'Fake IMAP', vendor: 'Example', version: '1.0' },
     getMailboxLock: vi.fn((path: string, options?: { readOnly?: boolean }) => {
       if (mailboxes[path] === undefined) {
         return Promise.reject(
