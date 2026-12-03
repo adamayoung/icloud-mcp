@@ -23,7 +23,34 @@ const EnvSchema = z.object({
   TRUST_PROXY: z
     .union([z.literal('loopback'), z.coerce.number().int().min(0).max(10)])
     .default('loopback'),
+  // OAuth (for Claude.ai, Desktop and mobile). On only when both PUBLIC_URL and OAUTH_TOKEN_KEY
+  // are set; Basic auth keeps working either way.
+  PUBLIC_URL: z.url({ protocol: /^https?$/ }).optional(),
+  OAUTH_TOKEN_KEY: z.string().trim().optional(),
+  OAUTH_ACCESS_TOKEN_TTL_SECONDS: z.coerce.number().int().min(60).max(86_400).default(3600),
+  OAUTH_REFRESH_TOKEN_TTL_SECONDS: z.coerce
+    .number()
+    .int()
+    .min(3600)
+    .max(90 * 86_400)
+    .default(30 * 86_400),
+  OAUTH_REDIRECT_URIS: csv,
 });
+
+/** Where Claude's hosted apps (claude.ai, Desktop, mobile, Cowork) send the OAuth response. */
+export const CLAUDE_REDIRECT_URI = 'https://claude.ai/api/mcp/auth_callback';
+
+export interface OAuthConfig {
+  /** Public origin of this server, e.g. https://mcp.example.com. Also the OAuth issuer. */
+  readonly publicUrl: URL;
+  /** 32-byte AES-256-GCM key that seals OAuth tokens. The only server-side secret. */
+  readonly tokenKey: Buffer;
+  readonly accessTokenTtlSeconds: number;
+  /** Absolute lifetime of a sign-in: rotated refresh tokens keep the first one's expiry. */
+  readonly refreshTokenTtlSeconds: number;
+  /** Exact non-loopback redirect URIs clients may register. Loopback (Claude Code) is always ok. */
+  readonly redirectUris: readonly string[];
+}
 
 export interface Config {
   readonly host: string;
@@ -37,6 +64,8 @@ export interface Config {
   readonly authFailureWindowMs: number;
   /** Express `trust proxy` setting: 'loopback' or the number of trusted proxy hops. */
   readonly trustProxy: 'loopback' | number;
+  /** OAuth authorization server settings, or undefined when OAuth is off. */
+  readonly oauth?: OAuthConfig;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -59,5 +88,51 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     authFailureLimit: e.AUTH_FAILURE_LIMIT,
     authFailureWindowMs: e.AUTH_FAILURE_WINDOW_SECONDS * 1000,
     trustProxy: e.TRUST_PROXY,
+    oauth: oauthConfig(e),
+  };
+}
+
+function oauthConfig(e: z.infer<typeof EnvSchema>): OAuthConfig | undefined {
+  if (e.PUBLIC_URL === undefined && e.OAUTH_TOKEN_KEY === undefined) return undefined;
+  if (e.PUBLIC_URL === undefined || e.OAUTH_TOKEN_KEY === undefined) {
+    throw new Error('Invalid configuration: set both PUBLIC_URL and OAUTH_TOKEN_KEY, or neither');
+  }
+
+  const publicUrl = new URL(e.PUBLIC_URL);
+  const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(publicUrl.hostname);
+  if (publicUrl.protocol !== 'https:' && !loopback) {
+    throw new Error('Invalid configuration: PUBLIC_URL must be https (except on localhost)');
+  }
+  if (publicUrl.pathname !== '/' || publicUrl.search !== '' || publicUrl.hash !== '') {
+    throw new Error('Invalid configuration: PUBLIC_URL must be an origin, e.g. https://host');
+  }
+
+  // Never echo the value: it's the one secret the server has.
+  if (e.OAUTH_TOKEN_KEY.startsWith('@Microsoft.KeyVault(')) {
+    throw new Error(
+      "Invalid configuration: OAUTH_TOKEN_KEY is an unresolved Key Vault reference. Check the app's " +
+        'identity has Key Vault Secrets User on the vault (infra/oauth-setup.sh)',
+    );
+  }
+  const tokenKey = Buffer.from(e.OAUTH_TOKEN_KEY, 'base64');
+  if (tokenKey.length !== 32 || !/^[A-Za-z0-9+/]+={0,2}$/.test(e.OAUTH_TOKEN_KEY)) {
+    throw new Error(
+      'Invalid configuration: OAUTH_TOKEN_KEY must be 32 random bytes, base64 encoded ' +
+        '(openssl rand -base64 32)',
+    );
+  }
+
+  for (const uri of e.OAUTH_REDIRECT_URIS) {
+    if (!URL.canParse(uri) || new URL(uri).protocol !== 'https:') {
+      throw new Error('Invalid configuration: OAUTH_REDIRECT_URIS must be https URLs');
+    }
+  }
+
+  return {
+    publicUrl,
+    tokenKey,
+    accessTokenTtlSeconds: e.OAUTH_ACCESS_TOKEN_TTL_SECONDS,
+    refreshTokenTtlSeconds: e.OAUTH_REFRESH_TOKEN_TTL_SECONDS,
+    redirectUris: [CLAUDE_REDIRECT_URI, ...e.OAUTH_REDIRECT_URIS],
   };
 }

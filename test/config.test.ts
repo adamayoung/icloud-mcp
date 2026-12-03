@@ -38,4 +38,43 @@ describe('loadConfig', () => {
     expect(() => loadConfig({ PORT: 'abc' })).toThrow(/PORT/);
     expect(() => loadConfig({ LOG_LEVEL: 'loud' })).toThrow(/LOG_LEVEL/);
   });
+
+  describe('OAuth', () => {
+    const key = Buffer.alloc(32, 7).toString('base64');
+
+    it('is off unless PUBLIC_URL and OAUTH_TOKEN_KEY are both set', () => {
+      expect(loadConfig({}).oauth).toBeUndefined();
+      expect(() => loadConfig({ PUBLIC_URL: 'https://mcp.example.com' })).toThrow(/both/);
+      expect(() => loadConfig({ OAUTH_TOKEN_KEY: key })).toThrow(/both/);
+    });
+
+    it('parses the settings with defaults', () => {
+      const { oauth } = loadConfig({ PUBLIC_URL: 'https://mcp.example.com', OAUTH_TOKEN_KEY: key });
+      expect(oauth?.publicUrl.href).toBe('https://mcp.example.com/');
+      expect(oauth?.tokenKey).toEqual(Buffer.alloc(32, 7));
+      expect(oauth?.accessTokenTtlSeconds).toBe(3600);
+      expect(oauth?.refreshTokenTtlSeconds).toBe(30 * 86_400);
+      expect(oauth?.redirectUris).toEqual(['https://claude.ai/api/mcp/auth_callback']);
+    });
+
+    it('rejects a bad PUBLIC_URL without echoing the key', () => {
+      const base = { OAUTH_TOKEN_KEY: key };
+      expect(() => loadConfig({ ...base, PUBLIC_URL: 'http://mcp.example.com' })).toThrow(/https/);
+      expect(() => loadConfig({ ...base, PUBLIC_URL: 'https://mcp.example.com/mcp' })).toThrow(
+        /origin/,
+      );
+      expect(loadConfig({ ...base, PUBLIC_URL: 'http://localhost:3000' }).oauth).toBeDefined();
+    });
+
+    it('rejects a key that is not 32 base64 bytes, without echoing it', () => {
+      const short = Buffer.alloc(16, 1).toString('base64');
+      try {
+        loadConfig({ PUBLIC_URL: 'https://mcp.example.com', OAUTH_TOKEN_KEY: short });
+        expect.unreachable();
+      } catch (error) {
+        expect(String(error)).toMatch(/OAUTH_TOKEN_KEY/);
+        expect(String(error)).not.toContain(short);
+      }
+    });
+  });
 });
