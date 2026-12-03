@@ -11,11 +11,8 @@ targetScope = 'resourceGroup'
 @description('Azure region. Defaults to the resource group location.')
 param location string = resourceGroup().location
 
-@description('Name of the registry created by registry.bicep.')
-param registryName string
-
-@description('Image tag to run, e.g. the git commit SHA.')
-param imageTag string
+@description('Public container image to run, e.g. ghcr.io/adamayoung/icloud-mcp:<sha>.')
+param image string
 
 @description('Globally unique web app name; becomes <name>.azurewebsites.net.')
 param appName string = 'icloud-mcp-${uniqueString(resourceGroup().id)}'
@@ -37,22 +34,6 @@ param allowedAppleIds string = ''
 @description('Custom domain clients use, e.g. icloud-mcp.example.com. Empty for none.')
 param customDomain string = ''
 
-@description('''Grant the web app AcrPull on the registry. Needs Owner (or User Access
-Administrator) on the resource group, so it's run once by a person, not by the
-GitHub workflow, whose identity only has Contributor. Later deploys leave the
-assignment in place.''')
-param grantAcrPull bool = false
-
-var imageName = 'icloud-mcp'
-var acrPullRoleId = subscriptionResourceId(
-  'Microsoft.Authorization/roleDefinitions',
-  '7f951dda-4ed3-4680-a7ca-43fe172d538d'
-)
-
-resource registry 'Microsoft.ContainerRegistry/registries@2023-07-01' existing = {
-  name: registryName
-}
-
 resource plan 'Microsoft.Web/serverfarms@2024-04-01' = {
   name: '${appName}-plan'
   location: location
@@ -69,16 +50,13 @@ resource app 'Microsoft.Web/sites@2024-04-01' = {
   name: appName
   location: location
   kind: 'app,linux,container'
-  identity: {
-    type: 'SystemAssigned'
-  }
   properties: {
     serverFarmId: plan.id
     httpsOnly: true
     clientAffinityEnabled: false
     siteConfig: {
-      linuxFxVersion: 'DOCKER|${registry.properties.loginServer}/${imageName}:${imageTag}'
-      acrUseManagedIdentityCreds: true
+      // A public image, so App Service pulls it without registry credentials.
+      linuxFxVersion: 'DOCKER|${image}'
       alwaysOn: true
       healthCheckPath: '/healthz'
       http20Enabled: true
@@ -97,6 +75,7 @@ resource appSettings 'Microsoft.Web/sites/config@2024-04-01' = {
   properties: {
     WEBSITES_PORT: '3000'
     WEBSITES_ENABLE_APP_SERVICE_STORAGE: 'false'
+    DOCKER_REGISTRY_SERVER_URL: 'https://ghcr.io'
     NODE_ENV: 'production'
     HOST: '0.0.0.0'
     PORT: '3000'
@@ -126,17 +105,6 @@ resource scmPolicy 'Microsoft.Web/sites/basicPublishingCredentialsPolicies@2024-
   name: 'scm'
   properties: {
     allow: false
-  }
-}
-
-// Let the web app pull from the registry with its managed identity.
-resource acrPull 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (grantAcrPull) {
-  name: guid(registry.id, app.id, acrPullRoleId)
-  scope: registry
-  properties: {
-    roleDefinitionId: acrPullRoleId
-    principalId: app.identity.principalId
-    principalType: 'ServicePrincipal'
   }
 }
 

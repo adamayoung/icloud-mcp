@@ -15,20 +15,22 @@ Nothing secret is stored anywhere:
 - **GitHub → Azure** uses OpenID Connect. GitHub Actions gets a short-lived token
   for an identity that only trusts workflows on this repo's `main` branch, and
   only has Contributor on the one resource group.
-- **App Service → registry** pulls the image with the web app's own managed identity
-  (the registry has no admin user or password).
+- **GitHub → ghcr.io** pushes with the workflow's built-in `GITHUB_TOKEN`.
+- **App Service → ghcr.io** pulls a **public** image, so it needs no registry
+  credentials. The image holds the compiled server only: no config, no secrets.
+  Anyone can pull it, which exposes the server's compiled code even though the
+  repo is private.
 
 ## What gets created
 
 All in one resource group (`rg-icloud-mcp`, UK South by default):
 
-| Resource                                                            | Created by                                                  | Notes                                                                       |
-| ------------------------------------------------------------------- | ----------------------------------------------------------- | --------------------------------------------------------------------------- |
-| Resource group, GitHub identity + federated credential, Contributor | `infra/bootstrap.sh` (once, by you)                         |                                                                             |
-| Container registry (Basic)                                          | `infra/registry.bicep` (bootstrap, then each deploy)        | ~£4/month                                                                   |
-| App Service plan (**Linux** B1) + web app                           | `infra/app.bicep` (bootstrap, then each deploy)             | ~£10/month. B1 is the cheapest tier with Always On and managed certificates |
-| Web app's AcrPull role on the registry                              | `infra/app.bicep` with `grantAcrPull=true` (bootstrap only) | Needs Owner, so the workflow never does it                                  |
-| Custom domain + managed certificate                                 | `infra/custom-domain.sh` (once, by you)                     | Free                                                                        |
+| Resource                                                            | Created by                                    | Notes                                                                       |
+| ------------------------------------------------------------------- | --------------------------------------------- | --------------------------------------------------------------------------- |
+| Resource group, GitHub identity + federated credential, Contributor | `infra/bootstrap.sh` (once, by you, as Owner) |                                                                             |
+| Container image `ghcr.io/adamayoung/icloud-mcp`                     | the Deploy workflow                           | Free for public images                                                      |
+| App Service plan (**Linux** B1) + web app                           | `infra/app.bicep` (each deploy)               | ~£10/month. B1 is the cheapest tier with Always On and managed certificates |
+| Custom domain + managed certificate                                 | `infra/custom-domain.sh` (once, by you)       | Free                                                                        |
 
 Web app settings: HTTPS only, TLS 1.2+, HTTP/2, health check on `/healthz`,
 FTP and SCM basic-auth publishing off, `ALLOWED_HOSTS` set to the app's hostnames,
@@ -39,53 +41,38 @@ FTP and SCM basic-auth publishing off, `ALLOWED_HOSTS` set to the app's hostname
 `.github/workflows/deploy.yml` runs after **CI passes on `main`**, or by hand from
 the Actions tab (**Deploy → Run workflow**). It:
 
-1. Signs in to Azure with OIDC.
-2. Deploys `infra/registry.bicep`.
-3. Builds the Docker image and pushes `icloud-mcp:<commit sha>`.
-4. Deploys `infra/app.bicep` pointing the web app at that tag.
-5. Waits for `https://<app>/healthz` to answer.
+1. Builds the Docker image and pushes `ghcr.io/adamayoung/icloud-mcp:<commit sha>`
+   (and `:latest`).
+2. Checks the image can be pulled anonymously (fails with a link if the package
+   isn't public yet).
+3. Signs in to Azure with OIDC and deploys `infra/app.bicep`, which creates or
+   updates the plan and web app and points it at that tag. Contributor on the
+   resource group is enough for this; no Owner step is needed.
+4. Waits for `https://<app>/healthz` to answer.
 
 Rolling back means re-running the workflow on an older commit, or setting the
-image tag in the portal (**Deployment Center**).
+image tag in the portal (**Deployment Center**). Every commit's image stays on ghcr.io.
 
 ## One-time setup (you)
 
-### 1. Azure: identity, permissions and first resources
+### 1. Azure: identity and permissions
 
-In [Azure Cloud Shell](https://shell.azure.com) (Bash), or locally after `az login`
-as an Owner of the subscription:
+Skip this if the GitHub identity already exists (federated subject
+`repo:adamayoung/icloud-mcp:ref:refs/heads/main`, Contributor on `rg-icloud-mcp`).
+
+Otherwise, in [Azure Cloud Shell](https://shell.azure.com) (Bash) or locally after
+`az login` as an Owner of the subscription:
 
 ```bash
 git clone https://github.com/adamayoung/icloud-mcp.git && cd icloud-mcp
 ./infra/bootstrap.sh
 # Defaults: RESOURCE_GROUP=rg-icloud-mcp LOCATION=uksouth IDENTITY_NAME=id-icloud-mcp-github
-# Optional: APP_NAME=<globally unique name>, default icloud-mcp-<hash>
 ```
 
-It:
-
-1. Creates the resource group and a user-assigned managed identity with a
-   federated credential for `repo:adamayoung/icloud-mcp:ref:refs/heads/main`.
-2. Gives that identity **Contributor** on the resource group only.
-3. Deploys the registry and a Linux web app with a placeholder image, and grants
-   the web app **AcrPull** on the registry (`app.bicep` with `grantAcrPull=true`).
-   Granting a role needs Owner, which the GitHub identity deliberately doesn't
-   have; later deploys leave the assignment in place.
-
-It ends by printing `gh variable set ...` commands.
-
-Already have a GitHub identity with Contributor on the resource group (for
-example an app registration with the same federated subject)? Skip the script
-and run just the Owner step:
-
-```bash
-REGISTRY=$(az deployment group create -g rg-icloud-mcp -n bootstrap-registry \
-  -f infra/registry.bicep --query properties.outputs.registryName.value -o tsv)
-az deployment group create -g rg-icloud-mcp -n bootstrap-app -f infra/app.bicep \
-  -p registryName=$REGISTRY imageTag=bootstrap grantAcrPull=true
-```
-
-The web app shows as unhealthy until the first real deploy pushes an image.
+It creates the resource group and a user-assigned managed identity with a
+federated credential for `repo:adamayoung/icloud-mcp:ref:refs/heads/main`, gives
+that identity **Contributor** on the resource group only, and prints
+`gh variable set ...` commands.
 
 ### 2. GitHub: variables
 
@@ -100,13 +87,20 @@ Actions → Variables**. None are secrets.
 | `AZURE_RESOURCE_GROUP`  | `rg-icloud-mcp`                                                           |
 | `ALLOWED_APPLE_IDS`     | your Apple ID. Strongly recommended: the server refuses any other account |
 | `AZURE_APP_NAME`        | optional; default `icloud-mcp-<hash>`                                     |
-| `AZURE_REGISTRY_NAME`   | optional; default `icloudmcp<hash>`                                       |
 | `CUSTOM_DOMAIN`         | set in step 4                                                             |
 
-### 3. First deploy
+### 3. First deploy and making the image public
 
-Merge to `main` (or run **Deploy** by hand). When it finishes, the job summary
-shows the endpoint, `https://<app>.azurewebsites.net/mcp`. Check it:
+Merge to `main` (or run **Deploy** by hand). The first run pushes the image and
+then stops at **Check the image is public**, because new ghcr.io packages from a
+private repo start private. One time only:
+
+1. Open <https://github.com/users/adamayoung/packages/container/icloud-mcp/settings>.
+2. **Danger Zone → Change visibility → Public**.
+3. Re-run the failed workflow.
+
+When it finishes, the job summary shows the endpoint,
+`https://<app>.azurewebsites.net/mcp`. Check it:
 
 ```bash
 curl https://<app>.azurewebsites.net/healthz
@@ -161,8 +155,7 @@ makes every deploy briefly drop the certificate. Deploys leave them alone.
 - **Take it offline**: `az webapp stop -g rg-icloud-mcp -n <app>`.
 - **Revoke access**: delete the app-specific password at
   [account.apple.com](https://account.apple.com).
-- **Changing `AZURE_APP_NAME` later** creates a new web app with a new identity, which needs
-  the Owner step again.
+- **Changing `AZURE_APP_NAME` later** creates a new web app; redo the custom domain step for it.
 - **Remove everything**: `az group delete -n rg-icloud-mcp`.
 
 ## Running the container locally
@@ -178,9 +171,9 @@ curl localhost:3000/healthz
 - **Deploy fails at `azure/login`**: the federated credential subject must be
   exactly `repo:adamayoung/icloud-mcp:ref:refs/heads/main` (manual runs must be
   from `main` too), and the three `AZURE_*_ID` variables must match the identity.
-- **App never becomes healthy, Log stream shows an image pull 401/403**: the web
-  app has no AcrPull on the registry. Run the Owner step in setup step 1 again.
-  If you set `AZURE_APP_NAME`, pass the same `appName` there too.
+- **"is not public yet"**: make the ghcr.io package public (setup step 3).
+- **App never becomes healthy**: check **Log stream**. An image pull error means
+  the package isn't public or the tag doesn't exist.
 - **403 on `/mcp`**: the Host isn't in `ALLOWED_HOSTS` (set `CUSTOM_DOMAIN` and
   redeploy), or the Apple ID isn't in `ALLOWED_APPLE_IDS`.
 - **429**: too many failed logins from your IP; wait 15 minutes.

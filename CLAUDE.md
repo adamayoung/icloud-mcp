@@ -72,8 +72,8 @@ test/                        mirrors src; test/mail/fakeSession.ts and test/cale
                              are the fakes for IMAP and CalDAV
 scripts/smoke.ts             manual smoke test against real iCloud (not part of `check`)
 Dockerfile                   production image (node:22-alpine, non-root)
-infra/                       Bicep for Azure (registry.bicep, app.bicep) + one-time setup scripts
-.github/workflows/deploy.yml deploys to Azure App Service after CI passes on main (OIDC)
+infra/                       Bicep for Azure App Service (app.bicep) + one-time setup scripts
+.github/workflows/deploy.yml pushes ghcr.io image, deploys to App Service after CI on main (OIDC)
 ```
 
 ## How tools are built

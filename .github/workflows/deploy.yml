@@ -11,6 +11,7 @@ on:
 
 permissions:
   contents: read
+  packages: write # push the image to ghcr.io with GITHUB_TOKEN
   id-token: write # for azure/login OIDC; the federated credential trusts refs/heads/main
 
 concurrency:
@@ -24,10 +25,38 @@ jobs:
     env:
       RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
       SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+      IMAGE_REPO: ghcr.io/${{ github.repository }}
     steps:
       - uses: actions/checkout@v5
         with:
           ref: ${{ env.SHA }}
+
+      - name: Build and push image to ghcr.io
+        env:
+          GH_ACTOR: ${{ github.actor }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          IMAGE_REPO="${IMAGE_REPO,,}" # registry paths must be lowercase
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GH_ACTOR" --password-stdin
+          docker build --pull \
+            --label "org.opencontainers.image.source=https://github.com/${{ github.repository }}" \
+            --label "org.opencontainers.image.revision=$SHA" \
+            -t "$IMAGE_REPO:$SHA" -t "$IMAGE_REPO:latest" .
+          docker push "$IMAGE_REPO:$SHA"
+          docker push "$IMAGE_REPO:latest"
+          echo "IMAGE=$IMAGE_REPO:$SHA" >> "$GITHUB_ENV"
+
+      - name: Check the image is public
+        run: |
+          # App Service pulls without credentials, so the package must be public.
+          repo="${IMAGE_REPO#ghcr.io/}"; repo="${repo,,}"
+          token=$(curl -sS "https://ghcr.io/token?scope=repository:$repo:pull" | jq -r '.token // empty' || true)
+          if ! curl -fsS -o /dev/null -H "Authorization: Bearer $token" \
+               -H "Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.v2+json, application/vnd.oci.image.manifest.v1+json" \
+               "https://ghcr.io/v2/$repo/manifests/$SHA"; then
+            echo "::error::ghcr.io/$repo is not public yet. One-time fix: open https://github.com/users/${repo%%/*}/packages/container/${repo#*/}/settings, Change visibility > Public, then re-run this workflow."
+            exit 1
+          fi
 
       - uses: azure/login@v2
         with:
@@ -35,42 +64,15 @@ jobs:
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
 
-      - name: Deploy container registry
-        id: registry
-        env:
-          REGISTRY_NAME: ${{ vars.AZURE_REGISTRY_NAME }}
-        run: |
-          args=()
-          if [ -n "$REGISTRY_NAME" ]; then args+=(--parameters "registryName=$REGISTRY_NAME"); fi
-          out=$(az deployment group create \
-            --resource-group "$RESOURCE_GROUP" \
-            --name "registry-${SHA:0:7}" \
-            --template-file infra/registry.bicep \
-            "${args[@]}" \
-            --query properties.outputs -o json)
-          echo "name=$(jq -r .registryName.value <<<"$out")" >> "$GITHUB_OUTPUT"
-          echo "loginServer=$(jq -r .loginServer.value <<<"$out")" >> "$GITHUB_OUTPUT"
-
-      - name: Build and push image
-        env:
-          REGISTRY_NAME: ${{ steps.registry.outputs.name }}
-          IMAGE: ${{ steps.registry.outputs.loginServer }}/icloud-mcp:${{ env.SHA }}
-        run: |
-          az acr login --name "$REGISTRY_NAME"
-          docker build --pull -t "$IMAGE" .
-          docker push "$IMAGE"
-
       - name: Deploy App Service
         id: app
         env:
-          REGISTRY_NAME: ${{ steps.registry.outputs.name }}
           APP_NAME: ${{ vars.AZURE_APP_NAME }}
           ALLOWED_APPLE_IDS: ${{ vars.ALLOWED_APPLE_IDS }}
           CUSTOM_DOMAIN: ${{ vars.CUSTOM_DOMAIN }}
         run: |
           params=(
-            "registryName=$REGISTRY_NAME"
-            "imageTag=$SHA"
+            "image=$IMAGE"
             "allowedAppleIds=$ALLOWED_APPLE_IDS"
             "customDomain=$CUSTOM_DOMAIN"
           )

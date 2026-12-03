@@ -38,6 +38,6 @@ jobs:
       - name: Lint and build Bicep
         run: |
           az bicep install
-          for f in infra/*.bicep; do az bicep build --file "$f" --stdout >/dev/null; done
+          az bicep build --file infra/app.bicep --stdout >/dev/null
       - name: Build container image
         run: docker build -t icloud-mcp:ci .

@@ -8,10 +8,8 @@
 #   - the resource group
 #   - a user-assigned managed identity that GitHub Actions signs in as (OIDC,
 #     no secrets), trusted only for workflows running on this repo's main branch
-#   - Contributor for that identity, scoped to the resource group
-#   - the container registry and web app (placeholder image), with the web
-#     app's AcrPull role on the registry. Granting a role needs Owner, which is
-#     why this runs as you and not in the workflow.
+#   - Contributor for that identity, scoped to the resource group, which is
+#     all the workflow needs to create and update the App Service plan and app
 # Then prints the GitHub repository variables to set.
 #
 # Safe to re-run.
@@ -28,7 +26,7 @@ TENANT_ID="$(az account show --query tenantId -o tsv)"
 echo "Subscription: $(az account show --query name -o tsv) ($SUBSCRIPTION_ID)"
 
 echo "==> Registering resource providers"
-for ns in Microsoft.Web Microsoft.ContainerRegistry Microsoft.ManagedIdentity; do
+for ns in Microsoft.Web Microsoft.ManagedIdentity; do
   az provider register --namespace "$ns" --wait >/dev/null
 done
 
@@ -69,17 +67,6 @@ for i in 1 2 3 4 5 6; do
   sleep 10
 done
 
-echo "==> Registry and web app (placeholder image) with AcrPull for the web app"
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REGISTRY_NAME="$(az deployment group create -g "$RESOURCE_GROUP" --name bootstrap-registry \
-  --template-file "$HERE/registry.bicep" --query properties.outputs.registryName.value -o tsv)"
-# The workflow deploys the real image and app settings on its first run.
-az deployment group create -g "$RESOURCE_GROUP" --name bootstrap-app \
-  --template-file "$HERE/app.bicep" \
-  --parameters registryName="$REGISTRY_NAME" imageTag=bootstrap grantAcrPull=true \
-  ${APP_NAME:+appName="$APP_NAME"} \
-  -o none
-
 cat <<EOT
 
 Done. Set these GitHub repository variables (Settings > Secrets and variables >
@@ -91,6 +78,6 @@ gh variable set AZURE_SUBSCRIPTION_ID --repo $REPO --body "$SUBSCRIPTION_ID"
 gh variable set AZURE_RESOURCE_GROUP  --repo $REPO --body "$RESOURCE_GROUP"
 gh variable set ALLOWED_APPLE_IDS     --repo $REPO --body "you@icloud.com"
 # Optional:
-${APP_NAME:+gh variable set AZURE_APP_NAME      --repo $REPO --body "$APP_NAME"}
+# gh variable set AZURE_APP_NAME      --repo $REPO --body "icloud-mcp-<something-unique>"
 # gh variable set CUSTOM_DOMAIN       --repo $REPO --body "icloud-mcp.example.com"
 EOT
