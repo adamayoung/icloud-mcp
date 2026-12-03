@@ -65,14 +65,14 @@ describe('mail tools', () => {
 
   it('reads a message', async () => {
     const { session } = createFakeSession({
-      INBOX: { messages: [message(9)], parts: { '9:1': 'Hello Adam' } },
+      INBOX: { messages: [message(9)], parts: { '9:1': 'Hello Alex' } },
     });
     const { client } = await connectClient(() => Promise.resolve(session));
     const result = await client.callTool({
       name: 'mail_read_message',
       arguments: { folder: 'INBOX', uid: 9 },
     });
-    expect(result.structuredContent).toMatchObject({ uid: 9, body: 'Hello Adam' });
+    expect(result.structuredContent).toMatchObject({ uid: 9, body: 'Hello Alex' });
   });
 
   it('lists attachments', async () => {

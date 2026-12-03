@@ -18,7 +18,8 @@ set -euo pipefail
 RESOURCE_GROUP="${RESOURCE_GROUP:-rg-icloud-mcp}"
 LOCATION="${LOCATION:-uksouth}"
 IDENTITY_NAME="${IDENTITY_NAME:-id-icloud-mcp-github}"
-REPO="${REPO:-adamayoung/icloud-mcp}"
+# owner/name of the GitHub repo, read from the origin remote unless set.
+REPO="${REPO:-$(git remote get-url origin | sed -E 's#\.git$##; s#^.*github\.com[:/]##')}"
 
 
 SUBSCRIPTION_ID="$(az account show --query id -o tsv)"

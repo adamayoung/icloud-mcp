@@ -5,7 +5,8 @@
 #   RESOURCE_GROUP=rg-icloud-mcp APP_NAME=<web app name> \
 #     ./infra/custom-domain.sh icloud-mcp.example.com
 #
-# DNS records needed first (on Cloudflare, set them to "DNS only", grey cloud):
+# DNS records needed first (if your DNS provider can proxy traffic, e.g. Cloudflare,
+# set them to "DNS only"):
 #   CNAME  icloud-mcp        -> <app>.azurewebsites.net (the app's default hostname)
 #   TXT    asuid.icloud-mcp  -> the app's customDomainVerificationId
 # This script prints both values if they're missing.
@@ -16,6 +17,7 @@ set -euo pipefail
 
 DOMAIN="${1:?usage: $0 <custom-domain>}"
 RESOURCE_GROUP="${RESOURCE_GROUP:-rg-icloud-mcp}"
+REPO="${REPO:-$(git remote get-url origin | sed -E 's#\.git$##; s#^.*github\.com[:/]##')}"
 APP_NAME="${APP_NAME:-$(az webapp list -g "$RESOURCE_GROUP" --query '[0].name' -o tsv)}"
 [[ -n "$APP_NAME" ]] || { echo "no web app found in $RESOURCE_GROUP; deploy first" >&2; exit 1; }
 
@@ -25,7 +27,7 @@ SUB="${DOMAIN%%.*}"
 
 cat <<EOT
 App:   $APP_NAME
-DNS records for $DOMAIN (Cloudflare: proxy status "DNS only"):
+DNS records for $DOMAIN (not proxied, e.g. Cloudflare "DNS only"):
   CNAME  $SUB          $DEFAULT_HOST
   TXT    asuid.$SUB    $VERIFICATION_ID
 
@@ -48,8 +50,8 @@ az webapp config ssl bind -g "$RESOURCE_GROUP" -n "$APP_NAME" --certificate-thum
 cat <<EOT
 
 Done. Now set the GitHub variable so the server accepts this Host header, and redeploy:
-  gh variable set CUSTOM_DOMAIN --repo adamayoung/icloud-mcp --body "$DOMAIN"
-  gh workflow run deploy.yml --repo adamayoung/icloud-mcp
+  gh variable set CUSTOM_DOMAIN --repo "$REPO" --body "$DOMAIN"
+  gh workflow run deploy.yml --repo "$REPO"
 
 MCP endpoint: https://$DOMAIN/mcp
 EOT

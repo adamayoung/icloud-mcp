@@ -155,7 +155,7 @@ describe('findEvent', () => {
       url: 'https://example.com/meet',
       organizer: { name: 'Jo Bloggs', email: 'jo@example.com' },
       attendees: [
-        { name: 'Adam', email: 'adam@example.com', role: 'req-participant', status: 'accepted' },
+        { name: 'Alex', email: 'alex@example.com', role: 'req-participant', status: 'accepted' },
         { name: null, email: 'sam@example.com', role: 'opt-participant', status: 'needs-action' },
       ],
       recurrenceRule: null,

@@ -11,7 +11,7 @@ targetScope = 'resourceGroup'
 @description('Azure region. Defaults to the resource group location.')
 param location string = resourceGroup().location
 
-@description('Public container image to run, e.g. ghcr.io/adamayoung/icloud-mcp:<sha>.')
+@description('Public container image to run, e.g. ghcr.io/<owner>/icloud-mcp:<sha>.')
 param image string
 
 @description('Globally unique web app name; becomes <name>.azurewebsites.net.')

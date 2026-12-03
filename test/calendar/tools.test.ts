@@ -167,7 +167,7 @@ describe('calendar tools', () => {
     expect(single.structuredContent!.event).toMatchObject({
       title: 'Design review',
       description: 'Bring the mocks.\nAnd coffee.',
-      attendees: [{ email: 'adam@example.com' }, { email: 'sam@example.com' }],
+      attendees: [{ email: 'alex@example.com' }, { email: 'sam@example.com' }],
     });
 
     const moved = await call('calendar_get_event', {
