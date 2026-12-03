@@ -41,6 +41,7 @@ import {
   setFlag,
   WriteRefusedError,
   type MessageRef,
+  type MoveResult,
 } from './writes.js';
 
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false, openWorldHint: true } as const;
@@ -273,6 +274,20 @@ const shown = (ref: MessageRef) => ({
   date: ref.date,
 });
 
+/** Audit labels for a message: where it was and its subject, never its sender or body. */
+const audited = (message: ReturnType<typeof shown>) => ({
+  folder: message.folder,
+  uid: message.uid,
+  subject: message.subject,
+});
+
+/** The folder and uid a commit result moved or saved a message to, for the audit line. */
+const auditedResult = (value: unknown, prefix: 'movedTo' | 'savedTo') => {
+  if (typeof value !== 'object' || value === null) return {};
+  const { folder, uid } = value as Partial<MoveResult>;
+  return { [`${prefix}Folder`]: folder, [`${prefix}Uid`]: uid };
+};
+
 /**
  * Mail write tools. Each goes through `confirmWrite`: the first call returns a preview and a
  * confirm token and changes nothing. Mail is never sent and never permanently deleted.
@@ -316,6 +331,11 @@ function registerWriteTools(server: McpServer, context: ToolContext, write: Writ
             }
             return { message: preview.message, read: args.read };
           },
+          audit: (preview) => ({
+            ...audited(preview.message),
+            read: args.read,
+            alreadyDone: preview.alreadyDone,
+          }),
         }),
       ),
   );
@@ -356,6 +376,11 @@ function registerWriteTools(server: McpServer, context: ToolContext, write: Writ
             }
             return { message: preview.message, flagged: args.flagged };
           },
+          audit: (preview) => ({
+            ...audited(preview.message),
+            flagged: args.flagged,
+            alreadyDone: preview.alreadyDone,
+          }),
         }),
       ),
   );
@@ -393,6 +418,11 @@ function registerWriteTools(server: McpServer, context: ToolContext, write: Writ
             note: 'Use the new folder and uid to read the message now.',
           };
         },
+        audit: (preview, result) => ({
+          ...audited(preview.message),
+          to: preview.to,
+          ...auditedResult(result?.movedTo, 'movedTo'),
+        }),
       }),
     );
 
@@ -473,6 +503,14 @@ function registerWriteTools(server: McpServer, context: ToolContext, write: Writ
         commit: async (preview) => ({
           savedTo: await saveDraft(s, preview.folder, preview.draft),
           note: 'Saved to Drafts only. Nothing was sent: open it in Mail to review and send.',
+        }),
+        // The subject and how many recipients, never who they are or the body.
+        audit: (preview, result) => ({
+          folder: preview.folder,
+          subject: preview.draft.subject,
+          recipients: preview.draft.to.length + preview.draft.cc.length + preview.draft.bcc.length,
+          reply: preview.draft.inReplyTo !== null,
+          ...auditedResult(result?.savedTo, 'savedTo'),
         }),
       }),
     );
@@ -624,6 +662,11 @@ function registerWriteTools(server: McpServer, context: ToolContext, write: Writ
             const ref = await messageRef(s, preview.message.folder, args.uid);
             return { message: preview.message, movedTo: await moveMessage(s, ref, preview.to) };
           },
+          audit: (preview, result) => ({
+            ...audited(preview.message),
+            to: preview.to,
+            ...auditedResult(result?.movedTo, 'movedTo'),
+          }),
         }),
       ),
   );

@@ -360,6 +360,11 @@ export function createContactsTools(options: ContactsToolsOptions = {}): ToolMod
                   const saved = parseVCard(data, contactId);
                   return { contactId, contact: saved?.contact };
                 },
+                audit: (preview, result) => ({
+                  name: preview.contact.name,
+                  addressBookId: preview.addressBookId,
+                  contactId: typeof result?.contactId === 'string' ? result.contactId : undefined,
+                }),
               }),
             );
           }),
@@ -443,6 +448,12 @@ export function createContactsTools(options: ContactsToolsOptions = {}): ToolMod
                   const saved = parseVCard(data, args.contactId);
                   return { contactId: args.contactId, contact: saved?.contact };
                 },
+                // Which fields changed, never their values.
+                audit: (preview) => ({
+                  contactId: preview.contactId,
+                  name: preview.name,
+                  fields: Object.keys(preview.changes).join(','),
+                }),
               }),
             );
           }),

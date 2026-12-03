@@ -743,6 +743,20 @@ describe('calendar write tools', () => {
       expect(s.objects.size).toBe(0);
     });
 
+    it('audits a delete with the event id, scope and title', async () => {
+      const s = store({ 'home/dentist.ics': dentist });
+      const { confirm, lines } = await connect([s.route]);
+      await confirm('calendar_delete_event', { eventId: 'home/dentist.ics' });
+      const audit = lines
+        .map((line) => JSON.parse(line) as Record<string, unknown>)
+        .find((line) => line.msg === 'audit');
+      expect(audit).toMatchObject({
+        tool: 'calendar_delete_event',
+        outcome: 'done',
+        target: { eventId: 'home/dentist.ics', scope: 'event', title: 'Dentist', notified: 0 },
+      });
+    });
+
     it('deletes one occurrence of a series with an EXDATE', async () => {
       const s = store({ 'home/weekly.ics': weeklyEvent });
       const { confirm } = await connect([s.route]);
@@ -887,14 +901,30 @@ describe('calendar write tools', () => {
     expect(everything).not.toContain(APPLE_ID);
   });
 
-  it('logs commits without credentials or event content', async () => {
+  it('audits commits by title and changed fields, without credentials, notes or places', async () => {
     const s = store({ 'home/dentist.ics': dentist });
     const { confirm, lines } = await connect([s.route]);
-    await confirm('calendar_update_event', { eventId: 'home/dentist.ics', title: 'Secret plan' });
+    await confirm('calendar_update_event', {
+      eventId: 'home/dentist.ics',
+      title: 'Checkup',
+      description: 'Secret notes',
+      location: 'Secret place',
+    });
     const logs = lines.join('\n');
-    expect(logs).toContain('write committed');
+    const audit = lines
+      .map((line) => JSON.parse(line) as Record<string, unknown>)
+      .find((line) => line.msg === 'audit');
+    expect(audit).toMatchObject({
+      tool: 'calendar_update_event',
+      outcome: 'done',
+      target: { eventId: 'home/dentist.ics', title: 'Checkup', notified: 0 },
+    });
+    expect((audit as { target: { fields: string } }).target.fields.split(',').sort()).toEqual(
+      expect.arrayContaining(['title', 'description', 'location']),
+    );
     expect(logs).not.toContain(PASSWORD);
     expect(logs).not.toContain(APPLE_ID);
-    expect(logs).not.toContain('Secret plan');
+    expect(logs).not.toContain('Secret notes');
+    expect(logs).not.toContain('Secret place');
   });
 });

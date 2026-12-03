@@ -185,6 +185,20 @@ describe('mail write tools', () => {
     expect(writes.at(-1)).toBe('STORE INBOX 1 -\\Seen');
   });
 
+  it('audits a move with where the message was and went, not who sent it', async () => {
+    const { confirm, lines } = await setup();
+    await confirm('mail_archive_message', { folder: 'INBOX', uid: 1 });
+    const audit = lines
+      .map((line) => JSON.parse(line) as Record<string, unknown>)
+      .find((line) => line.msg === 'audit');
+    expect(audit).toMatchObject({
+      tool: 'mail_archive_message',
+      outcome: 'done',
+      target: { folder: 'INBOX', uid: 1, to: 'Archive', movedToFolder: 'Archive' },
+    });
+    expect(JSON.stringify((audit as { target: unknown }).target)).not.toContain('@');
+  });
+
   it('flags and unflags', async () => {
     const { confirm, writes } = await setup();
     await confirm('mail_flag_message', { folder: 'INBOX', uid: 1 });
@@ -476,9 +490,20 @@ describe('mail write tools', () => {
 
   it('never logs the password or mail content on a commit', async () => {
     const { confirm, lines } = await setup();
-    await confirm('mail_create_draft', { to: ['alex@example.com'], body: 'secret body' });
+    await confirm('mail_create_draft', {
+      to: ['alex@example.com'],
+      subject: 'Lunch',
+      body: 'secret body',
+    });
     const log = lines.join('\n');
-    expect(log).toContain('write committed');
+    const audit = lines
+      .map((line) => JSON.parse(line) as Record<string, unknown>)
+      .find((line) => line.msg === 'audit');
+    expect(audit).toMatchObject({
+      tool: 'mail_create_draft',
+      outcome: 'done',
+      target: { folder: 'Drafts', subject: 'Lunch', recipients: 1, reply: false, savedToUid: 5 },
+    });
     expect(log).not.toContain(PASSWORD);
     expect(log).not.toContain('secret body');
     expect(log).not.toContain('alex@example.com');

@@ -1,4 +1,5 @@
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
+import type { CallerClient } from '../audit/audit.js';
 import type { Logger } from '../util/logger.js';
 import { type AppleCredentials, parseBasicAuthorization } from './credentials.js';
 import type { FailedAuthLimiter } from './rateLimiter.js';
@@ -11,12 +12,16 @@ export interface AuthLocals {
   clientKey: string;
   /** `bearer` when the credentials came from an OAuth access token we issued. */
   scheme: 'basic' | 'bearer';
+  /** Who is calling, for the audit log. */
+  client: CallerClient;
 }
 
 /** OAuth bearer support for /mcp, present when the OAuth server is on. */
 export interface BearerAuth {
   /** Credentials sealed in a valid access token, or undefined. */
   credentialsFor(token: string): AppleCredentials | undefined;
+  /** The OAuth client a valid access token was issued to (fingerprint and name). */
+  clientFor?(token: string): { id: string; name?: string } | undefined;
   /** RFC 9728 metadata URL that `WWW-Authenticate` points clients at. */
   resourceMetadataUrl: string;
 }
@@ -90,7 +95,13 @@ export function mcpAuth(options: McpAuthOptions): RequestHandler {
         sendJsonRpcError(res, 403, -32003, 'This Apple ID is not allowed on this server');
         return;
       }
-      const locals: AuthLocals = { credentials, clientKey: key, scheme: 'bearer' };
+      const oauthClient = bearer.clientFor?.(bearerToken);
+      const locals: AuthLocals = {
+        credentials,
+        clientKey: key,
+        scheme: 'bearer',
+        client: { auth: 'oauth', ...oauthClient },
+      };
       Object.assign(res.locals, locals);
       next();
       return;
@@ -122,7 +133,12 @@ export function mcpAuth(options: McpAuthOptions): RequestHandler {
       return;
     }
 
-    const locals: AuthLocals = { credentials, clientKey: key, scheme: 'basic' };
+    const locals: AuthLocals = {
+      credentials,
+      clientKey: key,
+      scheme: 'basic',
+      client: { auth: 'basic' },
+    };
     Object.assign(res.locals, locals);
     next();
   };

@@ -147,6 +147,25 @@ describe('contacts write tools', () => {
       expect(puts()).toHaveLength(1);
     });
 
+    it('audits the saved contact by name and id, without its details', async () => {
+      const { call, lines } = await connect();
+      const preview = await call('contacts_create_contact', args);
+      await call('contacts_create_contact', { ...args, confirmToken: tokenOf(preview) });
+      const audit = lines
+        .map((line) => JSON.parse(line) as Record<string, unknown>)
+        .find((line) => line.msg === 'audit');
+      expect(audit).toMatchObject({
+        tool: 'contacts_create_contact',
+        outcome: 'done',
+        target: { name: 'Sam Smith', addressBookId: 'card' },
+      });
+      expect((audit as { target: { contactId: string } }).target.contactId).toMatch(/^card\//);
+      const logs = lines.join('\n');
+      expect(logs).not.toContain('sam@widgets.example');
+      expect(logs).not.toContain('7700');
+      expect(logs).not.toContain('Line one');
+    });
+
     it('uses a token once', async () => {
       const { call, puts } = await connect({
         // A PUT that "succeeds" without storing, so the second preview matches the first.

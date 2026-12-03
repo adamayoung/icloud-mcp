@@ -7,6 +7,7 @@ import express, {
   type Request,
   type Response,
 } from 'express';
+import { ToolCallLimiter } from '../auth/callLimiter.js';
 import { type AuthLocals, mcpAuth, sendJsonRpcError } from '../auth/middleware.js';
 import { FailedAuthLimiter } from '../auth/rateLimiter.js';
 import type { Config } from '../config.js';
@@ -27,6 +28,8 @@ export interface AppDependencies {
   verifier?: CredentialVerifier;
   /** Clock for OAuth token expiry, injectable for tests. */
   now?: () => number;
+  /** Per-account tool call limits. Defaults to one built from the config. */
+  callLimiter?: ToolCallLimiter;
   /** Issues and checks write tools' confirm tokens. Defaults to one keyed from OAUTH_TOKEN_KEY. */
   confirmer?: WriteConfirmer;
 }
@@ -37,6 +40,22 @@ export function createApp(config: Config, deps: AppDependencies): Express {
   const limiter =
     deps.limiter ??
     new FailedAuthLimiter({ limit: config.authFailureLimit, windowMs: config.authFailureWindowMs });
+
+  const minute = 60_000;
+  const hour = 60 * minute;
+  const { callLimits } = config;
+  const callLimiter =
+    deps.callLimiter ??
+    new ToolCallLimiter({
+      read: [
+        { limit: callLimits.readsPerMinute, windowMs: minute },
+        { limit: callLimits.readsPerHour, windowMs: hour },
+      ],
+      write: [
+        { limit: callLimits.writesPerMinute, windowMs: minute },
+        { limit: callLimits.writesPerHour, windowMs: hour },
+      ],
+    });
 
   // Keyed from the OAuth key when there is one, so confirm tokens survive a restart; otherwise
   // random per process.
@@ -97,13 +116,14 @@ export function createApp(config: Config, deps: AppDependencies): Express {
           ? undefined
           : {
               credentialsFor: (token) => oauth.provider.credentialsForAccessToken(token),
+              clientFor: (token) => oauth.provider.clientForAccessToken(token),
               resourceMetadataUrl: oauth.resourceMetadataUrl,
             },
     }),
     express.json({ limit: '1mb' }),
     async (req: Request, res: Response<unknown, AuthLocals>) => {
       const requestLogger = logger.child({ requestId: randomUUID() });
-      const { credentials, clientKey, scheme } = res.locals;
+      const { credentials, clientKey, scheme, client } = res.locals;
       const context: ToolContext = {
         credentials,
         logger: requestLogger,
@@ -115,10 +135,11 @@ export function createApp(config: Config, deps: AppDependencies): Express {
           if (scheme === 'basic') limiter.recordFailure(clientKey);
         },
         confirmations: confirmer.forAccount(credentials.appleId),
+        client,
       };
 
       // Stateless: a fresh server + transport per request, so credentials never outlive it.
-      const server = createMcpServer(context, toolModules);
+      const server = createMcpServer(context, toolModules, { limiter: callLimiter });
       const transport = new StreamableHTTPServerTransport({
         sessionIdGenerator: undefined,
         enableJsonResponse: true,

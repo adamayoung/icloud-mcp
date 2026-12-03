@@ -1,5 +1,6 @@
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
+import { auditWrite, type AuditTarget } from '../audit/audit.js';
 import type { ToolContext } from '../mcp/context.js';
 import { bindingHash, type ConfirmRefusal } from '../write/confirm.js';
 import { errorResult } from './result.js';
@@ -70,6 +71,12 @@ export interface WriteRequest<Preview extends Record<string, unknown>> {
   preview: () => Promise<Preview>;
   /** Perform the write described by `preview`. Only called after a valid, unused token. */
   commit: (preview: Preview) => Promise<Record<string, unknown>>;
+  /**
+   * Labels for the audit line logged when the write is committed: ids, folder, subject or title.
+   * `result` is the commit's result, or undefined when the commit failed. Metadata only: never
+   * bodies, notes, recipient lists or anything secret (see `AuditTarget`).
+   */
+  audit: (preview: Preview, result: Record<string, unknown> | undefined) => AuditTarget;
 }
 
 /**
@@ -117,7 +124,34 @@ export async function confirmWrite<Preview extends Record<string, unknown>>(
   }
 
   if (!context.confirmations.consume(claim)) throw new WriteConfirmationError(tool, 'used');
-  context.logger.info('write committed', { tool });
-  const result = await request.commit(preview);
+  let result: Record<string, unknown>;
+  try {
+    result = await request.commit(preview);
+  } catch (error) {
+    audit(context, request, preview, undefined);
+    throw error;
+  }
+  audit(context, request, preview, result);
   return { status: 'done', ...result };
+}
+
+function audit<Preview extends Record<string, unknown>>(
+  context: ToolContext,
+  request: WriteRequest<Preview>,
+  preview: Preview,
+  result: Record<string, unknown> | undefined,
+): void {
+  let target: AuditTarget;
+  try {
+    target = request.audit(preview, result);
+  } catch {
+    // Never let the audit line's labels break (or hide) the write itself.
+    target = {};
+  }
+  auditWrite(context.logger, {
+    tool: request.tool,
+    outcome: result === undefined ? 'failed' : 'done',
+    client: context.client,
+    target,
+  });
 }

@@ -46,10 +46,16 @@ function fakeNotes() {
                   return Promise.resolve({ id: args.id, from: current, to: args.text });
                 },
                 commit: (preview) => {
+                  if (args.text === 'boom') return Promise.reject(new Error('upstream failed'));
                   notes.set(args.id, args.text);
                   commits.push({ id: args.id, text: args.text });
                   return Promise.resolve({ renamed: preview });
                 },
+                audit: (preview, result) => ({
+                  id: preview.id,
+                  label: `${preview.to}\nsecond line ${'x'.repeat(200)}`,
+                  committed: result !== undefined,
+                }),
               }),
             );
           } catch (error) {
@@ -73,6 +79,7 @@ async function connect(
     logger: createLogger({ level: 'debug', sink: (line) => lines.push(line) }),
     reportAuthFailure: vi.fn(),
     confirmations: confirmer.forAccount(appleId),
+    client: { auth: 'oauth', id: 'client-fp', name: 'Claude' },
   };
   const server = createMcpServer(context, [module]);
   const client = new Client({ name: 'test', version: '0.0.0' });
@@ -112,8 +119,51 @@ describe('confirmWrite', () => {
     });
     expect(notes.get(1)).toBe('bye');
     expect(commits).toHaveLength(1);
-    expect(lines.join('\n')).toContain('write committed');
     expect(lines.join('\n')).not.toContain(PASSWORD);
+  });
+
+  it('logs one audit line per committed write, none for previews', async () => {
+    const { module } = fakeNotes();
+    const { call, lines } = await connect(module);
+    const audits = () =>
+      lines
+        .map((line) => JSON.parse(line) as Record<string, unknown>)
+        .filter((l) => l.msg === 'audit');
+
+    const { data } = await call({ id: 1, text: 'bye' });
+    expect(audits()).toEqual([]);
+    await call({ id: 1, text: 'bye', confirmToken: data?.confirmToken });
+
+    const [entry, ...rest] = audits();
+    expect(rest).toEqual([]);
+    expect(entry).toMatchObject({
+      level: 'info',
+      audit: 'write',
+      tool: 'notes_rename_note',
+      outcome: 'done',
+      client: { auth: 'oauth', id: 'client-fp', name: 'Claude' },
+      target: { id: 1, committed: true },
+    });
+    const label = (entry?.target as { label: string }).label;
+    expect(label).toMatch(/^bye second line x+…$/);
+    expect(label).toHaveLength(120);
+    const raw = lines.join('\n');
+    expect(raw).not.toContain(PASSWORD);
+    expect(raw).not.toContain('me@icloud.com');
+    expect(raw).not.toContain(String(data?.confirmToken));
+  });
+
+  it('logs a failed commit as outcome failed', async () => {
+    const { commits, module } = fakeNotes();
+    const { call, lines } = await connect(module);
+    const { data } = await call({ id: 1, text: 'boom' });
+    const result = await call({ id: 1, text: 'boom', confirmToken: data?.confirmToken });
+    expect(result.result.isError).toBe(true);
+    expect(commits).toEqual([]);
+    const audit = lines
+      .map((l) => JSON.parse(l) as Record<string, unknown>)
+      .find((l) => l.msg === 'audit');
+    expect(audit).toMatchObject({ outcome: 'failed', target: { id: 1, committed: false } });
   });
 
   it('works once per token', async () => {

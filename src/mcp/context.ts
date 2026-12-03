@@ -1,3 +1,4 @@
+import type { CallerClient } from '../audit/audit.js';
 import type { AppleCredentials } from '../auth/credentials.js';
 import type { Logger } from '../util/logger.js';
 import type { WriteConfirmations } from '../write/confirm.js';
@@ -21,4 +22,6 @@ export interface ToolContext {
    * `confirmWrite` in `src/tools/write.ts`.
    */
   readonly confirmations: WriteConfirmations;
+  /** Who is calling (auth scheme, OAuth client), for the audit log. Unknown when left out. */
+  readonly client?: CallerClient;
 }

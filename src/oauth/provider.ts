@@ -53,9 +53,16 @@ const CodePayload = z.object({
   exp: z.number(),
   ...CredentialFields,
 });
-const AccessPayload = z.object({ cid: z.string(), exp: z.number(), ...CredentialFields });
+// `n`: the client's registered name, carried for the audit log (older tokens lack it).
+const AccessPayload = z.object({
+  cid: z.string(),
+  n: z.string().optional(),
+  exp: z.number(),
+  ...CredentialFields,
+});
 const RefreshPayload = z.object({
   cid: z.string(),
+  n: z.string().optional(),
   jti: z.string(),
   exp: z.number(),
   ...CredentialFields,
@@ -218,7 +225,12 @@ export class ICloudOAuthProvider implements OAuthServerProvider {
     }
     const credentials = new AppleCredentials(code.sub, code.pwd);
     return Promise.resolve(
-      this.#issueTokens(code.cid, credentials, this.#seconds() + this.#refreshTtl),
+      this.#issueTokens(
+        code.cid,
+        client.client_name,
+        credentials,
+        this.#seconds() + this.#refreshTtl,
+      ),
     );
   }
 
@@ -257,7 +269,7 @@ export class ICloudOAuthProvider implements OAuthServerProvider {
       this.#logger.warn('oauth refresh token reused');
       throw new InvalidGrantError('Refresh token has already been used');
     }
-    return this.#issueTokens(token.cid, credentials, token.exp);
+    return this.#issueTokens(token.cid, client.client_name, credentials, token.exp);
   }
 
   /** Credentials carried by a valid access token for this resource, or undefined. */
@@ -265,6 +277,17 @@ export class ICloudOAuthProvider implements OAuthServerProvider {
     const parsed = AccessPayload.safeParse(this.#sealer.open('access', token));
     if (!parsed.success || parsed.data.exp <= this.#seconds()) return undefined;
     return new AppleCredentials(parsed.data.sub, parsed.data.pwd);
+  }
+
+  /**
+   * Which registered client holds this access token, for the audit log: the short fingerprint of
+   * its (long, sealed) client id that tokens already carry, and the name it registered with.
+   */
+  clientForAccessToken(token: string): { id: string; name?: string } | undefined {
+    const parsed = AccessPayload.safeParse(this.#sealer.open('access', token));
+    if (!parsed.success) return undefined;
+    const { cid, n } = parsed.data;
+    return { id: cid, ...(n === undefined ? {} : { name: n }) };
   }
 
   verifyAccessToken(token: string): Promise<AuthInfo> {
@@ -281,17 +304,24 @@ export class ICloudOAuthProvider implements OAuthServerProvider {
     });
   }
 
-  #issueTokens(cid: string, credentials: AppleCredentials, refreshExp: number): OAuthTokens {
+  #issueTokens(
+    cid: string,
+    name: string | undefined,
+    credentials: AppleCredentials,
+    refreshExp: number,
+  ): OAuthTokens {
     const now = this.#seconds();
     const accessExp = Math.min(now + this.#accessTtl, refreshExp);
     const sub = credentials.appleId;
     const pwd = credentials.appPassword;
+    const n = name?.slice(0, 100);
     return {
-      access_token: this.#sealer.seal('access', { cid, exp: accessExp, sub, pwd }),
+      access_token: this.#sealer.seal('access', { cid, n, exp: accessExp, sub, pwd }),
       token_type: 'Bearer',
       expires_in: accessExp - now,
       refresh_token: this.#sealer.seal('refresh', {
         cid,
+        n,
         jti: randomId(),
         exp: refreshExp,
         sub,
