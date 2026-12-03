@@ -6,7 +6,7 @@ import { createMcpServer } from '../../src/mcp/server.js';
 import type { EventSummary } from '../../src/tools/calendar/events.js';
 import { createCalendarTools } from '../../src/tools/calendar/index.js';
 import { createLogger } from '../../src/util/logger.js';
-import { eventsResponse, fakeICloud, xmlResponse, type Route } from './fakeICloud.js';
+import { eventsResponse, fakeICloud, multistatus, xmlResponse, type Route } from './fakeICloud.js';
 import {
   allDayEvent,
   busyAllDayEvent,
@@ -402,6 +402,157 @@ describe('calendar tools', () => {
       expect(everything).not.toContain('me@icloud.com');
     },
   );
+
+  describe('invitation replies', () => {
+    const invitation = (uid: string, start: string, end: string, partstat: string) =>
+      [
+        'BEGIN:VCALENDAR',
+        'VERSION:2.0',
+        'BEGIN:VEVENT',
+        `UID:${uid}`,
+        'DTSTAMP:20261101T000000Z',
+        `DTSTART:${start}`,
+        `DTEND:${end}`,
+        `SUMMARY:${uid}`,
+        'ORGANIZER:mailto:boss@example.com',
+        `ATTENDEE;PARTSTAT=${partstat}:mailto:Owner@Example.com`,
+        'ATTENDEE;PARTSTAT=ACCEPTED:mailto:pal@example.com',
+        'END:VEVENT',
+        'END:VCALENDAR',
+      ].join('\r\n');
+
+    const invitations = {
+      home: {
+        'maybe.ics': invitation('Maybe', '20261130T110000Z', '20261130T120000Z', 'TENTATIVE'),
+        'nope.ics': invitation('Nope', '20261130T130000Z', '20261130T140000Z', 'DECLINED'),
+        'later.ics': invitation('Later', '20261130T150000Z', '20261130T153000Z', 'NEEDS-ACTION'),
+      },
+      'ABC-DEF': {},
+    };
+
+    /** The principal's addresses, as iCloud returns them. */
+    const principal =
+      (address = 'owner@example.com'): Route =>
+      (req) =>
+        req.method === 'PROPFIND' && req.body.includes('calendar-user-address-set')
+          ? xmlResponse(
+              multistatus(
+                `<response><href>/123456/principal/</href><propstat><prop><cal:calendar-user-address-set><href>mailto:${address}</href></cal:calendar-user-address-set></prop><status>HTTP/1.1 200 OK</status></propstat></response>`,
+              ),
+            )
+          : undefined;
+
+    it('shows the owner’s reply on each invitation, and null on other events', async () => {
+      const { call, lines } = await connect([
+        principal(),
+        calendarData({ ...invitations, 'ABC-DEF': { 'away.ics': allDayEvent } }),
+      ]);
+      const result = await call('calendar_list_events', { start: '2026-11-30', end: '2026-12-07' });
+      expect(result.isError).toBeFalsy();
+      expect(result.structuredContent?.events?.map((e) => [e.title, e.myResponse])).toEqual([
+        ['Maybe', 'tentative'],
+        ['Nope', 'declined'],
+        ['Later', 'needs-action'],
+        ['Weekend away', null],
+      ]);
+      const everything = JSON.stringify(result) + lines.join('\n');
+      expect(everything).not.toContain(PASSWORD);
+    });
+
+    it('matches extra addresses the caller names', async () => {
+      const { call } = await connect([
+        principal('someone-else@example.com'),
+        calendarData(invitations),
+      ]);
+      const without = await call('calendar_search_events', {
+        query: 'maybe',
+        start: '2026-11-30',
+        end: '2026-12-01',
+      });
+      expect(without.structuredContent?.events?.[0]?.myResponse).toBeNull();
+      const withEmail = await call('calendar_search_events', {
+        query: 'maybe',
+        start: '2026-11-30',
+        end: '2026-12-01',
+        myEmails: ['owner@example.com'],
+      });
+      expect(withEmail.structuredContent?.events?.[0]?.myResponse).toBe('tentative');
+    });
+
+    it('skips the principal lookup when no event is an invitation', async () => {
+      const { call, requests } = await connect([
+        principal(),
+        calendarData({ home: {}, 'ABC-DEF': { 'away.ics': allDayEvent } }),
+      ]);
+      const result = await call('calendar_list_events', { start: '2026-11-30', end: '2026-12-07' });
+      expect(result.isError).toBeFalsy();
+      expect(requests.some((r) => r.body.includes('calendar-user-address-set'))).toBe(false);
+    });
+
+    it('shows the reply on a single event', async () => {
+      const { call } = await connect([principal(), calendarData(invitations)]);
+      const result = await call('calendar_get_event', { eventId: 'home/maybe.ics' });
+      expect(result.structuredContent?.event).toMatchObject({ myResponse: 'tentative' });
+    });
+
+    it('rejects malformed extra addresses', async () => {
+      const { call } = await connect([principal(), calendarData(invitations)]);
+      const result = await call('calendar_list_events', {
+        start: '2026-11-30',
+        end: '2026-12-01',
+        myEmails: ['not an email'],
+      });
+      expect(result.isError).toBe(true);
+    });
+
+    it('finds free time: declined never blocks, maybes are soft unless asked', async () => {
+      const { call } = await connect([principal(), calendarData(invitations)]);
+      const args = {
+        start: '2026-11-30',
+        end: '2026-12-01',
+        durationMinutes: 30,
+        timeZone: 'Europe/London',
+      };
+      const soft = await call('calendar_find_free_slots', args);
+      expect(soft.isError).toBeFalsy();
+      expect(soft.structuredContent).toMatchObject({
+        busyEvents: 1,
+        declinedEvents: 1,
+        tentativeEvents: 1,
+        slots: [
+          {
+            start: '2026-11-30T09:00:00+00:00',
+            end: '2026-11-30T15:00:00+00:00',
+            minutes: 360,
+            tentativeOverlaps: [
+              {
+                id: 'home/maybe.ics',
+                recurrenceId: null,
+                title: 'Maybe',
+                start: '2026-11-30T11:00:00+00:00',
+                end: '2026-11-30T12:00:00+00:00',
+              },
+            ],
+          },
+          { start: '2026-11-30T15:30:00+00:00', end: '2026-11-30T17:00:00+00:00', minutes: 90 },
+        ],
+      });
+      const second = (soft.structuredContent?.slots as Record<string, unknown>[])[1];
+      expect(second).not.toHaveProperty('tentativeOverlaps');
+
+      const hard = await call('calendar_find_free_slots', { ...args, tentativeIsBusy: true });
+      expect(hard.structuredContent).toMatchObject({
+        busyEvents: 2,
+        declinedEvents: 1,
+        tentativeEvents: 0,
+        slots: [
+          { start: '2026-11-30T09:00:00+00:00', end: '2026-11-30T11:00:00+00:00', minutes: 120 },
+          { start: '2026-11-30T12:00:00+00:00', end: '2026-11-30T15:00:00+00:00', minutes: 180 },
+          { start: '2026-11-30T15:30:00+00:00', end: '2026-11-30T17:00:00+00:00', minutes: 90 },
+        ],
+      });
+    });
+  });
 
   it('reports rejected credentials to the rate limiter without leaking them', async () => {
     const { call, reportAuthFailure, lines } = await connect([

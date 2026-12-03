@@ -128,6 +128,67 @@ describe('subscribed calendars', () => {
     ]);
   });
 
+  it('infers the feed owner to show their replies, and treats maybes as soft in free time', async () => {
+    // Google's private feed lists only the calendar's owner as an attendee.
+    const invited = (uid: string, start: string, end: string, partstat: string) =>
+      [
+        'BEGIN:VEVENT',
+        `UID:${uid}@google.com`,
+        'DTSTAMP:20261201T000000Z',
+        `DTSTART:${start}`,
+        `DTEND:${end}`,
+        `SUMMARY:${uid}`,
+        'ORGANIZER:mailto:lead@example.com',
+        `ATTENDEE;CN=worker@example.com;PARTSTAT=${partstat}:mailto:worker@example.com`,
+        'END:VEVENT',
+      ].join('\r\n');
+    const feed = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      invited('all-hands', '20261203T100000Z', '20261203T110000Z', 'TENTATIVE'),
+      invited('one-to-one', '20261203T130000Z', '20261203T133000Z', 'ACCEPTED'),
+      'END:VCALENDAR',
+    ].join('\r\n');
+    const { call, seen } = await connect(vi.fn<FeedFetcher>().mockResolvedValue(feed));
+
+    const list = await call('calendar_list_events', {
+      start: '2026-12-03',
+      end: '2026-12-04',
+      calendarIds: ['sub-1234'],
+    });
+    expect(list.structuredContent?.events?.map((e) => [e.title, e.myResponse])).toEqual([
+      ['all-hands', 'tentative'],
+      ['one-to-one', 'accepted'],
+    ]);
+
+    const event = await call('calendar_get_event', {
+      eventId: `sub-1234/${feedResourceName('all-hands@google.com')}`,
+    });
+    expect(event.structuredContent?.event).toMatchObject({ myResponse: 'tentative' });
+
+    const free = await call('calendar_find_free_slots', {
+      start: '2026-12-03',
+      end: '2026-12-04',
+      durationMinutes: 30,
+      timeZone: 'Europe/London',
+      calendarIds: ['sub-1234'],
+    });
+    expect(free.structuredContent).toMatchObject({
+      busyEvents: 1,
+      tentativeEvents: 1,
+      slots: [
+        {
+          start: '2026-12-03T09:00:00+00:00',
+          end: '2026-12-03T13:00:00+00:00',
+          tentativeOverlaps: [{ title: 'all-hands', calendarName: 'Google Work' }],
+        },
+        { start: '2026-12-03T13:30:00+00:00', end: '2026-12-03T17:00:00+00:00' },
+      ],
+    });
+    expect(seen(free)).not.toContain('s3cr3t');
+    expect(seen(free)).not.toContain(PASSWORD);
+  });
+
   it('gets a feed event, and one occurrence of it', async () => {
     const { call, seen } = await connect(servesFeed());
     const series = await call('calendar_get_event', { eventId: STANDUP_ID });

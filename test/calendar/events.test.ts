@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { expandEvents, findEvent, type FormatOptions } from '../../src/tools/calendar/events.js';
+import {
+  expandEvents,
+  expandFeed,
+  feedOwnerOf,
+  findEvent,
+  myResponse,
+  type Attendance,
+  type FormatOptions,
+} from '../../src/tools/calendar/events.js';
 import {
   allDayEvent,
   floatingEvent,
@@ -35,6 +43,7 @@ describe('expandEvents', () => {
       timeZone: 'America/New_York',
       location: 'Room 4',
       status: 'confirmed',
+      myResponse: null,
     });
   });
 
@@ -151,6 +160,7 @@ describe('findEvent', () => {
       timeZone: 'America/New_York',
       location: 'Room 4',
       status: 'confirmed',
+      myResponse: null,
       description: 'Bring the mocks.\nAnd coffee.',
       url: 'https://example.com/meet',
       organizer: { name: 'Jo Bloggs', email: 'jo@example.com' },
@@ -239,5 +249,104 @@ describe('findEvent', () => {
       { action: 'display', minutesBefore: -5, relativeTo: 'end', at: null },
       { action: 'email', minutesBefore: null, relativeTo: null, at: '2026-12-10T18:00:00Z' },
     ]);
+  });
+});
+
+const invite = (attendees: string[], extra: string[] = []) =>
+  [
+    'BEGIN:VEVENT',
+    `UID:${attendees.join('+')}-${extra.length}`,
+    'DTSTAMP:20261101T000000Z',
+    'DTSTART:20261203T140000Z',
+    'DTEND:20261203T150000Z',
+    'SUMMARY:Meeting',
+    ...extra,
+    ...attendees.map((a) => `ATTENDEE;PARTSTAT=${a.split(':')[0]}:mailto:${a.split(':')[1]}`),
+    'END:VEVENT',
+  ].join('\r\n');
+
+const feed = (header: string[], ...events: string[]) =>
+  ['BEGIN:VCALENDAR', 'VERSION:2.0', ...header, ...events, 'END:VCALENDAR'].join('\r\n');
+
+describe('myResponse', () => {
+  const attendance = (over: Partial<Attendance>): Attendance => ({
+    organizer: 'boss@example.com',
+    attendees: [
+      { email: 'me@example.com', status: 'tentative' },
+      { email: 'other@example.com', status: 'accepted' },
+    ],
+    feedOwner: null,
+    ...over,
+  });
+  const me = new Set(['me@example.com']);
+
+  it('returns the owner’s reply', () => {
+    expect(myResponse(attendance({}), me)).toBe('tentative');
+  });
+
+  it('is null for events without attendees, or when nobody matches', () => {
+    expect(myResponse(attendance({ attendees: [] }), me)).toBeNull();
+    expect(myResponse(attendance({}), new Set(['stranger@example.com']))).toBeNull();
+  });
+
+  it('says organizer when the owner sent it and is not an attendee', () => {
+    expect(myResponse(attendance({ organizer: 'me@example.com', attendees: [] }), me)).toBeNull();
+    expect(
+      myResponse(
+        attendance({
+          organizer: 'me@example.com',
+          attendees: [{ email: 'x@example.com', status: 'accepted' }],
+        }),
+        me,
+      ),
+    ).toBe('organizer');
+  });
+
+  it('matches a subscribed feed’s owner too', () => {
+    expect(myResponse(attendance({ feedOwner: 'other@example.com' }), new Set())).toBe('accepted');
+  });
+});
+
+describe('feed owner inference', () => {
+  it('picks the one address invited to every event, as Google’s private feeds list it', () => {
+    const ics = feed(
+      [],
+      invite(['TENTATIVE:work@example.com']),
+      invite(['ACCEPTED:work@example.com', 'ACCEPTED:pal@example.com']),
+    );
+    expect(feedOwnerOf(ics)).toBe('work@example.com');
+    const events = expandFeed(
+      ics,
+      { calendarId: 'sub', calendarName: 'Work' },
+      at('2026-12-01T00:00:00Z'),
+      at('2026-12-05T00:00:00Z'),
+      utc,
+    );
+    expect(events.map((e) => myResponse(e.attendance, new Set()))).toEqual([
+      'tentative',
+      'accepted',
+    ]);
+  });
+
+  it('uses X-WR-CALNAME to break a tie, and otherwise infers nobody', () => {
+    const tied = [invite(['ACCEPTED:a@example.com', 'DECLINED:b@example.com'])];
+    expect(feedOwnerOf(feed(['X-WR-CALNAME:b@example.com'], ...tied))).toBe('b@example.com');
+    expect(feedOwnerOf(feed(['X-WR-CALNAME:Work'], ...tied))).toBeNull();
+    expect(
+      feedOwnerOf(feed([], invite(['ACCEPTED:a@example.com']), invite(['ACCEPTED:b@example.com']))),
+    ).toBeNull();
+    expect(feedOwnerOf(feed([], invite([])))).toBeNull();
+  });
+
+  it('treats an attendee without PARTSTAT as not answered', () => {
+    const ics = feed([], invite([], ['ATTENDEE:mailto:Me@Example.com']));
+    const [event] = expandFeed(
+      ics,
+      { calendarId: 'sub', calendarName: null },
+      at('2026-12-01T00:00:00Z'),
+      at('2026-12-05T00:00:00Z'),
+      utc,
+    );
+    expect(event && myResponse(event.attendance, new Set(['me@example.com']))).toBe('needs-action');
   });
 });
