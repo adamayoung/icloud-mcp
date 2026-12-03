@@ -9,7 +9,7 @@ import {
   type Alarm,
   type EventDetail,
 } from './events.js';
-import { parseInstant, wallClockAt } from './time.js';
+import { isValidTimeZone, parseInstant, wallClockAt, zonedWallClockToEpoch } from './time.js';
 import { vtimezoneLines } from './vtimezone.js';
 
 /**
@@ -138,15 +138,17 @@ function addDays(d: DateParts, days: number): DateParts {
   return { year: date.getUTCFullYear(), month: date.getUTCMonth() + 1, day: date.getUTCDate() };
 }
 
-/** The current times of an event, read from its detail. */
-function currentTimes(event: EventDetail, floatingZone: string): Times {
+/**
+ * The current times of an event, read from its detail. `zone` reads a floating time (or one in a
+ * zone that isn't IANA, which the read tools also show as a wall clock without an offset).
+ */
+function currentTimes(event: EventDetail, zone: string): Times {
   if (event.allDay) {
     const start = parseDate(event.start);
     const end = parseDate(event.end);
     if (!start || !end) throw new CalendarEditError('Could not read the event’s current dates');
     return { allDay: true, start, end };
   }
-  const zone = event.timeZone ?? floatingZone;
   const start = parseInstant(event.start, zone);
   const end = parseInstant(event.end, zone);
   if (start === undefined || end === undefined) {
@@ -510,17 +512,37 @@ function shiftExceptions(calendar: IcalComponent, master: IcalComponent, seconds
 
 export interface UpdateOptions {
   recurrenceId: string | undefined;
-  /** Zone floating times and recurrence ids are read in, as the read tools did. */
+  /** Zone floating recurrence ids are read in, as the read tools did when listing. */
   floatingZone: string;
-  /** Zone for times when neither the caller nor the event names one. */
+  /**
+   * Zone (IANA) for times when neither the caller nor the event names one. A floating event's
+   * current wall-clock times are read in it too, so the times the caller doesn't change keep
+   * their wall clock.
+   */
   defaultZone: string;
   /** The event (or occurrence) as it is now, from `findEvent`. */
   current: EventDetail;
   now: Date;
 }
 
+/** An occurrence changed on its own earlier that keeps its own value for some fields. */
+export interface KeptOccurrence {
+  recurrenceId: string;
+  keeps: string[];
+}
+
+export interface UpdatedEvent {
+  ics: string;
+  /** For a series change: occurrences that keep their own title, location and so on. */
+  keptOccurrences: KeptOccurrence[];
+}
+
 /** The resource with the caller's changes applied to the series or one occurrence. */
-export function updatedEventIcs(ics: string, fields: EventFields, options: UpdateOptions): string {
+export function updatedEventIcs(
+  ics: string,
+  fields: EventFields,
+  options: UpdateOptions,
+): UpdatedEvent {
   const calendar = parse(ics);
   const target = locate(calendar, options.recurrenceId, options.floatingZone, true);
   const { component, master } = target;
@@ -540,11 +562,13 @@ export function updatedEventIcs(ics: string, fields: EventFields, options: Updat
     fields.timeZone !== undefined;
   if (timesChange) {
     const current = options.current;
+    // Read and write the times the caller keeps in the same zone, so they don't move.
+    const currentZone = current.timeZone ?? options.defaultZone;
     const times = resolveTimes(
       fields,
       {
-        times: currentTimes(current, options.floatingZone),
-        zone: current.allDay ? null : current.timeZone,
+        times: currentTimes(current, currentZone),
+        zone: current.allDay ? null : currentZone,
       },
       options.defaultZone,
     );
@@ -553,9 +577,9 @@ export function updatedEventIcs(ics: string, fields: EventFields, options: Updat
       recurring &&
       (component.hasProperty('exdate') ||
         calendar.getAllSubcomponents('vevent').some((c) => isOverride(c)));
+    // A floating series becomes zoned when retimed, which its floating exceptions can't follow.
     const sameKind =
-      times.allDay === current.allDay &&
-      (times.allDay || (current.timeZone ?? options.floatingZone) === times.zone);
+      times.allDay === current.allDay && (times.allDay || current.timeZone === times.zone);
     if (hasExceptions && !sameKind) {
       throw new CalendarEditError(
         'This series has changed or cancelled occurrences, so its time zone or all-day setting ' +
@@ -569,7 +593,10 @@ export function updatedEventIcs(ics: string, fields: EventFields, options: Updat
     }
   }
 
+  const before = isSeries ? copyOf(component) : null;
   applyFields(component, fields);
+  const keptOccurrences =
+    before === null ? [] : applyToOverrides(calendar, before, fields, options.floatingZone);
 
   if (fields.recurrenceRule !== undefined) {
     component.removeAllProperties('rrule');
@@ -584,8 +611,136 @@ export function updatedEventIcs(ics: string, fields: EventFields, options: Updat
     }
   }
 
+  const start = component.getFirstPropertyValue('dtstart');
+  if (start instanceof ICAL.Time) {
+    // Timed to all-day: UNTIL is read in the old zone. All-day to timed: written in the new one.
+    const tzid = tzidOf(component, 'dtstart');
+    const zone = start.isDate
+      ? (options.current.timeZone ?? options.defaultZone)
+      : start.zone?.tzid === 'UTC'
+        ? 'UTC'
+        : tzid !== null && isValidTimeZone(tzid)
+          ? tzid
+          : options.defaultZone;
+    matchUntil(component, start, zone);
+  }
+
   stamp(component, options.now, true);
-  return serialize(calendar);
+  return { ics: serialize(calendar), keptOccurrences };
+}
+
+const copyOf = (component: IcalComponent) =>
+  new ICAL.Component(ICAL.parse(component.toString()) as unknown[]);
+
+/** The series fields a caller can change, with how to compare them between components. */
+const SERIES_FIELDS: {
+  field: keyof EventFields;
+  name: string;
+  value: (c: IcalComponent) => string;
+}[] = [
+  { field: 'title', name: 'title', value: (c) => textOf(c, 'summary') },
+  { field: 'location', name: 'location', value: (c) => textOf(c, 'location') },
+  { field: 'description', name: 'description', value: (c) => textOf(c, 'description') },
+  {
+    field: 'availability',
+    name: 'availability',
+    value: (c) => textOf(c, 'transp').toUpperCase() || 'OPAQUE',
+  },
+  {
+    field: 'alarmMinutesBefore',
+    name: 'alarms',
+    value: (c) =>
+      c
+        .getAllSubcomponents('valarm')
+        .map((alarm) => String(alarm.getFirstPropertyValue('trigger') ?? ''))
+        .sort()
+        .join(','),
+  },
+];
+
+function textOf(component: IcalComponent, name: string): string {
+  return component
+    .getAllProperties(name)
+    .map((p) => String(p.getFirstValue() ?? ''))
+    .join('\n');
+}
+
+/**
+ * Carry a series change to the occurrences changed on their own earlier, field by field, where
+ * they still had the series' old value. Where one had its own value it keeps it, as Calendar
+ * does, and is returned so the preview can say so.
+ */
+function applyToOverrides(
+  calendar: IcalComponent,
+  before: IcalComponent,
+  fields: EventFields,
+  floatingZone: string,
+): KeptOccurrence[] {
+  const changing = SERIES_FIELDS.filter((f) => fields[f.field] !== undefined);
+  if (changing.length === 0) return [];
+  const fallback = zoneOfComponent(before);
+  const kept: KeptOccurrence[] = [];
+  for (const override of calendar.getAllSubcomponents('vevent').filter(isOverride)) {
+    const follow: EventFields = {};
+    const keeps: string[] = [];
+    for (const f of changing) {
+      if (f.value(override) === f.value(before))
+        Object.assign(follow, { [f.field]: fields[f.field] });
+      else keeps.push(f.name);
+    }
+    if (Object.keys(follow).length > 0) {
+      applyFields(override, follow);
+      const sequence = Number(override.getFirstPropertyValue('sequence') ?? 0);
+      override.updatePropertyWithValue('sequence', Number.isFinite(sequence) ? sequence + 1 : 1);
+    }
+    const time = override.getFirstPropertyValue('recurrence-id');
+    if (keeps.length > 0 && time instanceof ICAL.Time) {
+      kept.push({ recurrenceId: formatRecurrenceId(time, fallback, floatingZone), keeps });
+    }
+  }
+  return kept.sort((a, b) => a.recurrenceId.localeCompare(b.recurrenceId));
+}
+
+/**
+ * RFC 5545: an RRULE's UNTIL has DTSTART's value type, and is in UTC when DTSTART has a zone.
+ * After switching a series between all-day and timed (or a new rule written for the other
+ * kind), convert UNTIL so it still ends the series on the same day.
+ */
+function matchUntil(component: IcalComponent, start: IcalTime, zone: string) {
+  for (const property of component.getAllProperties('rrule')) {
+    const recur = property.getFirstValue();
+    if (!(recur instanceof ICAL.Recur) || !recur.until) continue;
+    const until = recur.until;
+    if (until.isDate === start.isDate) continue;
+    const next = recur.clone();
+    if (start.isDate) {
+      // Timed to all-day: the date the last occurrence fell on, in the series' old zone.
+      const isUtc = until.zone?.tzid === 'UTC' || until.zone?.tzid === 'Z';
+      const epoch = isUtc
+        ? until.toUnixTime() * 1000
+        : zonedWallClockToEpoch(
+            {
+              year: until.year,
+              month: until.month,
+              day: until.day,
+              hour: until.hour,
+              minute: until.minute,
+              second: until.second,
+            },
+            zone,
+          );
+      const w = wallClockAt(epoch, zone);
+      next.until = ICAL.Time.fromData({ year: w.year, month: w.month, day: w.day, isDate: true });
+    } else {
+      // All-day to timed: the end of the last day, in the new zone, as UTC.
+      const startOfNextDay = zonedWallClockToEpoch(
+        { year: until.year, month: until.month, day: until.day + 1, hour: 0, minute: 0, second: 0 },
+        zone,
+      );
+      next.until = ICAL.Time.fromJSDate(new Date(startOfNextDay - 1000), true);
+    }
+    property.setValue(next);
+  }
 }
 
 // ---- Deleting one occurrence ----

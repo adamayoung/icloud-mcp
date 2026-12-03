@@ -52,6 +52,16 @@ function mailboxes(): Record<string, FakeMailbox> {
           headers: Buffer.from('References: <0@example.com>\r\n\r\n'),
         }),
         message(2, { flags: new Set(['\\Seen', '\\Flagged']) }),
+        // One the user sent themselves (Mail files a copy when you Cc yourself).
+        message(5, {
+          envelope: {
+            subject: 'Dinner',
+            from: [{ address: APPLE_ID }],
+            to: [{ address: 'dave@example.com' }, { address: APPLE_ID }],
+            cc: [{ address: 'erin@example.com' }],
+            messageId: '<5@example.com>',
+          },
+        }),
       ],
       parts: { '1:1': 'Shall we get lunch?\nThursday works.' },
     },
@@ -236,6 +246,9 @@ describe('mail write tools', () => {
       to: 'Receipts',
     });
     expect(done.isError).toBe(true);
+    // The copy may have landed, so it must not read as "nothing happened, try again".
+    expect(done.text).toMatch(/A copy may already be there/);
+    expect(done.text).not.toMatch(/Could not reach/);
     expect(writes).toEqual([]);
     expect(session.messageDelete).not.toHaveBeenCalled();
   });
@@ -402,6 +415,20 @@ describe('mail write tools', () => {
     });
     expect(result.data.preview).toMatchObject({
       draft: { to: ['alice@example.com'], cc: [], body: 'Yes' },
+    });
+  });
+
+  it('replies to your own sent message to the people you sent it to', async () => {
+    const { call } = await setup();
+    const result = await call('mail_create_reply_draft', {
+      folder: 'INBOX',
+      uid: 5,
+      body: 'Forgot to say',
+      quoteOriginal: false,
+      replyAll: true,
+    });
+    expect(result.data.preview).toMatchObject({
+      draft: { to: ['dave@example.com'], cc: ['erin@example.com'] },
     });
   });
 

@@ -301,9 +301,10 @@ function replaceList(card: Card, kind: ListKind, wanted: (EntryInput | AddressIn
   const block = wanted.flatMap((entry, i) => {
     // Keep an unchanged entry's own lines, so its original label spelling and params survive.
     const match = stored.findIndex((s, j) => !used.has(j) && s.key === requested[i]);
-    if (match === -1) return newEntryLines(card, kind, entry);
+    const kept = stored[match];
+    if (match === -1 || !kept) return newEntryLines(card, kind, entry);
     used.add(match);
-    return card.withAux(stored[match]!.main);
+    return card.withAux(kept.main);
   });
   card.replace(kind, block);
 }

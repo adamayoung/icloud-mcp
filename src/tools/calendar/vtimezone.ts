@@ -80,7 +80,7 @@ function yearlyRule(transitions: Transition[]): YearlyRule | null {
     const daysInMonth = new Date(Date.UTC(local.getUTCFullYear(), month + 1, 0)).getUTCDate();
     return {
       month: month + 1,
-      weekday: WEEKDAYS[local.getUTCDay()]!,
+      weekday: WEEKDAYS[local.getUTCDay()] ?? null,
       nth: Math.ceil(day / 7),
       last: day + 7 > daysInMonth,
       time: local.getUTCHours() * 60 + local.getUTCMinutes(),
@@ -89,7 +89,7 @@ function yearlyRule(transitions: Transition[]): YearlyRule | null {
     };
   });
   const [first] = shapes;
-  if (!first) return null;
+  if (!first || first.weekday === null) return null;
   const same = shapes.every(
     (s) =>
       s.month === first.month &&
@@ -125,10 +125,10 @@ function ruleObservances(zone: string, fromYear: number): string[] | null {
   for (const kind of ['DAYLIGHT', 'STANDARD']) {
     const ofKind = perYear.map((ts) => ts.filter((t) => kindOf(t) === kind));
     if (!ofKind.every((ts) => ts.length === 1)) return null;
-    const transitions = ofKind.map((ts) => ts[0]!);
+    const transitions = ofKind.flatMap((ts) => ts.slice(0, 1));
     const rule = yearlyRule(transitions);
-    const first = transitions[0]!;
-    if (!rule) return null;
+    const [first] = transitions;
+    if (!rule || !first) return null;
     lines.push(
       ...observance(kind, first.from, first.to, [
         `DTSTART:${formatLocal(localBefore(first))}`,

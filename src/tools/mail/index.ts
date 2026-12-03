@@ -548,7 +548,13 @@ function registerWriteTools(server: McpServer, context: ToolContext, write: Writ
         const me = new Set([from.toLowerCase(), context.credentials.appleId.toLowerCase()]);
         const addressesOf = (list: { address: string | null }[]) =>
           list.map((a) => a.address).filter((a): a is string => a !== null && a !== '');
-        const to = addressesOf(source.replyTo.length > 0 ? source.replyTo : source.ref.from);
+        const isMe = (a: string) => me.has(a.toLowerCase());
+        let to = addressesOf(source.replyTo.length > 0 ? source.replyTo : source.ref.from);
+        // Replying to your own sent message goes to the people you sent it to, as Mail does.
+        if (to.length > 0 && to.every(isMe)) {
+          const recipients = [...new Set(addressesOf(source.to).filter((a) => !isMe(a)))];
+          if (recipients.length > 0) to = recipients;
+        }
         const seen = new Set([...me, ...to.map((a) => a.toLowerCase())]);
         const cc = args.replyAll
           ? addressesOf([...source.to, ...source.cc]).filter((a) => {

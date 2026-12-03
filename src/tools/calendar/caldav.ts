@@ -209,6 +209,10 @@ function escapeXml(value: string): string {
   return value.replace(/[<>&'"]/g, (c) => `&#${c.charCodeAt(0)};`);
 }
 
+const STALE_EVENT =
+  'The event changed in iCloud since the preview, so nothing was written. Call the tool ' +
+  'again without confirmToken for a new preview.';
+
 /**
  * A minimal CalDAV client for iCloud. Reads send only PROPFIND and REPORT. The two write methods
  * (`putObject`, `deleteObject`) send PUT or DELETE on one event resource inside the user's own
@@ -425,6 +429,12 @@ export class CalDavClient {
       },
       body: ics,
       ok: [200, 201, 204],
+      write: true,
+      preconditionFailed:
+        'create' in precondition
+          ? 'An event with this id already exists in iCloud, so nothing was written. Call the ' +
+            'tool again without confirmToken for a new preview.'
+          : STALE_EVENT,
     });
     return { etag: result.etag };
   }
@@ -432,7 +442,12 @@ export class CalDavClient {
   /** Delete one event resource, only if it is still the version the preview read. */
   async deleteObject(objectUrl: string, etag: string): Promise<void> {
     await this.#assertOwnResource(objectUrl);
-    await this.#request('DELETE', objectUrl, { headers: { 'If-Match': etag }, ok: [200, 204] });
+    await this.#request('DELETE', objectUrl, {
+      headers: { 'If-Match': etag },
+      ok: [200, 204],
+      write: true,
+      preconditionFailed: STALE_EVENT,
+    });
   }
 
   /** Writes only ever touch a single resource directly inside one of the user's calendars. */
@@ -465,7 +480,17 @@ export class CalDavClient {
   async #request(
     method: 'PROPFIND' | 'REPORT' | 'PUT' | 'DELETE',
     url: string,
-    options: { headers: Record<string, string>; body?: string; ok: number[] },
+    options: {
+      headers: Record<string, string>;
+      body?: string;
+      ok: number[];
+      /**
+       * A PUT or DELETE. Redirects are refused, not followed: `#assertOwnResource` checked only
+       * the original URL, and a hop could point the write at another resource.
+       */
+      write?: boolean;
+      preconditionFailed?: string;
+    },
   ): Promise<{ url: string; body: string; etag: string | null }> {
     let target = url;
     for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
@@ -492,6 +517,12 @@ export class CalDavClient {
       if (response.status >= 300 && response.status < 400) {
         const location = response.headers.get('location');
         await response.body?.cancel();
+        if (options.write) {
+          throw new CalDavError(
+            'iCloud redirected the change, so nothing was written',
+            response.status,
+          );
+        }
         if (!location) throw new CalDavError('iCloud sent a redirect without a location');
         target = new URL(location, target).href;
         continue;
@@ -506,11 +537,7 @@ export class CalDavClient {
       }
       if (response.status === 412) {
         await response.body?.cancel();
-        throw new CalDavError(
-          'The event changed in iCloud since the preview, so nothing was written. Call the tool ' +
-            'again without confirmToken for a new preview.',
-          412,
-        );
+        throw new CalDavError(options.preconditionFailed ?? STALE_EVENT, 412);
       }
       if (!options.ok.includes(response.status)) {
         await response.body?.cancel();

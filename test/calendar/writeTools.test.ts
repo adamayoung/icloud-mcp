@@ -65,6 +65,53 @@ const weeklyInvitation = ics(
   'END:VEVENT',
 );
 
+/** A floating weekly series (no zone), Mondays 09:00 to 10:00. */
+const floatingWeekly = ics(
+  'BEGIN:VEVENT',
+  'UID:floating-weekly-1',
+  'DTSTAMP:20261101T000000Z',
+  'DTSTART:20261207T090000',
+  'DTEND:20261207T100000',
+  'RRULE:FREQ=WEEKLY;COUNT=4',
+  'SUMMARY:Piano',
+  'END:VEVENT',
+);
+
+/** A floating one-off event. */
+const floatingOnce = ics(
+  'BEGIN:VEVENT',
+  'UID:floating-1',
+  'DTSTAMP:20261101T000000Z',
+  'DTSTART:20261210T090000',
+  'DTEND:20261210T100000',
+  'SUMMARY:Haircut',
+  'END:VEVENT',
+);
+
+/** A timed weekly series that ends on a date (UNTIL in UTC). */
+const untilWeekly = ics(
+  'BEGIN:VEVENT',
+  'UID:until-weekly-1',
+  'DTSTAMP:20261101T000000Z',
+  'DTSTART;TZID=America/New_York:20261207T090000',
+  'DTEND;TZID=America/New_York:20261207T100000',
+  'RRULE:FREQ=WEEKLY;UNTIL=20261229T035959Z',
+  'SUMMARY:Gym',
+  'END:VEVENT',
+);
+
+/** An all-day weekly series that ends on a date. */
+const untilAllDay = ics(
+  'BEGIN:VEVENT',
+  'UID:until-allday-1',
+  'DTSTAMP:20261101T000000Z',
+  'DTSTART;VALUE=DATE:20261207',
+  'DTEND;VALUE=DATE:20261208',
+  'RRULE:FREQ=WEEKLY;UNTIL=20261228',
+  'SUMMARY:Bins',
+  'END:VEVENT',
+);
+
 /** An event the user organized, with a guest. */
 const hosted = ics(
   'BEGIN:VEVENT',
@@ -82,7 +129,7 @@ const hosted = ics(
 const escape = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
 
 /** A tiny stateful CalDAV store: multiget, conditional PUT and DELETE, ETags that change. */
-function store(initial: Record<string, string>) {
+function store(initial: Record<string, string>, options: { calendarZone?: string } = {}) {
   const objects = new Map<string, { data: string; etag: string }>();
   let version = 1;
   for (const [path, data] of Object.entries(initial)) {
@@ -92,7 +139,12 @@ function store(initial: Record<string, string>) {
   const route: Route = (req) => {
     const path = new URL(req.url).pathname;
     if (req.method === 'PROPFIND' && req.url === HOME) {
-      return xmlResponse(calendarsWithSubscriptionResponse());
+      const calendars = calendarsWithSubscriptionResponse();
+      return xmlResponse(
+        options.calendarZone === undefined
+          ? calendars
+          : calendars.replace('TZID:Europe/London', `TZID:${options.calendarZone}`),
+      );
     }
     if (req.method === 'PROPFIND' && req.body.includes('calendar-user-address-set')) {
       return xmlResponse(
@@ -333,6 +385,49 @@ describe('calendar write tools', () => {
       expect(requests.some((r) => r.method === 'PUT' || r.method === 'DELETE')).toBe(false);
     });
 
+    it('falls back to UTC when the calendar’s zone is not an IANA name', async () => {
+      const s = store({}, { calendarZone: 'Pacific Standard Time' });
+      const { confirm } = await connect([s.route]);
+      const { done } = await confirm('calendar_create_event', {
+        calendarId: 'home',
+        title: 'Call',
+        start: '2026-12-10T09:00',
+      });
+      expect(done.isError, errorText(done)).toBeFalsy();
+      expect(s.writes[0]!.body).toContain('DTSTART:20261210T090000Z');
+    });
+
+    it('says the event already exists when the create precondition fails', async () => {
+      const s = store({ [`home/${UID}.ics`]: dentist });
+      const { confirm } = await connect([s.route]);
+      const { done } = await confirm('calendar_create_event', {
+        calendarId: 'home',
+        title: 'Call',
+        start: '2026-12-10T09:00',
+      });
+      expect(done.isError).toBe(true);
+      expect(errorText(done)).toMatch(/already exists/);
+    });
+
+    it('refuses to follow a redirect for a write', async () => {
+      const s = store({});
+      const moved: Route = (req) =>
+        req.method === 'PUT' && !req.url.includes('elsewhere')
+          ? new Response(null, {
+              status: 308,
+              headers: { Location: `${HOME}other/elsewhere.ics` },
+            })
+          : undefined;
+      const { confirm } = await connect([moved, s.route]);
+      const { done } = await confirm('calendar_create_event', {
+        calendarId: 'home',
+        title: 'Call',
+        start: '2026-12-10T09:00',
+      });
+      expect(done.isError).toBe(true);
+      expect(s.writes).toEqual([]);
+    });
+
     it('never leaks the subscribed feed address', async () => {
       const { call, lines } = await connect([store({}).route]);
       const result = await call('calendar_create_event', { ...args, calendarId: 'sub-1234' });
@@ -464,6 +559,85 @@ describe('calendar write tools', () => {
       expect(body).toContain('RECURRENCE-ID;TZID=Europe/London:20261123T103000');
       // The moved occurrence keeps its own time.
       expect(body).toContain('DTSTART;TZID=Europe/London:20261123T110000');
+    });
+
+    it('keeps the start of a floating event when only the end changes', async () => {
+      const s = store({ 'home/haircut.ics': floatingOnce }, { calendarZone: 'America/New_York' });
+      const { confirm } = await connect([s.route]);
+      const { done } = await confirm('calendar_update_event', {
+        eventId: 'home/haircut.ics',
+        end: '2026-12-10T11:00',
+      });
+      expect(done.isError, errorText(done)).toBeFalsy();
+      const body = s.writes[0]!.body;
+      expect(body).toContain('DTSTART;TZID=America/New_York:20261210T090000');
+      expect(body).toContain('DTEND;TZID=America/New_York:20261210T110000');
+    });
+
+    it('matches a floating occurrence by listedTimeZone without moving it', async () => {
+      const s = store({ 'home/piano.ics': floatingWeekly });
+      const { confirm } = await connect([s.route]);
+      const { preview } = await confirm('calendar_update_event', {
+        eventId: 'home/piano.ics',
+        // 09:00 floating, listed in New York.
+        recurrenceId: '2026-12-14T14:00:00Z',
+        listedTimeZone: 'America/New_York',
+        title: 'Piano recital',
+      });
+      expect(preview.structuredContent?.preview.changes).toEqual({
+        title: { from: 'Piano', to: 'Piano recital' },
+      });
+      const body = s.writes[0]!.body;
+      expect(body).toContain('RECURRENCE-ID:20261214T090000\r\n');
+      expect(body).toContain('DTSTART:20261214T090000\r\n');
+      expect(body).not.toContain('America/New_York');
+    });
+
+    it('carries a series change to moved occurrences that had the old value', async () => {
+      const s = store({ 'home/weekly.ics': weeklyEvent });
+      const { confirm } = await connect([s.route]);
+      const { preview } = await confirm('calendar_update_event', {
+        eventId: 'home/weekly.ics',
+        title: 'Daily standup',
+        location: 'Room B',
+      });
+      // The moved occurrence had its own title, so it keeps it, and the preview says so.
+      expect(preview.structuredContent?.preview.occurrencesKeepingTheirOwn.occurrences).toEqual([
+        { recurrenceId: '2026-11-23T09:30:00Z', keeps: ['title'] },
+      ]);
+      const body = s.writes[0]!.body;
+      expect(body.match(/LOCATION:Room B/g)).toHaveLength(2);
+      expect(body).toContain('SUMMARY:Standup (moved)');
+      expect(body.match(/SUMMARY:Daily standup/g)).toHaveLength(1);
+    });
+
+    it('converts UNTIL when a series becomes all-day', async () => {
+      const s = store({ 'home/gym.ics': untilWeekly });
+      const { confirm } = await connect([s.route]);
+      const { done } = await confirm('calendar_update_event', {
+        eventId: 'home/gym.ics',
+        allDay: true,
+        start: '2026-12-07',
+      });
+      expect(done.isError, errorText(done)).toBeFalsy();
+      const body = s.writes[0]!.body;
+      expect(body).toContain('DTSTART;VALUE=DATE:20261207');
+      // 2026-12-29T03:59:59Z is still the 28th in New York.
+      expect(body).toMatch(/RRULE:FREQ=WEEKLY;UNTIL=20261228\r\n/);
+    });
+
+    it('converts UNTIL when an all-day series gets times', async () => {
+      const s = store({ 'home/bins.ics': untilAllDay });
+      const { confirm } = await connect([s.route]);
+      const { done } = await confirm('calendar_update_event', {
+        eventId: 'home/bins.ics',
+        allDay: false,
+        start: '2026-12-07T07:00',
+        timeZone: 'America/New_York',
+      });
+      expect(done.isError, errorText(done)).toBeFalsy();
+      // The end of the 28th in New York, in UTC.
+      expect(s.writes[0]!.body).toMatch(/RRULE:FREQ=WEEKLY;UNTIL=20261229T045959Z\r\n/);
     });
 
     it('returns a new preview if the event changed since the preview', async () => {
