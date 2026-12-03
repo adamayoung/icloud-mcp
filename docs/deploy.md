@@ -123,8 +123,8 @@ RESOURCE_GROUP=rg-icloud-mcp ./infra/custom-domain.sh icloud.adam-young.co.uk
 
 In **Cloudflare → adam-young.co.uk → DNS**, add:
 
-| Type  | Name               | Content                                | Proxy status              |
-| ----- | ------------------ | -------------------------------------- | ------------------------- |
+| Type  | Name           | Content                                | Proxy status              |
+| ----- | -------------- | -------------------------------------- | ------------------------- |
 | CNAME | `icloud`       | `<app>.azurewebsites.net`              | **DNS only** (grey cloud) |
 | TXT   | `asuid.icloud` | the app's `customDomainVerificationId` | n/a                       |
 
