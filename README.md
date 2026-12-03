@@ -19,7 +19,8 @@ curl http://localhost:3000/healthz
 ```
 
 For development, `npm run dev` runs from source with reload. `npm run check` runs typecheck, lint,
-format check and tests (the same as CI).
+format check and tests (the same as CI). `npm run smoke` exercises a running server against a real
+iCloud account (see `.claude/skills/icloud-smoke-test`).
 
 ## Endpoints
 
