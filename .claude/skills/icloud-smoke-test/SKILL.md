@@ -12,7 +12,7 @@ marks it as read.
 ## Where it can run
 
 It needs outbound access to `imap.mail.me.com:993` and `*.icloud.com:443`. Cloud sessions usually
-can't resolve those, so run it on Adam's Mac (a Remote Control session or his own terminal). If
+can't resolve those, so run it on the developer's own machine (a Remote Control session or a local terminal). If
 DNS fails (`ENOTFOUND imap.mail.me.com`), that's the network, not the code: say so and stop.
 
 ## Credentials
