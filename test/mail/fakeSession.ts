@@ -79,7 +79,12 @@ export function createFakeSession(
       return Promise.resolve(b.searchResult ?? b.messages.map((m) => m.uid));
     }),
     fetchAll: vi.fn((range: string) => {
-      const wanted = new Set(range.split(',').map(Number));
+      const wanted = new Set(
+        range.split(',').flatMap((part) => {
+          const [start = 0, end = start] = part.split(':').map(Number);
+          return Array.from({ length: end - start + 1 }, (_, i) => start + i);
+        }),
+      );
       // Real servers answer in mailbox (ascending) order.
       return Promise.resolve(
         box()

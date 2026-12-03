@@ -1,5 +1,6 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import type { ListResponse } from 'imapflow';
 import { describe, expect, it, vi } from 'vitest';
 import { AppleCredentials } from '../../src/auth/credentials.js';
 import type { ToolContext } from '../../src/mcp/context.js';
@@ -26,11 +27,23 @@ async function connectClient(connect: ImapConnector) {
   return { client, context, lines, reportAuthFailure };
 }
 
+const listEntry = (path: string): ListResponse => ({
+  path,
+  pathAsListed: path,
+  name: path,
+  delimiter: '/',
+  parent: [],
+  parentPath: '',
+  flags: new Set(),
+  listed: true,
+  subscribed: true,
+});
+
 const textOf = (result: Awaited<ReturnType<Client['callTool']>>) =>
   (result.content as { type: string; text: string }[])[0]?.text ?? '';
 
 describe('mail tools', () => {
-  it('registers five read-only tools', async () => {
+  it('registers six read-only tools', async () => {
     const { client } = await connectClient(vi.fn());
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([
@@ -38,6 +51,7 @@ describe('mail tools', () => {
       'mail_list_folders',
       'mail_list_unread',
       'mail_read_message',
+      'mail_search_all_folders',
       'mail_search_messages',
     ]);
     for (const tool of tools) {
@@ -137,6 +151,71 @@ describe('mail tools', () => {
       );
     const { client, lines, reportAuthFailure } = await connectClient(connect);
     const result = await client.callTool({ name: 'mail_list_unread', arguments: {} });
+    expect(result.isError).toBe(true);
+    expect(reportAuthFailure).toHaveBeenCalledTimes(1);
+    const output = lines.join('\n') + textOf(result);
+    expect(output).not.toContain(PASSWORD);
+    expect(output).not.toContain('me@icloud.com');
+  });
+
+  it('searches all folders and merges the results with their folder', async () => {
+    const { session, opens } = createFakeSession(
+      {
+        INBOX: { messages: [message(1)] },
+        Archive: { messages: [message(5)] },
+        Junk: { messages: [message(9)] },
+      },
+      [
+        { ...listEntry('INBOX'), status: { path: 'INBOX', messages: 1 } },
+        { ...listEntry('Archive'), status: { path: 'Archive', messages: 1 } },
+        { ...listEntry('Junk'), specialUse: '\\Junk', status: { path: 'Junk', messages: 1 } },
+      ],
+    );
+    const { client } = await connectClient(() => Promise.resolve(session));
+
+    const result = await client.callTool({
+      name: 'mail_search_all_folders',
+      arguments: { subject: 'invoice' },
+    });
+
+    expect(result.isError).toBeFalsy();
+    expect(session.search).toHaveBeenCalledWith({ subject: 'invoice' }, { uid: true });
+    expect(result.structuredContent).toMatchObject({
+      total: 2,
+      complete: true,
+      limit: 25,
+      messages: [
+        { folder: 'Archive', uid: 5 },
+        { folder: 'INBOX', uid: 1 },
+      ],
+    });
+    expect(opens.every((o) => o.readOnly === true && o.released)).toBe(true);
+    expect(session.logout).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    { limit: 51 },
+    { offset: 1001 },
+    { timeBudgetSeconds: 1 },
+    { timeBudgetSeconds: 121 },
+    { folders: [''] },
+    { excludeFolders: Array.from({ length: 201 }, (_, i) => `F${i}`) },
+    { before: 'tomorrow' },
+  ])('rejects bad all-folder search arguments %j before touching iCloud', async (args) => {
+    const connect = vi.fn<ImapConnector>();
+    const { client } = await connectClient(connect);
+    const result = await client.callTool({ name: 'mail_search_all_folders', arguments: args });
+    expect(result.isError).toBe(true);
+    expect(connect).not.toHaveBeenCalled();
+  });
+
+  it('reports rejected credentials from mail_search_all_folders without leaking them', async () => {
+    const connect: ImapConnector = () =>
+      Promise.reject(
+        Object.assign(new Error('Authentication failed'), { authenticationFailed: true }),
+      );
+    const { client, lines, reportAuthFailure } = await connectClient(connect);
+    const result = await client.callTool({ name: 'mail_search_all_folders', arguments: {} });
     expect(result.isError).toBe(true);
     expect(reportAuthFailure).toHaveBeenCalledTimes(1);
     const output = lines.join('\n') + textOf(result);

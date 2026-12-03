@@ -10,6 +10,7 @@ import {
   readMessage,
   searchMessages,
 } from './operations.js';
+import { searchAllFolders } from './searchAll.js';
 import {
   connectToICloud,
   withImapSession,
@@ -32,6 +33,18 @@ const uid = z
   .positive()
   .describe('Message UID within the folder, as returned by mail_search_messages.');
 const day = z.iso.date();
+
+/** Filters shared by the single-folder and all-folder searches. */
+const filters = {
+  since: day.optional().describe('Received on or after this day (YYYY-MM-DD).'),
+  before: day.optional().describe('Received before this day (YYYY-MM-DD).'),
+  from: z.string().min(1).max(256).optional().describe('Match in the From header.'),
+  to: z.string().min(1).max(256).optional().describe('Match in the To header.'),
+  subject: z.string().min(1).max(256).optional().describe('Match in the subject.'),
+  text: z.string().min(1).max(256).optional().describe('Match anywhere in the headers or body.'),
+  unreadOnly: z.boolean().optional().describe('Only messages not yet read.'),
+  flaggedOnly: z.boolean().optional().describe('Only flagged messages.'),
+};
 
 /**
  * iCloud Mail tools (IMAP, imap.mail.me.com:993). Read-only: every mailbox is opened with EXAMINE
@@ -71,19 +84,7 @@ export function createMailTools(connect: ImapConnector = connectToICloud): ToolM
             'substring matches done by iCloud. Page with `offset` and the returned `nextOffset`.',
           inputSchema: {
             folder: folder.default('INBOX'),
-            since: day.optional().describe('Received on or after this day (YYYY-MM-DD).'),
-            before: day.optional().describe('Received before this day (YYYY-MM-DD).'),
-            from: z.string().min(1).max(256).optional().describe('Match in the From header.'),
-            to: z.string().min(1).max(256).optional().describe('Match in the To header.'),
-            subject: z.string().min(1).max(256).optional().describe('Match in the subject.'),
-            text: z
-              .string()
-              .min(1)
-              .max(256)
-              .optional()
-              .describe('Match anywhere in the headers or body.'),
-            unreadOnly: z.boolean().optional().describe('Only messages not yet read.'),
-            flaggedOnly: z.boolean().optional().describe('Only flagged messages.'),
+            ...filters,
             limit: z.number().int().min(1).max(100).default(25),
             offset: z.number().int().min(0).default(0),
           },
@@ -91,6 +92,49 @@ export function createMailTools(connect: ImapConnector = connectToICloud): ToolM
         },
         (args) =>
           run('mail_search_messages', async (s) => ({ ...(await searchMessages(s, args)) })),
+      );
+
+      server.registerTool(
+        'mail_search_all_folders',
+        {
+          title: 'Search all mail folders',
+          description:
+            'Search every mail folder at once and merge the matches newest first (by received ' +
+            'date), each with its `folder` and `uid` for mail_read_message. Same filters as ' +
+            'mail_search_messages. Trash and Junk are skipped unless `includeTrashAndJunk` is ' +
+            'set or they are named in `folders`. iCloud searches one folder at a time, so this ' +
+            'can take several seconds; it stops starting new folders after `timeBudgetSeconds` ' +
+            'and returns what it found with `complete: false`, the folders it did not reach in ' +
+            '`foldersNotSearched`, and a `note`. Page with `offset` and `nextOffset`.',
+          inputSchema: {
+            ...filters,
+            folders: z
+              .array(folder)
+              .max(200)
+              .optional()
+              .describe('Only search these folders (paths from mail_list_folders).'),
+            excludeFolders: z
+              .array(folder)
+              .max(200)
+              .optional()
+              .describe('Skip these folders and any folders inside them.'),
+            includeTrashAndJunk: z.boolean().default(false).describe('Also search Trash and Junk.'),
+            timeBudgetSeconds: z
+              .number()
+              .int()
+              .min(5)
+              .max(120)
+              .default(25)
+              .describe('Stop searching new folders after this many seconds.'),
+            limit: z.number().int().min(1).max(50).default(25).describe('Messages per page.'),
+            offset: z.number().int().min(0).max(1000).default(0).describe('Messages to skip.'),
+          },
+          annotations: READ_ONLY,
+        },
+        ({ timeBudgetSeconds, ...args }) =>
+          run('mail_search_all_folders', async (s) => ({
+            ...(await searchAllFolders(s, { ...args, timeBudgetMs: timeBudgetSeconds * 1000 })),
+          })),
       );
 
       server.registerTool(
