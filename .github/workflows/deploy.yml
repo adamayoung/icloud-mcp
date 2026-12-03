@@ -70,11 +70,17 @@ jobs:
           APP_NAME: ${{ vars.AZURE_APP_NAME }}
           ALLOWED_APPLE_IDS: ${{ secrets.ALLOWED_APPLE_IDS }}
           CUSTOM_DOMAIN: ${{ vars.CUSTOM_DOMAIN }}
+          # Names from infra/oauth-setup.sh; both empty leaves OAuth off. Not secrets: the key
+          # itself stays in Key Vault and the app setting only references it.
+          KEY_VAULT_NAME: ${{ vars.KEY_VAULT_NAME }}
+          APP_IDENTITY_NAME: ${{ vars.APP_IDENTITY_NAME }}
         run: |
           params=(
             "image=$IMAGE"
             "allowedAppleIds=$ALLOWED_APPLE_IDS"
             "customDomain=$CUSTOM_DOMAIN"
+            "keyVaultName=$KEY_VAULT_NAME"
+            "appIdentityName=$APP_IDENTITY_NAME"
           )
           if [ -n "$APP_NAME" ]; then params+=("appName=$APP_NAME"); fi
           out=$(az deployment group create \

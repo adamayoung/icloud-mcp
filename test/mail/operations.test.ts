@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest';
 import {
   listAttachments,
   listFolders,
+  mailboxState,
+  messagesInUidRange,
   NotFoundError,
   readMessage,
   searchMessages,
@@ -345,5 +347,63 @@ describe('listAttachments', () => {
   it('throws NotFoundError for an unknown UID', async () => {
     const { session } = createFakeSession({ INBOX: { messages: [] } });
     await expect(listAttachments(session, 'INBOX', 1)).rejects.toBeInstanceOf(NotFoundError);
+  });
+});
+
+describe('mailboxState', () => {
+  it('reads UID counters with STATUS without selecting the folder', async () => {
+    const { session, opens } = createFakeSession({
+      INBOX: { messages: [message(3), message(7)], uidValidity: 1234567890123n },
+    });
+    expect(await mailboxState(session, 'INBOX')).toEqual({
+      path: 'INBOX',
+      uidValidity: '1234567890123',
+      uidNext: 8,
+      messages: 2,
+    });
+    expect(opens).toHaveLength(0);
+  });
+
+  it('turns a missing folder into NotFoundError', async () => {
+    const { session } = createFakeSession({});
+    await expect(mailboxState(session, 'Nope')).rejects.toBeInstanceOf(NotFoundError);
+  });
+});
+
+describe('messagesInUidRange', () => {
+  const list = (uid: number) =>
+    message(uid, { headers: Buffer.from('List-ID: <news.example.com>\r\n\r\n') });
+
+  it('lists only UIDs in [from, to), newest first, read-only, with a mailing-list flag', async () => {
+    const { session, opens } = createFakeSession({
+      INBOX: { messages: [message(4), list(5), message(6), message(9)] },
+    });
+    const result = await messagesInUidRange(session, 'INBOX', 5, 9, 10);
+    expect(result.total).toBe(2);
+    expect(result.messages.map((m) => [m.uid, m.mailingList])).toEqual([
+      [6, false],
+      [5, true],
+    ]);
+    expect(session.search).toHaveBeenCalledWith({ uid: '5:8' }, { uid: true });
+    expect(opens).toEqual([{ path: 'INBOX', readOnly: true, released: true }]);
+    expect(Object.keys(result.messages[0] ?? {})).not.toContain('body');
+  });
+
+  it('caps at limit but counts everything', async () => {
+    const { session } = createFakeSession({
+      INBOX: { messages: [message(1), message(2), message(3)] },
+    });
+    const result = await messagesInUidRange(session, 'INBOX', 1, 4, 2);
+    expect(result.total).toBe(3);
+    expect(result.messages.map((m) => m.uid)).toEqual([3, 2]);
+  });
+
+  it('does nothing for an empty range', async () => {
+    const { session, opens } = createFakeSession({ INBOX: { messages: [message(1)] } });
+    expect(await messagesInUidRange(session, 'INBOX', 5, 5, 10)).toEqual({
+      total: 0,
+      messages: [],
+    });
+    expect(opens).toHaveLength(0);
   });
 });

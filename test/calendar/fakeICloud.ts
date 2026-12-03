@@ -28,7 +28,17 @@ TZID:Europe/London
 END:VTIMEZONE
 END:VCALENDAR`;
 
-export const calendarsResponse = multistatus(`
+/** Sync tokens the default calendar listing reports. */
+export const DEFAULT_SYNC_TOKENS = { home: 'home-token-1', 'ABC-DEF': 'work-token-1' };
+
+const syncToken = (token: string | undefined) =>
+  token === undefined ? '' : `<sync-token>${token}</sync-token>`;
+
+/** The calendar home listing, with the given sync tokens on the two event calendars. */
+export const calendarsResponseWith = (
+  tokens: { home?: string; 'ABC-DEF'?: string } = DEFAULT_SYNC_TOKENS,
+) =>
+  multistatus(`
 <response>
   <href>/123456/calendars/</href>
   ${ok('<resourcetype><collection/></resourcetype>')}
@@ -43,6 +53,7 @@ export const calendarsResponse = multistatus(`
     <cal:calendar-timezone>${VTIMEZONE_LONDON}</cal:calendar-timezone>
     <cal:supported-calendar-component-set><cal:comp name="VEVENT"/></cal:supported-calendar-component-set>
     <current-user-privilege-set><privilege><read/></privilege><privilege><write/></privilege></current-user-privilege-set>
+    ${syncToken(tokens.home)}
   </prop><status>HTTP/1.1 200 OK</status></propstat>
   <propstat><prop><getctag/></prop><status>HTTP/1.1 404 Not Found</status></propstat>
 </response>
@@ -51,7 +62,8 @@ export const calendarsResponse = multistatus(`
   ${ok(`<resourcetype><collection/><cal:calendar/></resourcetype>
     <displayname>Shared &amp; Work</displayname>
     <cal:supported-calendar-component-set><cal:comp name="VEVENT"/></cal:supported-calendar-component-set>
-    <current-user-privilege-set><privilege><read/></privilege></current-user-privilege-set>`)}
+    <current-user-privilege-set><privilege><read/></privilege></current-user-privilege-set>
+    ${syncToken(tokens['ABC-DEF'])}`)}
 </response>
 <response>
   <href>/123456/calendars/tasks/</href>
@@ -63,6 +75,8 @@ export const calendarsResponse = multistatus(`
   <href>/123456/calendars/inbox/</href>
   ${ok('<resourcetype><collection/><cal:schedule-inbox/></resourcetype>')}
 </response>`);
+
+export const calendarsResponse = calendarsResponseWith();
 
 const escape = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
 

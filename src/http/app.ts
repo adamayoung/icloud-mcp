@@ -7,11 +7,13 @@ import express, {
   type Request,
   type Response,
 } from 'express';
-import { type AuthLocals, basicAuth, sendJsonRpcError } from '../auth/middleware.js';
+import { type AuthLocals, mcpAuth, sendJsonRpcError } from '../auth/middleware.js';
 import { FailedAuthLimiter } from '../auth/rateLimiter.js';
 import type { Config } from '../config.js';
 import type { ToolContext } from '../mcp/context.js';
 import { createMcpServer } from '../mcp/server.js';
+import { createOAuthServer } from '../oauth/router.js';
+import { imapCredentialVerifier, type CredentialVerifier } from '../oauth/verify.js';
 import { defaultToolModules, type ToolModule } from '../tools/index.js';
 import type { Logger } from '../util/logger.js';
 import { SERVER_VERSION } from '../version.js';
@@ -20,6 +22,10 @@ export interface AppDependencies {
   logger: Logger;
   toolModules?: readonly ToolModule[];
   limiter?: FailedAuthLimiter;
+  /** Checks Apple credentials at OAuth sign-in and refresh. Defaults to an IMAP login. */
+  verifier?: CredentialVerifier;
+  /** Clock for OAuth token expiry, injectable for tests. */
+  now?: () => number;
 }
 
 export function createApp(config: Config, deps: AppDependencies): Express {
@@ -55,23 +61,50 @@ export function createApp(config: Config, deps: AppDependencies): Express {
     res.json({ status: 'ok', version: SERVER_VERSION });
   });
 
+  const oauth =
+    config.oauth === undefined
+      ? undefined
+      : createOAuthServer({
+          config: config.oauth,
+          allowedAppleIds: config.allowedAppleIds,
+          limiter,
+          verifier: deps.verifier ?? imapCredentialVerifier(),
+          logger,
+          now: deps.now,
+        });
+  if (oauth !== undefined) app.use(oauth.router);
+
   const mcp = express.Router();
   if (config.allowedHosts.length > 0) {
     mcp.use(hostHeaderValidation([...config.allowedHosts]));
   }
   mcp.post(
     '/',
-    basicAuth({ limiter, allowedAppleIds: config.allowedAppleIds, logger }),
+    mcpAuth({
+      limiter,
+      allowedAppleIds: config.allowedAppleIds,
+      logger,
+      bearer:
+        oauth === undefined
+          ? undefined
+          : {
+              credentialsFor: (token) => oauth.provider.credentialsForAccessToken(token),
+              resourceMetadataUrl: oauth.resourceMetadataUrl,
+            },
+    }),
     express.json({ limit: '1mb' }),
     async (req: Request, res: Response<unknown, AuthLocals>) => {
       const requestLogger = logger.child({ requestId: randomUUID() });
-      const { credentials, clientKey } = res.locals;
+      const { credentials, clientKey, scheme } = res.locals;
       const context: ToolContext = {
         credentials,
         logger: requestLogger,
         reportAuthFailure: () => {
-          limiter.recordFailure(clientKey);
-          requestLogger.warn('upstream auth failure reported', { ip: clientKey });
+          requestLogger.warn('upstream auth failure reported', { ip: clientKey, scheme });
+          // A bearer token only holds a password iCloud accepted at sign-in, so a rejection now
+          // means it was revoked, not guessed. Don't lock out Claude's shared IPs over it; the
+          // next token refresh re-checks the password and fails with invalid_grant.
+          if (scheme === 'basic') limiter.recordFailure(clientKey);
         },
       };
 

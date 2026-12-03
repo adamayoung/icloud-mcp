@@ -127,6 +127,7 @@ async function main() {
       timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       limit: 10,
     });
+    await call(client, 'contacts_search_contacts', { query: 'a', limit: 3 });
   } finally {
     await client.close();
   }

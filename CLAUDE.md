@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Read-only MCP server for iCloud Mail (IMAP) and iCloud Calendar (CalDAV), served over the MCP
+Read-only MCP server for iCloud Mail (IMAP), Calendar (CalDAV) and Contacts (CardDAV), served over the MCP
 Streamable HTTP transport. TypeScript, ESM, Node >= 22, official `@modelcontextprotocol/sdk`,
 Express 5, zod 4, vitest. `README.md` has the user-facing docs (endpoints, config, tool tables).
 
@@ -26,18 +26,24 @@ every PR. Run `npm run check` locally before pushing anyway, and say in the PR t
    - IMAP: open mailboxes only through `withReadOnlyMailbox` (EXAMINE, `readOnly: true`); bodies
      are fetched with BODY.PEEK. Never set `\Seen`. `ImapSession` in `src/tools/mail/session.ts`
      is a `Pick` of read-only `ImapFlow` methods on purpose: don't widen it with write methods.
-   - CalDAV: `CalDavClient` only sends `PROPFIND` and `REPORT`. Don't add PUT/DELETE/POST/MKCALENDAR.
+   - CalDAV/CardDAV: `CalDavClient` and `CardDavClient` only send `PROPFIND` and `REPORT`. Don't
+     add PUT/DELETE/POST/MKCALENDAR.
 2. **Credentials are per request and never stored or logged.** Callers send HTTP Basic
-   `appleId:appPassword` (an app-specific password) on every `POST /mcp`. The server is stateless:
-   a new `McpServer` and transport per HTTP request, no sessions, no caches keyed by account.
+   `appleId:appPassword` (an app-specific password) on every `POST /mcp`, or a bearer token from
+   our OAuth server (`src/oauth/`). The server is stateless: a new `McpServer` and transport per
+   HTTP request, no sessions, no caches keyed by account.
+   - OAuth stays stateless too: client ids, codes and tokens are AES-256-GCM envelopes
+     (`TokenSealer`) holding the credentials, sealed with `OAUTH_TOKEN_KEY`. Don't add a token
+     store, database or anything that persists credentials. The only server memory is used-token
+     ids (`UsedTokens`). Never log codes, tokens or the key; the key comes from Key Vault in prod.
    - Credentials reach tools only as `context.credentials` (`AppleCredentials`, which redacts
      itself in JSON, inspect and string interpolation). Read `.appPassword` only at the point you
      hand it to IMAP/CalDAV.
    - Never log headers, bodies, the password, or the Apple ID (it's personal data). Never put
      credentials in a tool result or error message. `no-console` is a lint error: use the logger.
    - Keep third-party loggers off (`logger: false` on ImapFlow): they print the Apple ID and mail.
-   - `test/app.test.ts` asserts the request log holds neither the password, the auth header nor
-     the Apple ID; the tool tests assert the password never shows up in results or logs. Keep
+   - `test/app.test.ts` and `test/oauth/flow.test.ts` assert the request log holds neither the
+     password, the auth header, tokens nor the Apple ID; the tool tests assert the password never shows up in results or logs. Keep
      those passing and add the same assertion for new tools.
 3. **Credentials only go to `*.icloud.com` over HTTPS** (plus `imap.mail.me.com:993` for IMAP).
    CalDAV redirects are followed by hand (`redirect: 'manual'`) and every hop is checked against
@@ -45,9 +51,12 @@ every PR. Run `npm run check` locally before pushing anyway, and say in the PR t
    with credentials, and never let a caller-supplied URL or id choose the host.
 4. **Report iCloud auth rejections.** When iCloud rejects the credentials (IMAP
    `authenticationFailed`, CalDAV 401), call `context.reportAuthFailure()`. It feeds the per-IP
-   failed-auth rate limiter, which is the only brute-force protection the server has.
-5. **One upstream connection per tool call.** Open it with the request's credentials and close it
-   before returning (`withImapSession` does logout/close in `finally`). Nothing pooled or shared.
+   failed-auth rate limiter, which is the only brute-force protection the server has (OAuth
+   sign-in failures feed it too). For bearer requests it only logs: those credentials were
+   verified at sign-in, and Claude.ai's traffic all shares Anthropic's IPs.
+5. **One upstream connection per service per tool call.** Open it with the request's credentials
+   and close it before returning (`withImapSession` does logout/close in `finally`). Nothing
+   pooled or shared.
 
 ## Layout
 
@@ -55,10 +64,15 @@ every PR. Run `npm run check` locally before pushing anyway, and say in the PR t
 src/index.ts                 entry: loadConfig, logger, listen, graceful shutdown
 src/config.ts                env vars, validated with zod (HOST, PORT, LOG_LEVEL, ALLOWED_HOSTS,
                              ALLOWED_APPLE_IDS, AUTH_FAILURE_LIMIT, AUTH_FAILURE_WINDOW_SECONDS,
-                             TRUST_PROXY)
+                             TRUST_PROXY, PUBLIC_URL, OAUTH_*)
 src/http/app.ts              Express: /healthz, POST /mcp (stateless), request log, error handler
 src/auth/                    credentials.ts (AppleCredentials + Basic parser), middleware.ts
-                             (401/403/429), rateLimiter.ts (FailedAuthLimiter, in memory)
+                             (mcpAuth: Basic or bearer, 401/403/429), rateLimiter.ts
+                             (FailedAuthLimiter, in memory)
+src/oauth/                   OAuth 2.1 server for Claude.ai/Desktop/mobile, on when PUBLIC_URL +
+                             OAUTH_TOKEN_KEY are set: sealer.ts (AES-GCM tokens), provider.ts
+                             (SDK OAuthServerProvider), router.ts (SDK mcpAuthRouter + POST
+                             /login), loginPage.ts, verify.ts (IMAP login check), replay.ts
 src/mcp/context.ts           ToolContext { credentials, logger, reportAuthFailure }
 src/mcp/server.ts            createMcpServer(context, modules) + SERVER_INSTRUCTIONS
 src/tools/index.ts           defaultToolModules: the list of ToolModules the server exposes
@@ -68,11 +82,16 @@ src/tools/mail/              index.ts (tool registration + error mapping), opera
                              logic), session.ts (connect, read-only session), mime.ts, text.ts
 src/tools/calendar/          index.ts (tools), caldav.ts (CalDavClient), events.ts (ical.js
                              parsing + recurrence expansion), time.ts (zones, ISO parsing)
-test/                        mirrors src; test/mail/fakeSession.ts and test/calendar/fakeICloud.ts
-                             are the fakes for IMAP and CalDAV
+src/tools/contacts/          index.ts (tools), carddav.ts (CardDavClient: PROPFIND/REPORT only),
+                             vcard.ts (ical.js vCard parsing + local search matching)
+src/tools/account/           tools spanning mail + DAV: changes feed (cursor.ts holds the
+                             stateless cursor), identity, diagnose.ts (connection checks)
+test/                        mirrors src; test/mail/fakeSession.ts, test/calendar/fakeICloud.ts and
+                             test/contacts/fakeICloud.ts are the fakes for IMAP, CalDAV, CardDAV
 scripts/smoke.ts             manual smoke test against real iCloud (not part of `check`)
 Dockerfile                   production image (node:22-alpine, non-root)
 infra/                       Bicep for Azure App Service (app.bicep) + one-time setup scripts
+                             (oauth-setup.sh: Key Vault token key + app identity)
 .github/workflows/deploy.yml pushes ghcr.io image, deploys to App Service after CI on main (OIDC)
 ```
 
@@ -122,6 +141,6 @@ To add a tool end to end, use the `add-mcp-tool` skill in `.claude/skills/`.
 ## Out of scope for now
 
 Deployment is Azure App Service (see `docs/deploy.md`). Keep deployment changes out of feature
-PRs, and keep the deployed app free of credentials: no secrets in app settings or the workflow.
-Write tools, attachment downloads and any server-side credential storage (OAuth, token
-stores) are out of scope for v1.
+PRs, and keep the deployed app free of credentials: no secrets in app settings or the workflow
+(the OAuth key is a Key Vault reference). Write tools, attachment downloads and any server-side
+credential storage (token stores, databases of grants) are out of scope for v1.

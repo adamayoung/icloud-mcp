@@ -185,7 +185,8 @@ interface ImapErrorShape {
   code?: string;
 }
 
-function toToolError(context: ToolContext, tool: string, error: unknown): CallToolResult {
+/** Map an IMAP failure to a tool error: auth -> rate limiter, missing folder, or generic. */
+export function toToolError(context: ToolContext, tool: string, error: unknown): CallToolResult {
   if (error instanceof NotFoundError) return errorResult(error.message);
 
   const imap = (typeof error === 'object' && error !== null ? error : {}) as ImapErrorShape;
