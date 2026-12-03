@@ -17,7 +17,8 @@ import type { ChangeCursor } from './cursor.js';
  * - `reset`: iCloud can no longer compare (UIDVALIDITY changed, or the sync token expired). The
  *   new cursor starts again from now; anything in between can't be reported.
  * - `ok`: compared normally.
- * - `untracked`: iCloud gave the calendar no sync token, so changes can't be tracked.
+ * - `untracked`: iCloud gave the calendar no sync token, so changes can't be tracked. Subscribed
+ *   (webcal) calendars are always untracked: iCloud holds only a link to their feed.
  */
 export type TrackState = 'baseline' | 'reset' | 'ok' | 'untracked';
 

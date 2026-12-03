@@ -193,12 +193,21 @@ the principal, so nothing about the account is cached between requests.
 
 | Tool                       | What it returns                                                                                                |
 | -------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `calendar_list_calendars`  | Calendars that hold events: `id`, name, description, colour, time zone, read-only flag                         |
+| `calendar_list_calendars`  | Calendars that hold events: `id`, name, description, colour, time zone, read-only and `subscribed` flags       |
 | `calendar_list_events`     | Occurrences overlapping `start`..`end` (up to 366 days), across all or chosen calendars                        |
 | `calendar_search_events`   | Occurrences in `start`..`end` whose title, location, notes, organizer, attendees or categories contain `query` |
 | `calendar_find_free_slots` | Free gaps of at least `durationMinutes` in `start`..`end`, inside working hours, in `timeZone`                 |
 | `calendar_get_event`       | One event in full (calendar name, description, organizer, attendees, RRULE, alarm triggers, ...)               |
 
+- **Subscribed calendars** (webcal, e.g. a Google Calendar added in Calendar on the Mac with
+  Location: iCloud) are listed with `subscribed: true`. iCloud stores only a link to the feed
+  (CalendarServer's `subscribed` resource type and `source` property), so the event tools fetch
+  the feed on each call and read its events. The fetch never sends your Apple credentials, uses
+  HTTPS only (`webcal://` becomes `https://`), refuses private, loopback and link-local addresses
+  on every redirect hop, and stops at 20 MB or 20 seconds. The feed URL usually holds a secret
+  token, so it never appears in results or logs. If a feed fails, the other calendars are still
+  returned and the result lists it under `unavailableCalendars`. Feed event ids are
+  `calendarId/<hash of UID>.ics`. The changes feed doesn't track subscribed calendars.
 - **Recurring events are expanded** client-side with [ical.js](https://github.com/kewisch/ical.js),
   honouring `RRULE`, `RDATE`, `EXDATE` and moved or edited occurrences. Each occurrence carries a
   `recurrenceId` that `calendar_get_event` accepts.
@@ -295,7 +304,7 @@ Tools that span mail and calendar. Like the rest, they only read: folders are ch
   what changed. An event counts as `added` if its `CREATED` is after the cursor was issued.
 - **States.** `baseline` means the folder or calendar wasn't in the cursor and is tracked from now.
   `reset` means iCloud can't compare any more (`UIDVALIDITY` changed or the sync token expired),
-  so it starts again from now. `untracked` means iCloud gave the calendar no sync token.
+  so it starts again from now. `untracked` means iCloud gave the calendar no sync token (always so for subscribed calendars).
 - **The cursor isn't secret.** It's deflated JSON in base64url (`c2.`), with no credentials.
   Older uncompressed `c1.` cursors are still accepted. Tampering with it only
   changes where the caller's own query starts; it's validated before use.

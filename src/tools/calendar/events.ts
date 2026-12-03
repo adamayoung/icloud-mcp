@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import ICAL from 'ical.js';
 import {
   formatDate,
@@ -395,10 +396,62 @@ export function expandEvents(
 ): ExpandedEvent[] {
   const calendar = parseCalendarObject(ics);
   if (!calendar) return [];
+  return expandSeries(seriesIn(calendar), () => source, rangeStart, rangeEnd, options);
+}
+
+/** Where one event of a subscribed calendar's feed lives; `id` is derived from its UID. */
+export interface FeedSource {
+  calendarId: string;
+  calendarName: string | null;
+}
+
+/**
+ * The resource name a feed event gets in its id, `<hash of UID>.ics`. A feed is one big
+ * VCALENDAR, so there is no per-event resource; hashing the UID gives a stable, path-safe name.
+ */
+export function feedResourceName(uid: string): string {
+  return `${createHash('sha256').update(uid, 'utf8').digest('hex').slice(0, 32)}.ics`;
+}
+
+const uidOf = (series: IcalEvent) => String(series.component.getFirstPropertyValue('uid') ?? '');
+
+const feedEventSource = (source: FeedSource, series: IcalEvent): EventSource => ({
+  id: `${source.calendarId}/${feedResourceName(uidOf(series))}`,
+  calendarId: source.calendarId,
+  calendarName: source.calendarName,
+});
+
+/** Every occurrence in a subscribed calendar's feed that overlaps the range. */
+export function expandFeed(
+  ics: string,
+  source: FeedSource,
+  rangeStart: number,
+  rangeEnd: number,
+  options: ExpandOptions,
+): ExpandedEvent[] {
+  const calendar = parseCalendarObject(ics);
+  if (!calendar) return [];
+  return expandSeries(
+    seriesIn(calendar),
+    (series) => feedEventSource(source, series),
+    rangeStart,
+    rangeEnd,
+    options,
+  );
+}
+
+function expandSeries(
+  all: IcalEvent[],
+  sourceOf: (series: IcalEvent) => EventSource,
+  rangeStart: number,
+  rangeEnd: number,
+  options: ExpandOptions,
+): ExpandedEvent[] {
   const needle = options.text?.toLowerCase();
   const results: ExpandedEvent[] = [];
-  for (const series of seriesIn(calendar)) {
+  for (const series of all) {
     const fallback = declaredZone(series);
+    const source = sourceOf(series);
     for (const occurrence of occurrences(series, rangeStart, rangeEnd, options.rangeTimeZone)) {
       if (needle !== undefined && !searchableText(occurrence.event).includes(needle)) continue;
       results.push({
@@ -477,7 +530,34 @@ export function findEvent(
 ): EventDetail | null {
   const calendar = parseCalendarObject(ics);
   if (!calendar) return null;
-  const all = seriesIn(calendar);
+  return findInSeries(seriesIn(calendar), source, recurrenceId, options);
+}
+
+/**
+ * One event from a subscribed calendar's feed, by the id `expandFeed` gave it. Like `findEvent`,
+ * `recurrenceId` picks one occurrence.
+ */
+export function findFeedEvent(
+  ics: string,
+  source: FeedSource,
+  eventId: string,
+  recurrenceId: string | undefined,
+  options: FormatOptions,
+): EventDetail | null {
+  const calendar = parseCalendarObject(ics);
+  if (!calendar) return null;
+  const matching = seriesIn(calendar).filter(
+    (series) => feedEventSource(source, series).id === eventId,
+  );
+  return findInSeries(matching, { ...source, id: eventId }, recurrenceId, options);
+}
+
+function findInSeries(
+  all: IcalEvent[],
+  source: EventSource,
+  recurrenceId: string | undefined,
+  options: FormatOptions,
+): EventDetail | null {
   const [first] = all;
   if (!first) return null;
 

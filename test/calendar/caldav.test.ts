@@ -1,7 +1,17 @@
+import { inspect } from 'node:util';
 import { describe, expect, it } from 'vitest';
 import { AppleCredentials } from '../../src/auth/credentials.js';
 import { CalDavClient, CalDavError, parseMultistatus } from '../../src/tools/calendar/caldav.js';
-import { HOME, ROOT, eventsResponse, fakeICloud, multistatus, xmlResponse } from './fakeICloud.js';
+import {
+  FEED_URL,
+  HOME,
+  ROOT,
+  calendarsWithSubscriptionResponse,
+  eventsResponse,
+  fakeICloud,
+  multistatus,
+  xmlResponse,
+} from './fakeICloud.js';
 import { singleEvent } from './fixtures.js';
 
 const credentials = new AppleCredentials('me@icloud.com', 'abcd-efgh-ijkl-mnop');
@@ -35,6 +45,7 @@ describe('CalDavClient', () => {
         timeZone: 'Europe/London',
         components: ['VEVENT'],
         readOnly: false,
+        subscription: null,
         syncToken: 'home-token-1',
       },
       {
@@ -45,6 +56,7 @@ describe('CalDavClient', () => {
         timeZone: null,
         components: ['VEVENT'],
         readOnly: true,
+        subscription: null,
         syncToken: 'work-token-1',
       },
       {
@@ -55,6 +67,7 @@ describe('CalDavClient', () => {
         timeZone: null,
         components: ['VTODO'],
         readOnly: false,
+        subscription: null,
         syncToken: null,
       },
     ]);
@@ -282,5 +295,43 @@ describe('CalDavClient sync and identity', () => {
 describe('parseMultistatus', () => {
   it('rejects bodies that are not multistatus', () => {
     expect(() => parseMultistatus('<html>oops</html>')).toThrow(CalDavError);
+  });
+});
+
+describe('CalDavClient subscribed calendars', () => {
+  it('lists a subscribed calendar with its feed hidden behind FeedUrl', async () => {
+    const { fetch, requests } = fakeICloud([
+      (req) =>
+        req.method === 'PROPFIND' && req.url === HOME
+          ? xmlResponse(calendarsWithSubscriptionResponse())
+          : undefined,
+    ]);
+    const calendars = await new CalDavClient(credentials, { fetch }).listCalendars();
+    const subscribed = calendars.find((c) => c.subscription !== null);
+    expect(subscribed).toMatchObject({
+      url: 'https://p42-caldav.icloud.com/123456/calendars/sub-1234/',
+      displayName: 'Google Work',
+      color: '#FF2968',
+      components: [],
+      readOnly: true,
+      syncToken: null,
+    });
+    expect(subscribed?.subscription?.feed?.href).toBe(FEED_URL);
+    // The feed address carries a secret: it never comes out as text.
+    const asText = `${JSON.stringify(calendars)} ${inspect(calendars, { depth: 10 })} ${String(subscribed?.subscription?.feed)}`;
+    expect(asText).not.toContain('s3cr3t');
+    // The listing asks for CalendarServer's source property.
+    expect(requests.at(-1)?.body).toContain('<cs:source/>');
+  });
+
+  it('keeps a subscription whose feed address is missing', async () => {
+    const { fetch } = fakeICloud([
+      (req) =>
+        req.method === 'PROPFIND' && req.url === HOME
+          ? xmlResponse(calendarsWithSubscriptionResponse(null))
+          : undefined,
+    ]);
+    const calendars = await new CalDavClient(credentials, { fetch }).listCalendars();
+    expect(calendars.find((c) => c.subscription !== null)?.subscription).toEqual({ feed: null });
   });
 });

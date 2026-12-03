@@ -95,6 +95,7 @@ describe('calendar tools', () => {
           color: '#34AADC',
           timeZone: 'Europe/London',
           readOnly: false,
+          subscribed: false,
         },
         {
           id: 'ABC-DEF',
@@ -103,6 +104,7 @@ describe('calendar tools', () => {
           color: null,
           timeZone: null,
           readOnly: true,
+          subscribed: false,
         },
       ],
     });
