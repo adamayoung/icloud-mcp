@@ -72,22 +72,30 @@ git clone https://github.com/adamayoung/icloud-mcp.git && cd icloud-mcp
 It creates the resource group and a user-assigned managed identity with a
 federated credential for `repo:adamayoung/icloud-mcp:ref:refs/heads/main`, gives
 that identity **Contributor** on the resource group only, and prints
-`gh variable set ...` commands.
+`gh secret set` / `gh variable set` commands.
 
-### 2. GitHub: variables
+### 2. GitHub: secrets and variables
 
 Run the printed commands, or add them under **Settings → Secrets and variables →
-Actions → Variables**. None are secrets.
+Actions**. The Azure IDs and your Apple ID are **secrets**, so GitHub masks them in
+workflow logs (which anyone can read if the repo is public). The rest are plain
+variables.
 
-| Variable                | Value                                                                     |
-| ----------------------- | ------------------------------------------------------------------------- |
-| `AZURE_CLIENT_ID`       | the managed identity's client ID (printed)                                |
-| `AZURE_TENANT_ID`       | printed                                                                   |
-| `AZURE_SUBSCRIPTION_ID` | printed                                                                   |
-| `AZURE_RESOURCE_GROUP`  | `rg-icloud-mcp`                                                           |
-| `ALLOWED_APPLE_IDS`     | your Apple ID. Strongly recommended: the server refuses any other account |
-| `AZURE_APP_NAME`        | optional; default `icloud-mcp-<hash>`                                     |
-| `CUSTOM_DOMAIN`         | set in step 4                                                             |
+| Name                    | Kind     | Value                                                                     |
+| ----------------------- | -------- | ------------------------------------------------------------------------- |
+| `AZURE_CLIENT_ID`       | secret   | the GitHub identity's client ID (printed)                                 |
+| `AZURE_TENANT_ID`       | secret   | printed                                                                   |
+| `AZURE_SUBSCRIPTION_ID` | secret   | printed                                                                   |
+| `ALLOWED_APPLE_IDS`     | secret   | your Apple ID. Strongly recommended: the server refuses any other account |
+| `AZURE_RESOURCE_GROUP`  | variable | `rg-icloud-mcp`                                                           |
+| `AZURE_APP_NAME`        | variable | optional; default `icloud-mcp-<hash>`                                     |
+| `CUSTOM_DOMAIN`         | variable | set in step 4                                                             |
+
+None of these are credentials (the GitHub identity signs in with OIDC, not a
+password), but keeping them out of public logs is tidier.
+
+Moving from variables to secrets: add each secret with the same value, then
+delete the old variable (`gh variable delete AZURE_CLIENT_ID --repo adamayoung/icloud-mcp`).
 
 ### 3. First deploy and making the image public
 
@@ -170,7 +178,7 @@ curl localhost:3000/healthz
 
 - **Deploy fails at `azure/login`**: the federated credential subject must be
   exactly `repo:adamayoung/icloud-mcp:ref:refs/heads/main` (manual runs must be
-  from `main` too), and the three `AZURE_*_ID` variables must match the identity.
+  from `main` too), and the three `AZURE_*_ID` secrets must match the identity.
 - **"is not public yet"**: make the ghcr.io package public (setup step 3).
 - **App never becomes healthy**: check **Log stream**. An image pull error means
   the package isn't public or the tag doesn't exist.
