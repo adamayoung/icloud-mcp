@@ -214,12 +214,20 @@ export const httpsGet: HttpsGet = (url, { timeoutMs, maxBytes }) =>
         res.on('end', () => {
           resolve({ status, location: null, body: Buffer.concat(chunks).toString('utf8') });
         });
-        res.on('error', reject);
+        res.on('error', (error) => {
+          reject(
+            error instanceof FeedError
+              ? error
+              : new FeedError('Could not fetch the subscribed calendar’s feed'),
+          );
+        });
       },
     );
-    req.setTimeout(timeoutMs, () => {
+    // A whole-request deadline: a socket timeout alone misses slow connects and trickled bodies.
+    const deadline = setTimeout(() => {
       req.destroy(new FeedError('The subscribed calendar’s feed timed out'));
-    });
+    }, timeoutMs);
+    req.on('close', () => clearTimeout(deadline));
     req.on('error', (error: unknown) => {
       if (error instanceof FeedError) return reject(error);
       const code = (error as { code?: unknown } | null)?.code;
