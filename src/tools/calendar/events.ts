@@ -55,6 +55,23 @@ export interface EventSummary extends EventTime {
   title: string | null;
   location: string | null;
   status: string | null;
+  /**
+   * The account owner's reply to an invitation: `accepted`, `tentative` (maybe), `declined`,
+   * `needs-action` (not answered yet), `delegated`, or `organizer` when they sent it. `null` when
+   * the event has no attendees (not an invitation) or none of them could be matched to the owner.
+   */
+  myResponse: string | null;
+}
+
+/**
+ * Who was invited to one occurrence, kept so `myResponse` can be worked out once the owner's
+ * addresses are known. Emails are lower-cased, without `mailto:`.
+ */
+export interface Attendance {
+  organizer: string | null;
+  attendees: { email: string; status: string }[];
+  /** For a subscribed feed, the address its owner is invited as, if it can be inferred. */
+  feedOwner: string | null;
 }
 
 export interface Person {
@@ -289,7 +306,74 @@ function summarise(
     timeZone: start.zone,
     location: occurrence.event.location || null,
     status: eventStatus(component),
+    myResponse: null,
   };
+}
+
+const emailOf = (value: unknown): string | null => {
+  if (typeof value !== 'string') return null;
+  const email = value
+    .replace(/^mailto:/i, '')
+    .trim()
+    .toLowerCase();
+  return email === '' ? null : email;
+};
+
+/** RFC 5545: an ATTENDEE without PARTSTAT hasn't answered. */
+const partstatOf = (value: unknown) =>
+  typeof value === 'string' && value.trim() !== '' ? value.trim().toLowerCase() : 'needs-action';
+
+function attendanceOf(component: IcalComponent, feedOwner: string | null): Attendance {
+  const attendees = component.getAllProperties('attendee').flatMap((attendee) => {
+    const email = emailOf(attendee.getFirstValue());
+    return email === null ? [] : [{ email, status: partstatOf(attendee.getParameter('partstat')) }];
+  });
+  return {
+    organizer: emailOf(component.getFirstProperty('organizer')?.getFirstValue()),
+    attendees,
+    feedOwner,
+  };
+}
+
+/**
+ * The owner's reply, given every address that is theirs. Their attendee entry wins (Apple lists
+ * the organizer as an accepted attendee too); otherwise `organizer` if they sent it. Events
+ * without attendees aren't invitations, so they get `null`.
+ */
+export function myResponse(attendance: Attendance, me: ReadonlySet<string>): string | null {
+  if (attendance.attendees.length === 0) return null;
+  const isMe = (email: string | null) =>
+    email !== null && (me.has(email) || email === attendance.feedOwner);
+  const mine = attendance.attendees.find((a) => isMe(a.email));
+  if (mine) return mine.status;
+  return isMe(attendance.organizer) ? 'organizer' : null;
+}
+
+/**
+ * Whose calendar a subscribed feed is, as the address they're invited as. A private feed of
+ * one person's calendar (Google's "secret address" does this) puts that person on every
+ * invitation, often as the only attendee, so the one address on every event that has attendees
+ * is the owner. When several addresses are on all of them, X-WR-CALNAME (which Google sets to
+ * the owner's address for a primary calendar) breaks the tie; otherwise nobody is inferred.
+ */
+function inferFeedOwner(calendar: IcalComponent): string | null {
+  const invited = calendar
+    .getAllSubcomponents('vevent')
+    .map((vevent) => attendanceOf(vevent, null).attendees.map((a) => a.email))
+    .filter((emails) => emails.length > 0);
+  const [first, ...rest] = invited;
+  if (first === undefined) return null;
+  const common = first.filter((email) => rest.every((emails) => emails.includes(email)));
+  const unique = [...new Set(common)];
+  if (unique.length === 1) return unique[0] ?? null;
+  const name = emailOf(calendar.getFirstPropertyValue('x-wr-calname'));
+  return name !== null && unique.includes(name) ? name : null;
+}
+
+/** The feed owner's address (see `inferFeedOwner`), for `calendar_get_event`. */
+export function feedOwnerOf(ics: string): string | null {
+  const calendar = parseCalendarObject(ics);
+  return calendar ? inferFeedOwner(calendar) : null;
 }
 
 /**
@@ -348,6 +432,7 @@ export interface ExpandedEvent {
   endEpoch: number;
   /** False for events marked free (TRANSP:TRANSPARENT) or cancelled. */
   busy: boolean;
+  attendance: Attendance;
 }
 
 export interface ExpandOptions extends FormatOptions {
@@ -396,7 +481,7 @@ export function expandEvents(
 ): ExpandedEvent[] {
   const calendar = parseCalendarObject(ics);
   if (!calendar) return [];
-  return expandSeries(seriesIn(calendar), () => source, rangeStart, rangeEnd, options);
+  return expandSeries(seriesIn(calendar), () => source, rangeStart, rangeEnd, options, null);
 }
 
 /** Where one event of a subscribed calendar's feed lives; `id` is derived from its UID. */
@@ -437,6 +522,7 @@ export function expandFeed(
     rangeStart,
     rangeEnd,
     options,
+    inferFeedOwner(calendar),
   );
 }
 
@@ -446,6 +532,7 @@ function expandSeries(
   rangeStart: number,
   rangeEnd: number,
   options: ExpandOptions,
+  feedOwner: string | null,
 ): ExpandedEvent[] {
   const needle = options.text?.toLowerCase();
   const results: ExpandedEvent[] = [];
@@ -459,6 +546,7 @@ function expandSeries(
         startEpoch: toEpoch(occurrence.start, fallback, options.rangeTimeZone),
         endEpoch: toEpoch(occurrence.end, fallback, options.rangeTimeZone),
         busy: isBusy(occurrence.event),
+        attendance: attendanceOf(occurrence.event.component, feedOwner),
       });
     }
   }

@@ -7,8 +7,12 @@ import { CalDavClient, CalDavError, type CalendarCollection, type FetchFn } from
 import {
   expandEvents,
   expandFeed,
+  feedOwnerOf,
   findEvent,
   findFeedEvent,
+  myResponse,
+  type Attendance,
+  type EventDetail,
   type ExpandedEvent,
   type ExpandOptions,
 } from './events.js';
@@ -140,6 +144,35 @@ const calendarIdsArg = z
   .max(100)
   .optional()
   .describe('Calendar ids from calendar_list_calendars. Defaults to all calendars.');
+const myEmailsArg = z
+  .array(z.email().max(254))
+  .max(20)
+  .optional()
+  .describe(
+    'Other email addresses that are you, used to find your reply (`myResponse`) on invitations, ' +
+      'e.g. a work address that a subscribed work calendar invites you as. Your iCloud ' +
+      'addresses are always included, and a subscribed calendar’s owner is usually inferred.',
+  );
+
+/**
+ * Every address that is the account owner: the CalDAV principal's addresses plus any the caller
+ * names. Only fetched when some event has attendees, to save a request.
+ */
+async function ownerEmails(caldav: CalDavClient, extra: string[] = []): Promise<Set<string>> {
+  const info = await caldav.principalInfo();
+  return new Set([...info.emails, ...extra].map((e) => e.trim().toLowerCase()));
+}
+
+/** Fill in `myResponse` on every invitation. */
+async function resolveResponses(
+  caldav: CalDavClient,
+  events: ExpandedEvent[],
+  extra: string[] | undefined,
+) {
+  if (!events.some((e) => e.attendance.attendees.length > 0)) return;
+  const me = await ownerEmails(caldav, extra);
+  for (const e of events) e.event.myResponse = myResponse(e.attendance, me);
+}
 
 /** Parse and bound a tool's range, or say what's wrong with it. */
 function parseRange(
@@ -172,7 +205,7 @@ async function collectEvents(
   calendarIds: string[] | undefined,
   start: number,
   end: number,
-  options: ExpandOptions,
+  options: ExpandOptions & { myEmails?: string[] },
 ): Promise<CollectedEvents | string> {
   const all = (await caldav.listCalendars()).filter(holdsEvents);
   const byId = new Map(all.map((c) => [calendarIdOf(c.url), c]));
@@ -219,12 +252,25 @@ async function collectEvents(
       (a, b) =>
         a.startEpoch - b.startEpoch || (a.event.title ?? '').localeCompare(b.event.title ?? ''),
     );
+  await resolveResponses(caldav, events, options.myEmails);
   return { events, unavailable };
 }
 
 /** `{ unavailableCalendars }` when some calendars were skipped, to spread into a result. */
 const unavailableJson = (unavailable: UnavailableCalendar[]) =>
   unavailable.length > 0 ? { unavailableCalendars: unavailable } : {};
+
+function attendanceOfDetail(event: EventDetail, feedOwner: string | null): Attendance {
+  const lower = (email: string | null) => email?.trim().toLowerCase() || null;
+  return {
+    organizer: lower(event.organizer?.email ?? null),
+    attendees: event.attendees.flatMap((a) => {
+      const email = lower(a.email);
+      return email === null ? [] : [{ email, status: a.status ?? 'needs-action' }];
+    }),
+    feedOwner,
+  };
+}
 
 async function run(context: ToolContext, tool: string, body: () => Promise<CallToolResult>) {
   try {
@@ -276,12 +322,15 @@ export function createCalendarTools(options: CalendarToolsOptions = {}): ToolMod
           description:
             'List event occurrences overlapping a date range, across all calendars or the ones ' +
             'given. Recurring events are expanded into one entry per occurrence. Sorted by start. ' +
-            `The range can span up to ${MAX_RANGE_DAYS} days.`,
+            'Each invitation has `myResponse`: your reply (`accepted`, `tentative` for maybe, ' +
+            '`declined`, `needs-action` if unanswered, or `organizer`); it is null for events ' +
+            `that are not invitations. The range can span up to ${MAX_RANGE_DAYS} days.`,
           inputSchema: {
             start: rangeStartArg,
             end: rangeEndArg,
             calendarIds: calendarIdsArg,
             timeZone: timeZoneArg,
+            myEmails: myEmailsArg,
             limit: z
               .number()
               .int()
@@ -305,7 +354,7 @@ export function createCalendarTools(options: CalendarToolsOptions = {}): ToolMod
               args.calendarIds,
               start,
               end,
-              { displayTimeZone: args.timeZone, rangeTimeZone: inputZone },
+              { displayTimeZone: args.timeZone, rangeTimeZone: inputZone, myEmails: args.myEmails },
             );
             if (typeof collected === 'string') return errorResult(collected);
             const sorted = collected.events;
@@ -341,6 +390,7 @@ export function createCalendarTools(options: CalendarToolsOptions = {}): ToolMod
             end: rangeEndArg,
             calendarIds: calendarIdsArg,
             timeZone: timeZoneArg,
+            myEmails: myEmailsArg,
             limit: z
               .number()
               .int()
@@ -363,7 +413,12 @@ export function createCalendarTools(options: CalendarToolsOptions = {}): ToolMod
               args.calendarIds,
               range.start,
               range.end,
-              { displayTimeZone: args.timeZone, rangeTimeZone: inputZone, text: args.query },
+              {
+                displayTimeZone: args.timeZone,
+                rangeTimeZone: inputZone,
+                text: args.query,
+                myEmails: args.myEmails,
+              },
             );
             if (typeof collected === 'string') return errorResult(collected);
             const found = collected.events;
@@ -392,9 +447,11 @@ export function createCalendarTools(options: CalendarToolsOptions = {}): ToolMod
             'across all calendars or the ones given. Busy time is every event occurrence except ' +
             'ones marked free (TRANSP:TRANSPARENT) or cancelled, so a busy all-day event such ' +
             'as annual leave blocks its whole day; set `includeAllDayEvents` to false to ignore ' +
-            'all-day events. Each slot is a whole free gap (not chopped ' +
-            'into `durationMinutes` pieces), with times in `timeZone`. Invitation replies are ' +
-            'not considered: an event you declined still counts as busy.',
+            'all-day events. Invitations you declined never block. Invitations you answered ' +
+            'maybe (tentative) do not block either, unless `tentativeIsBusy` is true: a slot ' +
+            'they overlap lists them in `tentativeOverlaps`, so you can decide whether to skip ' +
+            'them. Unanswered invitations block. Each slot is a whole free gap (not chopped ' +
+            'into `durationMinutes` pieces), with times in `timeZone`.',
           inputSchema: {
             start: rangeStartArg,
             end: rangeEndArg,
@@ -436,6 +493,14 @@ export function createCalendarTools(options: CalendarToolsOptions = {}): ToolMod
                   'events marked free, such as most birthdays and holidays, never block. Set to ' +
                   'false to ignore all-day events entirely.',
               ),
+            tentativeIsBusy: z
+              .boolean()
+              .default(false)
+              .describe(
+                'Count invitations you answered maybe as busy. By default they don’t block and ' +
+                  'are listed on the slots they overlap instead.',
+              ),
+            myEmails: myEmailsArg,
             limit: z
               .number()
               .int()
@@ -462,12 +527,23 @@ export function createCalendarTools(options: CalendarToolsOptions = {}): ToolMod
               args.calendarIds,
               range.start,
               range.end,
-              { displayTimeZone: args.timeZone, rangeTimeZone: args.timeZone },
+              {
+                displayTimeZone: args.timeZone,
+                rangeTimeZone: args.timeZone,
+                myEmails: args.myEmails,
+              },
             );
             if (typeof collected === 'string') return errorResult(collected);
 
-            const blocking = collected.events.filter(
+            const candidates = collected.events.filter(
               (e) => e.busy && (args.includeAllDayEvents || !e.event.allDay),
+            );
+            const declined = candidates.filter((e) => e.event.myResponse === 'declined');
+            const tentative = args.tentativeIsBusy
+              ? []
+              : candidates.filter((e) => e.event.myResponse === 'tentative');
+            const blocking = candidates.filter(
+              (e) => !declined.includes(e) && !tentative.includes(e),
             );
             const { slots, truncated } = findFreeSlots({
               rangeStart: range.start,
@@ -496,13 +572,32 @@ export function createCalendarTools(options: CalendarToolsOptions = {}): ToolMod
                 days: args.workingDays,
               },
               busyEvents: blocking.length,
+              declinedEvents: declined.length,
+              tentativeEvents: tentative.length,
               count: slots.length,
               truncated,
-              slots: slots.map((slot) => ({
-                start: formatInstant(slot.start, args.timeZone),
-                end: formatInstant(slot.end, args.timeZone),
-                minutes: minutesBetween(slot),
-              })),
+              slots: slots.map((slot) => {
+                const overlaps = tentative.filter(
+                  (e) => e.startEpoch < slot.end && e.endEpoch > slot.start,
+                );
+                return {
+                  start: formatInstant(slot.start, args.timeZone),
+                  end: formatInstant(slot.end, args.timeZone),
+                  minutes: minutesBetween(slot),
+                  ...(overlaps.length > 0
+                    ? {
+                        tentativeOverlaps: overlaps.map((e) => ({
+                          id: e.event.id,
+                          recurrenceId: e.event.recurrenceId,
+                          title: e.event.title,
+                          calendarName: e.event.calendarName,
+                          start: e.event.start,
+                          end: e.event.end,
+                        })),
+                      }
+                    : {}),
+                };
+              }),
               // Busy time in these calendars was not considered.
               ...unavailableJson(collected.unavailable),
             });
@@ -524,6 +619,7 @@ export function createCalendarTools(options: CalendarToolsOptions = {}): ToolMod
               .optional()
               .describe('The occurrence’s recurrenceId from calendar_list_events.'),
             timeZone: timeZoneArg,
+            myEmails: myEmailsArg,
           },
           annotations: READ_ONLY,
         },
@@ -540,9 +636,11 @@ export function createCalendarTools(options: CalendarToolsOptions = {}): ToolMod
               rangeTimeZone: args.timeZone ?? 'UTC',
             };
 
-            let event;
+            let event: EventDetail | null;
+            let feedOwner: string | null = null;
             if (calendar?.subscription) {
               const ics = await readFeed(fetchFeed, calendar);
+              feedOwner = feedOwnerOf(ics);
               event = findFeedEvent(
                 ics,
                 { calendarId, calendarName },
@@ -569,6 +667,10 @@ export function createCalendarTools(options: CalendarToolsOptions = {}): ToolMod
                   ? `Event ${args.eventId} has no readable VEVENT`
                   : `Event ${args.eventId} has no occurrence ${args.recurrenceId}`,
               );
+            }
+            if (event.attendees.length > 0) {
+              const me = await ownerEmails(caldav, args.myEmails);
+              event.myResponse = myResponse(attendanceOfDetail(event, feedOwner), me);
             }
             return jsonResult({ event });
           }),

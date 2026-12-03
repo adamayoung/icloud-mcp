@@ -221,8 +221,18 @@ the principal, so nothing about the account is cached between requests.
   `workingDays`). Every occurrence is busy except ones marked free (`TRANSP:TRANSPARENT`) or
   cancelled, so a busy all-day event (annual leave, say) blocks its whole day; all-day events
   marked free don't. Set `includeAllDayEvents` to false to ignore all-day events. Each slot is the
-  whole free gap, not cut into `durationMinutes` pieces. Your reply to an invitation isn't checked, so a
-  declined event still counts as busy.
+  whole free gap, not cut into `durationMinutes` pieces. Invitations you declined never block.
+  Ones you answered maybe don't block either: a slot they overlap lists them under
+  `tentativeOverlaps` (set `tentativeIsBusy` to make them block). Unanswered invitations block.
+- **Your reply** to an invitation is `myResponse` on every event: `accepted`, `tentative` (maybe),
+  `declined`, `needs-action` (not answered), `delegated`, or `organizer` if you sent it; `null`
+  when the event has no attendees or you can't be found among them. "You" is any address in your
+  iCloud account's `calendar-user-address-set` (looked up only when the range has an
+  invitation), plus any `myEmails` the caller passes. A subscribed feed is usually someone's own
+  calendar invited under another address (a work Google account, say), so its owner is
+  inferred: the one address that is an attendee of every event with attendees (Google's private
+  feed lists only the owner), with `X-WR-CALNAME` breaking a tie. If that's ambiguous, pass the
+  address in `myEmails`.
 - **Status** is `confirmed`, `tentative` or `cancelled`. Apple Calendar only writes `STATUS` on
   invitations, so an event without one is reported as `confirmed`.
 - **Alarms** come back as triggers: `{ action, minutesBefore, relativeTo, at }`, e.g.
