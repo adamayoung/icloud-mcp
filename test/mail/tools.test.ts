@@ -48,7 +48,8 @@ describe('mail tools', () => {
   it('registers six read-only tools', async () => {
     const { client } = await connectClient(vi.fn());
     const { tools } = await client.listTools();
-    expect(tools.map((t) => t.name).sort()).toEqual([
+    const reads = tools.filter((t) => t.annotations?.readOnlyHint === true);
+    expect(reads.map((t) => t.name).sort()).toEqual([
       'mail_get_attachments',
       'mail_list_folders',
       'mail_list_unread',
@@ -56,8 +57,9 @@ describe('mail tools', () => {
       'mail_search_all_folders',
       'mail_search_messages',
     ]);
-    for (const tool of tools) {
+    for (const tool of reads) {
       expect(tool.annotations).toMatchObject({ readOnlyHint: true, destructiveHint: false });
+      expect(tool.inputSchema.properties).not.toHaveProperty('confirmToken');
     }
   });
 

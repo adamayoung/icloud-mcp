@@ -375,7 +375,7 @@ describe('account tools', () => {
         port: 993,
         tls: true,
         authenticated: true,
-        capabilities: ['IDLE', 'IMAP4rev1'],
+        capabilities: ['IDLE', 'IMAP4rev1', 'UIDPLUS'],
         server: { name: 'Fake IMAP', vendor: 'Example', version: '1.0' },
         steps: [
           { step: 'connect and log in', ok: true },
