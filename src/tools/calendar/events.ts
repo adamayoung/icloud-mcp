@@ -95,8 +95,35 @@ export interface EventDetail extends EventSummary {
   availability: 'busy' | 'free';
   categories: string[];
   alarms: Alarm[];
+  /** Files attached to the event. Read one with calendar_read_attachment and its `index`. */
+  attachments: EventAttachment[];
   created: string | null;
   lastModified: string | null;
+}
+
+/** One ATTACH property of an event. */
+export interface EventAttachment {
+  /** 1-based position among the event's attachments. */
+  index: number;
+  filename: string | null;
+  mimeType: string | null;
+  /** Size in bytes, when the event says or the data is inline. */
+  size: number | null;
+  /**
+   * `inline`: the file is stored in the event. `icloud`: a file uploaded to iCloud Calendar
+   * (RFC 8607 managed attachment). `link`: a link to somewhere else, which is never downloaded.
+   */
+  source: 'inline' | 'icloud' | 'link';
+  /** The address of a `link` attachment. Null for the others. */
+  url: string | null;
+}
+
+/** An attachment with what it takes to read it. Internal: never returned as is. */
+export interface AttachmentData extends EventAttachment {
+  /** Base64 data of an inline attachment. */
+  base64: string | null;
+  /** Download URL of an iCloud attachment. */
+  managedUrl: string | null;
 }
 
 /** One VALARM reminder on an event. */
@@ -557,6 +584,68 @@ function expandSeries(
   return results;
 }
 
+const ICLOUD_HOST = /^([a-z0-9-]+\.)*icloud\.com$/i;
+
+const stringParam = (property: InstanceType<typeof ICAL.Property>, name: string) => {
+  const value = property.getParameter(name);
+  return typeof value === 'string' && value !== '' ? value : null;
+};
+
+/** The ATTACH properties of an event, in order. */
+export function attachmentsOf(component: IcalComponent): AttachmentData[] {
+  return component.getAllProperties('attach').map((property, i) => {
+    const value: unknown = property.getFirstValue();
+    const filename =
+      stringParam(property, 'filename') ??
+      stringParam(property, 'x-apple-filename') ??
+      stringParam(property, 'x-filename');
+    const mimeType = stringParam(property, 'fmttype')?.toLowerCase() ?? null;
+    const sizeParam = stringParam(property, 'size');
+    const declaredSize = sizeParam !== null && /^\d+$/.test(sizeParam) ? Number(sizeParam) : NaN;
+    const base = {
+      index: i + 1,
+      filename,
+      mimeType,
+      size: Number.isSafeInteger(declaredSize) && declaredSize >= 0 ? declaredSize : null,
+      url: null,
+      base64: null,
+      managedUrl: null,
+    };
+    if (
+      property.type === 'binary' ||
+      stringParam(property, 'encoding')?.toUpperCase() === 'BASE64'
+    ) {
+      const base64 = String(value).replace(/\s+/g, '');
+      return {
+        ...base,
+        source: 'inline' as const,
+        size: Buffer.byteLength(base64, 'base64'),
+        base64,
+      };
+    }
+    const uri = typeof value === 'string' ? value.trim() : '';
+    let managed: boolean;
+    try {
+      const url = new URL(uri);
+      managed =
+        stringParam(property, 'managed-id') !== null &&
+        url.protocol === 'https:' &&
+        ICLOUD_HOST.test(url.hostname);
+    } catch {
+      managed = false;
+    }
+    if (managed) {
+      return { ...base, source: 'icloud' as const, managedUrl: uri };
+    }
+    return {
+      ...base,
+      source: 'link' as const,
+      filename: filename ?? (uri.split(/[/?#]/).filter(Boolean).at(-1) || null),
+      url: uri || null,
+    };
+  });
+}
+
 /** Parse an email-ish `mailto:` value. */
 function personFrom(value: unknown, name: unknown): Person {
   const raw = typeof value === 'string' ? value : null;
@@ -605,6 +694,9 @@ function detail(
       .flatMap((p) => p.getValues() as unknown[])
       .filter((v): v is string => typeof v === 'string'),
     alarms: alarmsOf(component),
+    attachments: attachmentsOf(component).map(
+      ({ base64: _base64, managedUrl: _managedUrl, ...attachment }) => attachment,
+    ),
     created: dateTimeString(component, 'created'),
     lastModified: dateTimeString(component, 'last-modified'),
   };
@@ -650,22 +742,48 @@ function findInSeries(
   recurrenceId: string | undefined,
   options: FormatOptions,
 ): EventDetail | null {
+  const found = locate(all, recurrenceId, options);
+  return found === null ? null : detail(found.occurrence, found.series, source, options);
+}
+
+/**
+ * The VEVENT component of one event, as `findEvent` picks it (the occurrence for `recurrenceId`,
+ * otherwise the series). Its attachments are what calendar_read_attachment reads.
+ */
+export function findEventComponent(
+  ics: string,
+  recurrenceId: string | undefined,
+  options: FormatOptions,
+  feed?: { source: FeedSource; eventId: string },
+): IcalComponent | null {
+  const calendar = parseCalendarObject(ics);
+  if (!calendar) return null;
+  let all = seriesIn(calendar);
+  if (feed !== undefined) {
+    all = all.filter((series) => feedEventSource(feed.source, series).id === feed.eventId);
+  }
+  return locate(all, recurrenceId, options)?.occurrence.event.component ?? null;
+}
+
+function locate(
+  all: IcalEvent[],
+  recurrenceId: string | undefined,
+  options: FormatOptions,
+): { occurrence: Occurrence; series: IcalEvent } | null {
   const [first] = all;
   if (!first) return null;
 
   if (recurrenceId === undefined) {
     const start = first.startDate;
-    return detail(
-      {
+    return {
+      occurrence: {
         event: first,
         start,
         end: endOf(first, start),
         recurrenceId: first.isRecurrenceException() ? first.recurrenceId : null,
       },
-      first,
-      source,
-      options,
-    );
+      series: first,
+    };
   }
 
   for (const series of all) {
@@ -676,12 +794,15 @@ function findInSeries(
     if (!series.isRecurring()) {
       if (series.isRecurrenceException() && matches(series.recurrenceId)) {
         const start = series.startDate;
-        return detail(
-          { event: series, start, end: endOf(series, start), recurrenceId: series.recurrenceId },
+        return {
+          occurrence: {
+            event: series,
+            start,
+            end: endOf(series, start),
+            recurrenceId: series.recurrenceId,
+          },
           series,
-          source,
-          options,
-        );
+        };
       }
       continue;
     }
@@ -691,7 +812,7 @@ function findInSeries(
       const next = iterator.next();
       if (!next) break;
       if (matches(next)) {
-        return detail(occurrenceAt(series, next), series, source, options);
+        return { occurrence: occurrenceAt(series, next), series };
       }
       // recurrenceId is either a date or a UTC instant; once past it, stop.
       if (formatRecurrenceId(next, fallback, options.rangeTimeZone) > recurrenceId) break;

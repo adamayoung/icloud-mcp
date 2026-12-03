@@ -69,7 +69,7 @@ const objects = {
 };
 
 describe('calendar tools', () => {
-  it('registers five read-only tools and four write tools', async () => {
+  it('registers six read-only tools and four write tools', async () => {
     const { client } = await connect();
     const { tools } = await client.listTools();
     const reads = [
@@ -77,6 +77,7 @@ describe('calendar tools', () => {
       'calendar_get_event',
       'calendar_list_calendars',
       'calendar_list_events',
+      'calendar_read_attachment',
       'calendar_search_events',
     ];
     expect(tools.map((t) => t.name).sort()).toEqual(

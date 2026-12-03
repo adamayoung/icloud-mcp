@@ -45,7 +45,7 @@ const textOf = (result: Awaited<ReturnType<Client['callTool']>>) =>
   (result.content as { type: string; text: string }[])[0]?.text ?? '';
 
 describe('mail tools', () => {
-  it('registers six read-only tools', async () => {
+  it('registers seven read-only tools', async () => {
     const { client } = await connectClient(vi.fn());
     const { tools } = await client.listTools();
     const reads = tools.filter((t) => t.annotations?.readOnlyHint === true);
@@ -53,6 +53,7 @@ describe('mail tools', () => {
       'mail_get_attachments',
       'mail_list_folders',
       'mail_list_unread',
+      'mail_read_attachment',
       'mail_read_message',
       'mail_search_all_folders',
       'mail_search_messages',

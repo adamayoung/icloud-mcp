@@ -219,7 +219,8 @@ after a confirmed preview.
 | `calendar_list_events`     | Occurrences overlapping `start`..`end` (up to 366 days), across all or chosen calendars                        |
 | `calendar_search_events`   | Occurrences in `start`..`end` whose title, location, notes, organizer, attendees or categories contain `query` |
 | `calendar_find_free_slots` | Free gaps of at least `durationMinutes` in `start`..`end`, inside working hours, in `timeZone`                 |
-| `calendar_get_event`       | One event in full (calendar name, description, organizer, attendees, RRULE, alarm triggers, ...)               |
+| `calendar_get_event`       | One event in full (calendar name, description, organizer, attendees, RRULE, alarm triggers, attachments, ...)  |
+| `calendar_read_attachment` | One attachment of an event (by `index` from `calendar_get_event`) as content a model can see: see below        |
 
 - **Subscribed calendars** (webcal, e.g. a Google Calendar added in Calendar on the Mac with
   Location: iCloud) are listed with `subscribed: true`. iCloud stores only a link to the feed
@@ -376,9 +377,33 @@ bodies with `BODY.PEEK`, so reading never marks anything as read, moves or chang
 | `mail_search_all_folders` | Searches every folder at once with the same filters and merges matches newest first, each with its `folder`. Skips Trash/Junk unless asked; `folders`/`excludeFolders` narrow it. Searches several folders at once, likely ones first. Stops after `timeBudgetSeconds` (default 25) and returns partial results with `complete: false`. Paged with `limit` (max 50) and `offset`/`nextOffset`. |
 | `mail_list_unread`        | Unread messages in one folder (default `INBOX`), newest first, optionally received `since` a day, with the unread `total`. Paged like `mail_search_messages`.                                                                                                                                                                                                                                  |
 | `mail_read_message`       | Headers, body as plain text (HTML-only mail converted to text, truncated at `maxBodyChars`) and attachment metadata, by `folder` + `uid`.                                                                                                                                                                                                                                                      |
-| `mail_get_attachments`    | Attachment metadata only (filename, MIME type, size, part number). Contents are never downloaded.                                                                                                                                                                                                                                                                                              |
+| `mail_get_attachments`    | Attachment metadata only (filename, MIME type, size, part number). Read one with `mail_read_attachment`.                                                                                                                                                                                                                                                                                       |
+| `mail_read_attachment`    | One attachment (`folder`, `uid`, `part`) as content a model can see: see [Attachments](#attachments). Read-only (`BODY.PEEK` under `EXAMINE`).                                                                                                                                                                                                                                                 |
 
 Messages are addressed by `folder` + `uid` as returned by `mail_search_messages`, `mail_search_all_folders` and `mail_list_unread`.
+
+### Attachments
+
+`mail_read_attachment` and `calendar_read_attachment` return an attachment in a form a model can
+look at. The result is a JSON block describing it (filename, type, size, format), then:
+
+- **Images** (PNG, JPEG, GIF, WebP, up to 5 MB) as MCP image content.
+- **PDFs** as their extracted text, page by page (with [unpdf](https://github.com/unjs/unpdf)).
+  Scanned PDFs without a text layer say so; there is no OCR.
+- **Text formats** (plain text, Markdown, CSV, HTML converted to text, JSON, XML, `.ics`, `.vcf`)
+  as text, decoded from their charset.
+
+The type is sniffed from the bytes first, since senders often label PDFs and photos
+`application/octet-stream`. Anything over 10 MB, and other types (HEIC photos, Office documents,
+zip files, attached emails), return an error saying why. Text is cut at `maxChars` (default
+50,000) with `truncated: true`.
+
+Calendar attachments come in three kinds, shown as `source` in `calendar_get_event`: `inline`
+(stored in the event, base64), `icloud` (an RFC 8607 managed attachment uploaded to iCloud, with
+a `MANAGED-ID`, downloaded with `GET` and the caller's credentials, only from `*.icloud.com` over
+HTTPS; a redirect to Apple's content host `*.icloud-content.com` is followed without
+credentials, anything else is refused) and `link` (any other URL, returned but never fetched).
+Subscribed calendars' attachments are only read when inline.
 
 ### Mail write tools
 

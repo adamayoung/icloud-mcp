@@ -13,7 +13,7 @@ Read `CLAUDE.md` first: the read-only and credential rules there are not optiona
 A read tool must only read. A write tool must be on the approved list in `CLAUDE.md` rule 1 and
 go through `confirmWrite` (`src/tools/write.ts`): take the shared `confirmToken` input, compute a
 deterministic `preview` from current state, and do the change only in `commit`. Never send mail
-or permanently delete mail. Anything not on the list (or attachment downloads): stop and ask.
+or permanently delete mail. Anything not on the list: stop and ask.
 
 ## 1. Upstream logic (plain functions, no MCP)
 

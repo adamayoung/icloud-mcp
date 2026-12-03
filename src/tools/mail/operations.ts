@@ -5,6 +5,7 @@ import type {
   MessageEnvelopeObject,
   SearchObject,
 } from 'imapflow';
+import { assertWithinLimit, MAX_ATTACHMENT_BYTES } from '../attachment/content.js';
 import { analyseStructure, type AttachmentInfo } from './mime.js';
 import { withReadOnlyMailbox, type ImapSession } from './session.js';
 import { htmlToPlainText, tidy, truncate } from './text.js';
@@ -298,6 +299,66 @@ export async function listAttachments(
     );
     if (message === false) throw new NotFoundError(`No message with UID ${uid} in "${folder}"`);
     return analyseStructure(message.bodyStructure).attachments;
+  });
+}
+
+/** One attachment's bytes, decoded from its transfer encoding, with what the structure says about it. */
+export interface DownloadedAttachment {
+  info: AttachmentInfo;
+  charset: string | null;
+  data: Buffer;
+}
+
+/**
+ * Download one attachment part (one listed by `listAttachments`), read-only. Refuses parts that
+ * aren't attachments and anything over `maxBytes` decoded, before or while downloading.
+ */
+export async function downloadAttachment(
+  session: ImapSession,
+  folder: string,
+  uid: number,
+  part: string,
+  maxBytes = MAX_ATTACHMENT_BYTES,
+): Promise<DownloadedAttachment> {
+  return withReadOnlyMailbox(session, folder, async () => {
+    const message = await session.fetchOne(
+      String(uid),
+      { uid: true, bodyStructure: true },
+      { uid: true },
+    );
+    if (message === false) throw new NotFoundError(`No message with UID ${uid} in "${folder}"`);
+    const info = analyseStructure(message.bodyStructure).attachments.find((a) => a.part === part);
+    if (info === undefined) {
+      throw new NotFoundError(
+        `Message ${uid} has no attachment with part "${part}". Use mail_get_attachments to list them.`,
+      );
+    }
+    // The structure gives the encoded size; base64 is about 4/3 of the decoded size.
+    const encodedLimit = Math.ceil((maxBytes * 4) / 3) + 64 * 1024;
+    if (info.size !== null && info.size > encodedLimit) {
+      assertWithinLimit(Math.floor((info.size * 3) / 4), maxBytes);
+    }
+    const download = await session.download(String(uid), part, {
+      uid: true,
+      maxBytes: encodedLimit,
+      // Leave text attachments as bytes; the caller decodes them with their charset.
+      decodeText: false,
+    });
+    if (download.content === undefined) {
+      throw new NotFoundError(`Part "${part}" of message ${uid} could not be downloaded.`);
+    }
+    const chunks: Buffer[] = [];
+    let length = 0;
+    for await (const chunk of download.content) {
+      const buffer = typeof chunk === 'string' ? Buffer.from(chunk) : (chunk as Buffer);
+      length += buffer.length;
+      if (length > maxBytes) {
+        download.content.destroy();
+        assertWithinLimit(length, maxBytes);
+      }
+      chunks.push(buffer);
+    }
+    return { info, charset: download.meta.charset ?? null, data: Buffer.concat(chunks) };
   });
 }
 
