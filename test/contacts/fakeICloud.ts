@@ -33,7 +33,9 @@ export const addressBooksResponse = multistatus(`
   ${ok('<resourcetype><collection/><card:addressbook/></resourcetype><displayname>card</displayname>')}
 </response>`);
 
-const escape = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+/** Escaped the way iCloud does it: markup characters, plus every CR as `&#13;`. */
+const escape = (s: string) =>
+  s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\r/g, '&#13;');
 
 export const cardsResponse = (cards: Record<string, string>) =>
   multistatus(
@@ -43,6 +45,18 @@ export const cardsResponse = (cards: Record<string, string>) =>
           `<response><href>${href}</href>${ok(`<getetag>"etag-1"</getetag><card:address-data>${escape(vcf)}</card:address-data>`)}</response>`,
       )
       .join(''),
+  );
+
+/** Depth 1 PROPFIND of the address book: itself plus one member per card. */
+export const membersResponse = (names: string[]) =>
+  multistatus(
+    `<response><href>/123456/carddav/card/</href>${ok('<resourcetype><collection/><card:addressbook/></resourcetype><getetag>"ctag"</getetag>')}</response>` +
+      names
+        .map(
+          (name) =>
+            `<response><href>/123456/carddav/card/${name}</href>${ok('<resourcetype/><getetag>"etag-1"</getetag>')}</response>`,
+        )
+        .join(''),
   );
 
 export interface FakeRequest {
@@ -84,13 +98,18 @@ export function fakeICloud(cards: Record<string, string> = {}, routes: Route[] =
     if (req.method === 'PROPFIND' && req.url === HOME) {
       return Promise.resolve(xmlResponse(addressBooksResponse));
     }
+    if (req.method === 'PROPFIND' && req.url === BOOK) {
+      return Promise.resolve(xmlResponse(membersResponse(Object.keys(cards))));
+    }
     if (req.method === 'REPORT' && req.url === BOOK) {
+      // Like iCloud, only multiget returns cards here; an unfiltered addressbook-query gets none.
+      if (!req.body.includes('addressbook-multiget')) {
+        return Promise.resolve(xmlResponse(multistatus('')));
+      }
       const entries = Object.entries(cards).map(
         ([name, vcf]) => [`/123456/carddav/card/${name}`, vcf] as const,
       );
-      const wanted = req.body.includes('addressbook-multiget')
-        ? entries.filter(([href]) => req.body.includes(`<d:href>${href}</d:href>`))
-        : entries;
+      const wanted = entries.filter(([href]) => req.body.includes(`<d:href>${href}</d:href>`));
       return Promise.resolve(xmlResponse(cardsResponse(Object.fromEntries(wanted))));
     }
     return Promise.resolve(new Response('not found', { status: 404 }));

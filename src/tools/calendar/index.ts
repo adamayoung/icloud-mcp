@@ -324,8 +324,9 @@ export function createCalendarTools(options: CalendarToolsOptions = {}): ToolMod
           description:
             'Find free time of at least `durationMinutes` in a date range, inside working hours, ' +
             'across all calendars or the ones given. Busy time is every event occurrence except ' +
-            'ones marked free (TRANSP:TRANSPARENT) or cancelled; all-day events are ignored ' +
-            'unless `includeAllDayEvents` is true. Each slot is a whole free gap (not chopped ' +
+            'ones marked free (TRANSP:TRANSPARENT) or cancelled, so a busy all-day event such ' +
+            'as annual leave blocks its whole day; set `includeAllDayEvents` to false to ignore ' +
+            'all-day events. Each slot is a whole free gap (not chopped ' +
             'into `durationMinutes` pieces), with times in `timeZone`. Invitation replies are ' +
             'not considered: an event you declined still counts as busy.',
           inputSchema: {
@@ -363,10 +364,11 @@ export function createCalendarTools(options: CalendarToolsOptions = {}): ToolMod
               .describe('Days of the week to look in. Defaults to Monday to Friday.'),
             includeAllDayEvents: z
               .boolean()
-              .default(false)
+              .default(true)
               .describe(
-                'Count busy all-day events (not ones marked free) as blocking the whole day. Off ' +
-                  'by default because all-day entries are usually holidays, birthdays or notes.',
+                'Count busy all-day events (leave, trips) as blocking the whole day. All-day ' +
+                  'events marked free, such as most birthdays and holidays, never block. Set to ' +
+                  'false to ignore all-day events entirely.',
               ),
             limit: z
               .number()
@@ -458,12 +460,17 @@ export function createCalendarTools(options: CalendarToolsOptions = {}): ToolMod
             const caldav = client();
             const home = await caldav.calendarHome();
             const { calendarId, url } = eventUrl(home, args.eventId);
-            const object = await caldav.getObject(url);
+            const [object, calendars] = await Promise.all([
+              caldav.getObject(url),
+              caldav.listCalendars(),
+            ]);
             if (!object) return errorResult(`No event with id ${args.eventId}`);
+            const calendarName =
+              calendars.find((c) => calendarIdOf(c.url) === calendarId)?.displayName ?? null;
 
             const event = findEvent(
               object.data,
-              { id: args.eventId, calendarId, calendarName: null },
+              { id: args.eventId, calendarId, calendarName },
               args.recurrenceId,
               { displayTimeZone: args.timeZone, rangeTimeZone: args.timeZone ?? 'UTC' },
             );

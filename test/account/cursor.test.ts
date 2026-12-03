@@ -1,3 +1,4 @@
+import { deflateRawSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import {
   decodeCursor,
@@ -15,13 +16,47 @@ describe('change cursor', () => {
 
   it('round-trips', () => {
     const encoded = encodeCursor(cursor);
-    expect(encoded).toMatch(/^c1\.[A-Za-z0-9_-]+$/);
+    expect(encoded).toMatch(/^c2\.[A-Za-z0-9_-]+$/);
     expect(decodeCursor(encoded)).toEqual(cursor);
+  });
+
+  it('still reads the older uncompressed c1 cursors', () => {
+    const plain = `c1.${Buffer.from(JSON.stringify(cursor)).toString('base64url')}`;
+    expect(decodeCursor(plain)).toEqual(cursor);
+  });
+
+  it('is compressed: a big account fits in well under half the plain size', () => {
+    const big: ChangeCursor = {
+      t: 1_780_000_000_000,
+      mail: Object.fromEntries(
+        Array.from({ length: 170 }, (_, i) => [
+          `Archive/Projects/Folder ${i}`,
+          { v: String(1_600_000_000 + i), n: 1000 + i },
+        ]),
+      ),
+      cal: Object.fromEntries(
+        Array.from({ length: 11 }, (_, i) => [
+          `CAL-${i}-0000-1111-2222`,
+          `https://p42-caldav.icloud.com/123456/calendars/CAL-${i}-0000-1111-2222/sync/${9000 + i}`,
+        ]),
+      ),
+    };
+    const plain = Buffer.from(JSON.stringify(big)).toString('base64url').length;
+    const encoded = encodeCursor(big);
+    expect(encoded.length).toBeLessThan(plain / 2);
+    expect(decodeCursor(encoded)).toEqual(big);
+  });
+
+  it('refuses a cursor that inflates past the size limit', () => {
+    const bomb = `c2.${deflateRawSync(Buffer.alloc(1024 * 1024, 32)).toString('base64url')}`;
+    expect(bomb.length).toBeLessThan(32_768);
+    expect(() => decodeCursor(bomb)).toThrow(InvalidCursorError);
   });
 
   it.each([
     ['empty', ''],
-    ['wrong prefix', 'c2.e30'],
+    ['wrong prefix', 'c3.e30'],
+    ['not deflate', 'c2.e30'],
     ['not base64url', 'c1.***'],
     ['not JSON', `c1.${Buffer.from('nope').toString('base64url')}`],
     ['wrong shape', `c1.${Buffer.from('{"t":"x"}').toString('base64url')}`],

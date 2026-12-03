@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { AppleCredentials } from '../../src/auth/credentials.js';
 import { CardDavClient, CardDavError, assertICloudUrl } from '../../src/tools/contacts/carddav.js';
 import { BOOK, HOME, PRINCIPAL, ROOT, fakeICloud, xmlResponse } from './fakeICloud.js';
-import { jane } from './fixtures.js';
+import { acme, jane } from './fixtures.js';
 
 const credentials = new AppleCredentials('me@icloud.com', 'abcd-efgh-ijkl-mnop');
 const expectedAuth = `Basic ${Buffer.from('me@icloud.com:abcd-efgh-ijkl-mnop').toString('base64')}`;
@@ -28,17 +28,40 @@ describe('CardDavClient', () => {
     ]);
   });
 
-  it('lists every card with an unfiltered addressbook-query', async () => {
-    const { fetch, requests } = fakeICloud({ 'jane.vcf': jane });
+  it('lists cards with a Depth 1 PROPFIND, then fetches them with addressbook-multiget', async () => {
+    const { fetch, requests } = fakeICloud({ 'jane.vcf': jane, 'acme.vcf': acme });
     const cards = await new CardDavClient(credentials, { fetch }).listCards(BOOK);
-    expect(cards).toEqual([
-      { url: `${BOOK}jane.vcf`, etag: '"etag-1"', data: jane.replace(/\r\n/g, '\n').trim() },
+    expect(cards.map((c) => [c.url, c.etag])).toEqual([
+      [`${BOOK}jane.vcf`, '"etag-1"'],
+      [`${BOOK}acme.vcf`, '"etag-1"'],
     ]);
-    const report = requests.at(-1)!;
+    // iCloud escapes each CR as &#13;: the card must come back as plain CRLF text.
+    expect(cards[0]!.data).toBe(jane.trim());
+    expect(cards[0]!.data).not.toContain('&#13;');
+    const [listing, report] = requests.slice(-2);
+    expect(listing).toMatchObject({ method: 'PROPFIND', url: BOOK });
+    expect(listing!.headers.depth).toBe('1');
     expect(report).toMatchObject({ method: 'REPORT', url: BOOK });
-    expect(report.headers.depth).toBe('1');
-    expect(report.body).toContain('addressbook-query');
-    expect(report.body).not.toContain('filter');
+    expect(report!.body).toContain('addressbook-multiget');
+    expect(report!.body).toContain('<d:href>/123456/carddav/card/jane.vcf</d:href>');
+    expect(report!.body).toContain('<d:href>/123456/carddav/card/acme.vcf</d:href>');
+  });
+
+  it('fetches large address books in batches of 100', async () => {
+    const cards = Object.fromEntries(
+      Array.from({ length: 230 }, (_, i) => [`c${i}.vcf`, jane.replace('jane-uid', `uid-${i}`)]),
+    );
+    const { fetch, requests } = fakeICloud(cards);
+    const listed = await new CardDavClient(credentials, { fetch }).listCards(BOOK);
+    expect(listed).toHaveLength(230);
+    const reports = requests.filter((r) => r.method === 'REPORT');
+    expect(reports.map((r) => r.body.match(/<d:href>/g)?.length)).toEqual([100, 100, 30]);
+  });
+
+  it('makes no REPORT for an empty address book', async () => {
+    const { fetch, requests } = fakeICloud({});
+    expect(await new CardDavClient(credentials, { fetch }).listCards(BOOK)).toEqual([]);
+    expect(requests.some((r) => r.method === 'REPORT')).toBe(false);
   });
 
   it('gets one card with a multiget and returns null when it is missing', async () => {

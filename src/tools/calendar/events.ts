@@ -76,9 +76,24 @@ export interface EventDetail extends EventSummary {
   /** `busy` or `free`. */
   availability: 'busy' | 'free';
   categories: string[];
-  alarms: number;
+  alarms: Alarm[];
   created: string | null;
   lastModified: string | null;
+}
+
+/** One VALARM reminder on an event. */
+export interface Alarm {
+  /** `display`, `audio`, `email`, ... lower-cased, or `null` when the alarm doesn't say. */
+  action: string | null;
+  /**
+   * For a relative trigger, minutes before `relativeTo` (negative means after it), e.g. `15` for
+   * "15 minutes before the start". `null` for an absolute trigger.
+   */
+  minutesBefore: number | null;
+  /** What a relative trigger counts from; `null` for an absolute trigger. */
+  relativeTo: 'start' | 'end' | null;
+  /** For an absolute trigger, the UTC instant it fires at (ISO 8601); otherwise `null`. */
+  at: string | null;
 }
 
 /** `ICAL.Event#getOccurrenceDetails` result (its bundled typings don't resolve these types). */
@@ -257,7 +272,6 @@ function summarise(
   const start = formatTime(occurrence.start, fallback, options);
   const end = formatTime(occurrence.end, fallback, options);
   const component = occurrence.event.component;
-  const status = component.getFirstPropertyValue('status');
   return {
     id: source.id,
     calendarId: source.calendarId,
@@ -273,8 +287,57 @@ function summarise(
     allDay: occurrence.start.isDate,
     timeZone: start.zone,
     location: occurrence.event.location || null,
-    status: typeof status === 'string' ? status.toLowerCase() : null,
+    status: eventStatus(component),
   };
+}
+
+/**
+ * `tentative`, `confirmed` or `cancelled`. Apple Calendar only writes STATUS on invitations, so an
+ * event without one is reported as `confirmed`, which is how Calendar shows it.
+ */
+function eventStatus(component: IcalComponent): string {
+  const status = component.getFirstPropertyValue('status');
+  return typeof status === 'string' && status.trim() !== ''
+    ? status.trim().toLowerCase()
+    : 'confirmed';
+}
+
+/**
+ * The event's reminders. Apple stores a placeholder `ACTION:NONE` alarm (for "no alert" on a
+ * default) that never fires, so it is left out.
+ */
+function alarmsOf(component: IcalComponent): Alarm[] {
+  return component.getAllSubcomponents('valarm').flatMap((alarm): Alarm[] => {
+    const rawAction = alarm.getFirstPropertyValue('action');
+    const action = typeof rawAction === 'string' ? rawAction.trim().toLowerCase() || null : null;
+    if (action === 'none') return [];
+    const trigger = alarm.getFirstProperty('trigger');
+    const value: unknown = trigger?.getFirstValue();
+    if (value instanceof ICAL.Duration) {
+      const related = trigger?.getParameter('related');
+      const minutes = -value.toSeconds() / 60;
+      return [
+        {
+          action,
+          minutesBefore: Object.is(minutes, -0) ? 0 : minutes,
+          relativeTo:
+            typeof related === 'string' && related.toUpperCase() === 'END' ? 'end' : 'start',
+          at: null,
+        },
+      ];
+    }
+    if (value instanceof ICAL.Time) {
+      return [
+        {
+          action,
+          minutesBefore: null,
+          relativeTo: null,
+          at: value.toJSDate().toISOString().replace('.000Z', 'Z'),
+        },
+      ];
+    }
+    return [{ action, minutesBefore: null, relativeTo: null, at: null }];
+  });
 }
 
 /** An occurrence plus its instants, for sorting across calendars and finding free time. */
@@ -396,7 +459,7 @@ function detail(
       .getAllProperties('categories')
       .flatMap((p) => p.getValues() as unknown[])
       .filter((v): v is string => typeof v === 'string'),
-    alarms: component.getAllSubcomponents('valarm').length,
+    alarms: alarmsOf(component),
     created: dateTimeString(component, 'created'),
     lastModified: dateTimeString(component, 'last-modified'),
   };
