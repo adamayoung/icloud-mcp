@@ -1,0 +1,423 @@
+import ICAL from 'ical.js';
+import {
+  formatDate,
+  formatFloating,
+  formatInstant,
+  isValidTimeZone,
+  zonedWallClockToEpoch,
+  type WallClock,
+} from './time.js';
+
+type IcalTime = InstanceType<typeof ICAL.Time>;
+type IcalEvent = InstanceType<typeof ICAL.Event>;
+type IcalComponent = InstanceType<typeof ICAL.Component>;
+
+/** Hard cap on recurrence steps per event, so a broken RRULE can't spin forever. */
+const MAX_RECURRENCE_STEPS = 50_000;
+
+/** Where an event lives, used to build ids and labels. */
+export interface EventSource {
+  /** `<calendarId>/<resource>.ics`, stable across calls. */
+  id: string;
+  calendarId: string;
+  calendarName: string | null;
+}
+
+export interface FormatOptions {
+  /**
+   * IANA zone to show times in. When unset, timed events use their own zone, and floating times
+   * are left without an offset.
+   */
+  displayTimeZone?: string;
+  /** Zone that floating times and all-day dates are read in when filtering by range. */
+  rangeTimeZone: string;
+}
+
+export interface EventTime {
+  /** `YYYY-MM-DD` for all-day; otherwise ISO 8601 with offset (or none if floating). */
+  start: string;
+  /** Exclusive. For all-day events, the day after the last day. */
+  end: string;
+  allDay: boolean;
+  /** IANA zone of the event, or `null` for all-day and floating events. */
+  timeZone: string | null;
+}
+
+export interface EventSummary extends EventTime {
+  id: string;
+  calendarId: string;
+  calendarName: string | null;
+  uid: string;
+  /** Identifies one occurrence of a recurring event; pass it to `get_event`. */
+  recurrenceId: string | null;
+  recurring: boolean;
+  title: string | null;
+  location: string | null;
+  status: string | null;
+}
+
+export interface Person {
+  name: string | null;
+  email: string | null;
+}
+
+export interface Attendee extends Person {
+  role: string | null;
+  status: string | null;
+}
+
+export interface EventDetail extends EventSummary {
+  description: string | null;
+  url: string | null;
+  organizer: Person | null;
+  attendees: Attendee[];
+  /** The RRULE as written, e.g. `FREQ=WEEKLY;BYDAY=MO`, on the series (not on single occurrences). */
+  recurrenceRule: string | null;
+  /** `busy` or `free`. */
+  availability: 'busy' | 'free';
+  categories: string[];
+  alarms: number;
+  created: string | null;
+  lastModified: string | null;
+}
+
+/** `ICAL.Event#getOccurrenceDetails` result (its bundled typings don't resolve these types). */
+interface OccurrenceDetails {
+  recurrenceId: IcalTime;
+  item: IcalEvent;
+  startDate: IcalTime;
+  endDate: IcalTime;
+}
+
+function occurrenceAt(series: IcalEvent, time: IcalTime): Occurrence {
+  const getDetails = series.getOccurrenceDetails.bind(series) as (t: IcalTime) => unknown;
+  const details = getDetails(time) as OccurrenceDetails;
+  return {
+    event: details.item,
+    start: details.startDate,
+    end: details.endDate,
+    recurrenceId: details.recurrenceId,
+  };
+}
+
+interface Occurrence {
+  event: IcalEvent;
+  start: IcalTime;
+  end: IcalTime;
+  /** Original start of this occurrence, if it belongs to a series. */
+  recurrenceId: IcalTime | null;
+}
+
+/** Parse one `.ics` resource. Returns `null` if it isn't valid iCalendar. */
+export function parseCalendarObject(ics: string): IcalComponent | null {
+  try {
+    const component = new ICAL.Component(ICAL.parse(ics) as unknown[]);
+    return component.name === 'vcalendar' ? component : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The TZID parameter of DTSTART, used when the resource has no VTIMEZONE for it. */
+function declaredZone(event: IcalEvent): string | null {
+  const tzid = event.component.getFirstProperty('dtstart')?.getParameter('tzid');
+  return typeof tzid === 'string' && tzid !== '' ? tzid : null;
+}
+
+/** IANA zone of a time, if it has one we can name. */
+function zoneOf(time: IcalTime, fallback: string | null): string | null {
+  if (time.isDate) return null;
+  const tzid = time.zone?.tzid;
+  if (tzid === 'UTC' || tzid === 'Z') return 'UTC';
+  if (tzid && tzid !== 'floating' && isValidTimeZone(tzid)) return tzid;
+  if (fallback && isValidTimeZone(fallback)) return fallback;
+  return null;
+}
+
+function wallClock(time: IcalTime): WallClock {
+  return {
+    year: time.year,
+    month: time.month,
+    day: time.day,
+    hour: time.hour,
+    minute: time.minute,
+    second: time.second,
+  };
+}
+
+/** Epoch milliseconds for a time; floating times and dates are read in `floatingZone`. */
+function toEpoch(time: IcalTime, fallbackZone: string | null, floatingZone: string): number {
+  const tzid = time.zone?.tzid;
+  if (time.isDate) return zonedWallClockToEpoch(wallClock(time), floatingZone);
+  if (tzid === 'UTC' || tzid === 'Z') return time.toUnixTime() * 1000;
+  // A zone defined by a VTIMEZONE in the resource: ical.js knows its rules.
+  if (tzid && tzid !== 'floating' && time.zone?.component) return time.toUnixTime() * 1000;
+  // TZID without a VTIMEZONE: fall back to the runtime's IANA data.
+  const zone = zoneOf(time, fallbackZone);
+  return zonedWallClockToEpoch(wallClock(time), zone ?? floatingZone);
+}
+
+function formatTime(
+  time: IcalTime,
+  fallbackZone: string | null,
+  options: FormatOptions,
+): { value: string; zone: string | null } {
+  if (time.isDate) return { value: formatDate(time), zone: null };
+  const zone = zoneOf(time, fallbackZone);
+  if (zone === null && options.displayTimeZone === undefined) {
+    return { value: formatFloating(wallClock(time)), zone: null };
+  }
+  const epoch = toEpoch(time, fallbackZone, options.rangeTimeZone);
+  return { value: formatInstant(epoch, options.displayTimeZone ?? zone ?? 'UTC'), zone };
+}
+
+/** `recurrenceId` as shown to callers: a date for all-day series, else a UTC instant. */
+function formatRecurrenceId(time: IcalTime, fallbackZone: string | null, floating: string): string {
+  if (time.isDate) return formatDate(time);
+  return new Date(toEpoch(time, fallbackZone, floating)).toISOString().replace('.000Z', 'Z');
+}
+
+function endOf(event: IcalEvent, start: IcalTime): IcalTime {
+  if (event.component.hasProperty('dtend') || event.component.hasProperty('duration')) {
+    return event.endDate;
+  }
+  // RFC 5545: no DTEND/DURATION means one day for a date, zero length for a date-time.
+  const end = start.clone();
+  if (start.isDate) end.day += 1;
+  return end;
+}
+
+/** Every VEVENT in a resource, grouped into series (master plus its overrides) by UID. */
+function seriesIn(calendar: IcalComponent): IcalEvent[] {
+  const vevents = calendar.getAllSubcomponents('vevent');
+  const masters = new Map<string, IcalEvent>();
+  const exceptions: IcalComponent[] = [];
+  for (const vevent of vevents) {
+    if (vevent.hasProperty('recurrence-id')) exceptions.push(vevent);
+    else {
+      // Pass `exceptions` so ical.js doesn't attach every override in the file regardless of UID.
+      const master = new ICAL.Event(vevent, { exceptions: [] });
+      masters.set(String(vevent.getFirstPropertyValue('uid') ?? ''), master);
+    }
+  }
+  const orphans: IcalEvent[] = [];
+  for (const exception of exceptions) {
+    const master = masters.get(String(exception.getFirstPropertyValue('uid') ?? ''));
+    // An invitation to a single occurrence arrives without its master: show it on its own.
+    if (master) master.relateException(exception);
+    else orphans.push(new ICAL.Event(exception));
+  }
+  return [...masters.values(), ...orphans];
+}
+
+/** Occurrences of a series that overlap `[rangeStart, rangeEnd)`. */
+function* occurrences(
+  event: IcalEvent,
+  rangeStart: number,
+  rangeEnd: number,
+  floatingZone: string,
+): Generator<Occurrence> {
+  const fallback = declaredZone(event);
+  const overlaps = (start: IcalTime, end: IcalTime) => {
+    const s = toEpoch(start, fallback, floatingZone);
+    const e = toEpoch(end, fallback, floatingZone);
+    // Zero-length events count if they start inside the range.
+    return e > s ? s < rangeEnd && e > rangeStart : s >= rangeStart && s < rangeEnd;
+  };
+
+  if (!event.isRecurring()) {
+    const start = event.startDate;
+    const end = endOf(event, start);
+    if (overlaps(start, end)) {
+      const recurrenceId = event.isRecurrenceException() ? event.recurrenceId : null;
+      yield { event, start, end, recurrenceId };
+    }
+    return;
+  }
+
+  // Overrides can move an occurrence later than its original slot, so look a little past the end.
+  const iterator = event.iterator();
+  const lookahead = 366 * 24 * 60 * 60 * 1000;
+  for (let step = 0; step < MAX_RECURRENCE_STEPS; step++) {
+    const next = iterator.next();
+    if (!next) return;
+    if (toEpoch(next, fallback, floatingZone) >= rangeEnd + lookahead) return;
+    const occurrence = occurrenceAt(event, next);
+    if (overlaps(occurrence.start, occurrence.end)) yield occurrence;
+  }
+}
+
+function summarise(
+  occurrence: Occurrence,
+  series: IcalEvent,
+  source: EventSource,
+  options: FormatOptions,
+): EventSummary {
+  const fallback = declaredZone(series);
+  const start = formatTime(occurrence.start, fallback, options);
+  const end = formatTime(occurrence.end, fallback, options);
+  const component = occurrence.event.component;
+  const status = component.getFirstPropertyValue('status');
+  return {
+    id: source.id,
+    calendarId: source.calendarId,
+    calendarName: source.calendarName,
+    uid: occurrence.event.uid,
+    recurrenceId: occurrence.recurrenceId
+      ? formatRecurrenceId(occurrence.recurrenceId, fallback, options.rangeTimeZone)
+      : null,
+    recurring: series.isRecurring() || occurrence.recurrenceId !== null,
+    title: occurrence.event.summary || null,
+    start: start.value,
+    end: end.value,
+    allDay: occurrence.start.isDate,
+    timeZone: start.zone,
+    location: occurrence.event.location || null,
+    status: typeof status === 'string' ? status.toLowerCase() : null,
+  };
+}
+
+/** An occurrence plus its start instant, for sorting across calendars. */
+export interface ExpandedEvent {
+  event: EventSummary;
+  startEpoch: number;
+}
+
+/** Every occurrence in one resource that overlaps the range, as clean JSON. */
+export function expandEvents(
+  ics: string,
+  source: EventSource,
+  rangeStart: number,
+  rangeEnd: number,
+  options: FormatOptions,
+): ExpandedEvent[] {
+  const calendar = parseCalendarObject(ics);
+  if (!calendar) return [];
+  const results: ExpandedEvent[] = [];
+  for (const series of seriesIn(calendar)) {
+    const fallback = declaredZone(series);
+    for (const occurrence of occurrences(series, rangeStart, rangeEnd, options.rangeTimeZone)) {
+      results.push({
+        event: summarise(occurrence, series, source, options),
+        startEpoch: toEpoch(occurrence.start, fallback, options.rangeTimeZone),
+      });
+    }
+  }
+  return results;
+}
+
+/** Parse an email-ish `mailto:` value. */
+function personFrom(value: unknown, name: unknown): Person {
+  const raw = typeof value === 'string' ? value : null;
+  const email = raw ? raw.replace(/^mailto:/i, '') : null;
+  return { name: typeof name === 'string' && name !== '' ? name : null, email: email || null };
+}
+
+function dateTimeString(component: IcalComponent, property: string): string | null {
+  const value = component.getFirstPropertyValue(property);
+  if (!(value instanceof ICAL.Time)) return null;
+  return value.toJSDate().toISOString().replace('.000Z', 'Z');
+}
+
+function detail(
+  occurrence: Occurrence,
+  series: IcalEvent,
+  source: EventSource,
+  options: FormatOptions,
+): EventDetail {
+  const component = occurrence.event.component;
+  const organizer = component.getFirstProperty('organizer');
+  const transp = component.getFirstPropertyValue('transp');
+  const rrule = series.component.getFirstPropertyValue('rrule');
+  const url = component.getFirstPropertyValue('url');
+  return {
+    ...summarise(occurrence, series, source, options),
+    description: occurrence.event.description || null,
+    url: typeof url === 'string' && url !== '' ? url : null,
+    organizer: organizer
+      ? personFrom(organizer.getFirstValue(), organizer.getParameter('cn'))
+      : null,
+    attendees: occurrence.event.attendees.map((attendee) => {
+      const status = attendee.getParameter('partstat');
+      const role = attendee.getParameter('role');
+      return {
+        ...personFrom(attendee.getFirstValue(), attendee.getParameter('cn')),
+        role: typeof role === 'string' ? role.toLowerCase() : null,
+        status: typeof status === 'string' ? status.toLowerCase() : null,
+      };
+    }),
+    recurrenceRule:
+      occurrence.recurrenceId === null && rrule instanceof ICAL.Recur ? rrule.toString() : null,
+    availability: transp === 'TRANSPARENT' ? 'free' : 'busy',
+    categories: component
+      .getAllProperties('categories')
+      .flatMap((p) => p.getValues() as unknown[])
+      .filter((v): v is string => typeof v === 'string'),
+    alarms: component.getAllSubcomponents('valarm').length,
+    created: dateTimeString(component, 'created'),
+    lastModified: dateTimeString(component, 'last-modified'),
+  };
+}
+
+/**
+ * One event from a resource. With `recurrenceId` (as returned in a summary), that occurrence;
+ * without it, the series itself (its first occurrence and its rule), or the only event.
+ */
+export function findEvent(
+  ics: string,
+  source: EventSource,
+  recurrenceId: string | undefined,
+  options: FormatOptions,
+): EventDetail | null {
+  const calendar = parseCalendarObject(ics);
+  if (!calendar) return null;
+  const all = seriesIn(calendar);
+  const [first] = all;
+  if (!first) return null;
+
+  if (recurrenceId === undefined) {
+    const start = first.startDate;
+    return detail(
+      {
+        event: first,
+        start,
+        end: endOf(first, start),
+        recurrenceId: first.isRecurrenceException() ? first.recurrenceId : null,
+      },
+      first,
+      source,
+      options,
+    );
+  }
+
+  for (const series of all) {
+    const fallback = declaredZone(series);
+    const matches = (time: IcalTime | null) =>
+      time !== null && formatRecurrenceId(time, fallback, options.rangeTimeZone) === recurrenceId;
+
+    if (!series.isRecurring()) {
+      if (series.isRecurrenceException() && matches(series.recurrenceId)) {
+        const start = series.startDate;
+        return detail(
+          { event: series, start, end: endOf(series, start), recurrenceId: series.recurrenceId },
+          series,
+          source,
+          options,
+        );
+      }
+      continue;
+    }
+
+    const iterator = series.iterator();
+    for (let step = 0; step < MAX_RECURRENCE_STEPS; step++) {
+      const next = iterator.next();
+      if (!next) break;
+      if (matches(next)) {
+        return detail(occurrenceAt(series, next), series, source, options);
+      }
+      // recurrenceId is either a date or a UTC instant; once past it, stop.
+      if (formatRecurrenceId(next, fallback, options.rangeTimeZone) > recurrenceId) break;
+    }
+  }
+  return null;
+}
