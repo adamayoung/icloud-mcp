@@ -18,6 +18,11 @@ const EnvSchema = z.object({
   ALLOWED_APPLE_IDS: csv,
   AUTH_FAILURE_LIMIT: z.coerce.number().int().min(1).default(10),
   AUTH_FAILURE_WINDOW_SECONDS: z.coerce.number().int().min(1).default(900),
+  // Express `trust proxy`: 'loopback' (a proxy on this machine) or a hop count (e.g. 1 behind
+  // Azure App Service's front end). Decides whether X-Forwarded-For sets the client IP.
+  TRUST_PROXY: z
+    .union([z.literal('loopback'), z.coerce.number().int().min(0).max(10)])
+    .default('loopback'),
 });
 
 export interface Config {
@@ -30,6 +35,8 @@ export interface Config {
   readonly allowedAppleIds: readonly string[];
   readonly authFailureLimit: number;
   readonly authFailureWindowMs: number;
+  /** Express `trust proxy` setting: 'loopback' or the number of trusted proxy hops. */
+  readonly trustProxy: 'loopback' | number;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -51,5 +58,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     allowedAppleIds: e.ALLOWED_APPLE_IDS.map((id) => id.toLowerCase()),
     authFailureLimit: e.AUTH_FAILURE_LIMIT,
     authFailureWindowMs: e.AUTH_FAILURE_WINDOW_SECONDS * 1000,
+    trustProxy: e.TRUST_PROXY,
   };
 }

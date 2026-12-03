@@ -34,15 +34,16 @@ iCloud account (see `.claude/skills/icloud-smoke-test`).
 
 All settings are environment variables; none are secrets. See [`.env.example`](.env.example).
 
-| Variable                      | Default   | Meaning                                                                |
-| ----------------------------- | --------- | ---------------------------------------------------------------------- |
-| `HOST`                        | `0.0.0.0` | Interface to listen on                                                 |
-| `PORT`                        | `3000`    | Port to listen on                                                      |
-| `LOG_LEVEL`                   | `info`    | `debug`, `info`, `warn`, `error` or `silent`                           |
-| `ALLOWED_HOSTS`               | (empty)   | Comma-separated `Host` values accepted on `/mcp` (DNS rebinding guard) |
-| `ALLOWED_APPLE_IDS`           | (empty)   | Comma-separated Apple IDs allowed to use the server; empty allows any  |
-| `AUTH_FAILURE_LIMIT`          | `10`      | Failed auth attempts per client IP per window before `429`             |
-| `AUTH_FAILURE_WINDOW_SECONDS` | `900`     | Length of that window                                                  |
+| Variable                      | Default    | Meaning                                                                        |
+| ----------------------------- | ---------- | ------------------------------------------------------------------------------ |
+| `HOST`                        | `0.0.0.0`  | Interface to listen on                                                         |
+| `PORT`                        | `3000`     | Port to listen on                                                              |
+| `LOG_LEVEL`                   | `info`     | `debug`, `info`, `warn`, `error` or `silent`                                   |
+| `ALLOWED_HOSTS`               | (empty)    | Comma-separated `Host` values accepted on `/mcp` (DNS rebinding guard)         |
+| `ALLOWED_APPLE_IDS`           | (empty)    | Comma-separated Apple IDs allowed to use the server; empty allows any          |
+| `AUTH_FAILURE_LIMIT`          | `10`       | Failed auth attempts per client IP per window before `429`                     |
+| `AUTH_FAILURE_WINDOW_SECONDS` | `900`      | Length of that window                                                          |
+| `TRUST_PROXY`                 | `loopback` | Who may set `X-Forwarded-For`: `loopback`, or a hop count (`1` on App Service) |
 
 ## Auth design
 
@@ -97,11 +98,11 @@ server, i.e. credentials on the server, which is the thing we are avoiding).
 ### Transport security
 
 Basic auth is only as safe as the channel. **Always put TLS in front of the server**; never expose
-plain HTTP. The intended deployment is the server bound to the VM, with
-[Tailscale Serve](https://tailscale.com/kb/1312/serve) (tailnet only) or Funnel (public)
-terminating HTTPS and proxying to `http://127.0.0.1:3000`. The server trusts `X-Forwarded-For`
-only from a loopback proxy, so rate limiting sees the real client IP behind Serve but can't be
-spoofed by remote callers.
+plain HTTP. The production deployment is Azure App Service, which terminates HTTPS and forwards
+to the container (see [docs/deploy.md](docs/deploy.md)). `TRUST_PROXY` decides who may set
+`X-Forwarded-For`: by default only a proxy on the same machine (`loopback`); on App Service it's
+`1`, trusting only the front end's own hop, so rate limiting sees the real client IP but can't be
+spoofed by callers. Ports that App Service appends to the forwarded IP are dropped.
 
 ### Abuse protection
 
@@ -113,8 +114,8 @@ The server can't check an app-specific password itself; only iCloud can. So:
   (reported by tools via `context.reportAuthFailure()`) count against the client IP. Past
   `AUTH_FAILURE_LIMIT` in a window, the IP gets `429` with `Retry-After` until the window ends.
   This also stops the server being used to brute-force Apple IDs.
-- **Host check.** Set `ALLOWED_HOSTS` to the VM's `*.ts.net` name to reject requests with any other
-  `Host` header on `/mcp`.
+- **Host check.** Set `ALLOWED_HOSTS` to the public hostname(s) to reject requests with any other
+  `Host` header on `/mcp`. The App Service deploy sets this for you.
 - **Small bodies.** JSON bodies over 1 MB are refused, and only after auth succeeds.
 
 ## Calendar tools

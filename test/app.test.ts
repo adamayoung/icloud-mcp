@@ -198,6 +198,34 @@ describe('HTTP app', () => {
     expect(other.status).toBe(200);
   });
 
+  it('rate limits by client IP behind Azure App Service, ignoring the port', async () => {
+    const { app } = setup({ TRUST_PROXY: '1' });
+    // App Service's front end appends `ip:port`, with a new port per connection. A spoofed
+    // left-hand entry must not change the key either.
+    for (let i = 0; i < 3; i += 1) {
+      await request(app)
+        .post('/mcp')
+        .set('X-Forwarded-For', `198.51.100.${i}, 203.0.113.7:${50000 + i}`)
+        .set('Authorization', 'Basic !!!')
+        .send(initialize);
+    }
+    const blocked = await request(app)
+      .post('/mcp')
+      .set(MCP_HEADERS)
+      .set('X-Forwarded-For', '203.0.113.7:60000')
+      .set('Authorization', AUTH)
+      .send(initialize);
+    expect(blocked.status).toBe(429);
+
+    const other = await request(app)
+      .post('/mcp')
+      .set(MCP_HEADERS)
+      .set('X-Forwarded-For', '203.0.113.8:60001')
+      .set('Authorization', AUTH)
+      .send(initialize);
+    expect(other.status).toBe(200);
+  });
+
   it('rejects unexpected Host headers when ALLOWED_HOSTS is set', async () => {
     const { app } = setup({ ALLOWED_HOSTS: 'vm.example.ts.net' });
     const bad = await request(app)

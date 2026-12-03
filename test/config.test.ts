@@ -11,6 +11,7 @@ describe('loadConfig', () => {
       allowedAppleIds: [],
       authFailureLimit: 10,
       authFailureWindowMs: 900_000,
+      trustProxy: 'loopback',
     });
   });
 
@@ -25,6 +26,12 @@ describe('loadConfig', () => {
     expect(config.allowedHosts).toEqual(['vm.tail1234.ts.net', 'localhost']);
     expect(config.allowedAppleIds).toEqual(['me@icloud.com']);
     expect(config.authFailureWindowMs).toBe(60_000);
+  });
+
+  it('parses TRUST_PROXY as loopback or a hop count', () => {
+    expect(loadConfig({ TRUST_PROXY: 'loopback' }).trustProxy).toBe('loopback');
+    expect(loadConfig({ TRUST_PROXY: '1' }).trustProxy).toBe(1);
+    expect(() => loadConfig({ TRUST_PROXY: 'true' })).toThrow(/TRUST_PROXY/);
   });
 
   it('rejects invalid values', () => {

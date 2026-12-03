@@ -54,7 +54,8 @@ every PR. Run `npm run check` locally before pushing anyway, and say in the PR t
 ```
 src/index.ts                 entry: loadConfig, logger, listen, graceful shutdown
 src/config.ts                env vars, validated with zod (HOST, PORT, LOG_LEVEL, ALLOWED_HOSTS,
-                             ALLOWED_APPLE_IDS, AUTH_FAILURE_LIMIT, AUTH_FAILURE_WINDOW_SECONDS)
+                             ALLOWED_APPLE_IDS, AUTH_FAILURE_LIMIT, AUTH_FAILURE_WINDOW_SECONDS,
+                             TRUST_PROXY)
 src/http/app.ts              Express: /healthz, POST /mcp (stateless), request log, error handler
 src/auth/                    credentials.ts (AppleCredentials + Basic parser), middleware.ts
                              (401/403/429), rateLimiter.ts (FailedAuthLimiter, in memory)
@@ -70,6 +71,9 @@ src/tools/calendar/          index.ts (tools), caldav.ts (CalDavClient), events.
 test/                        mirrors src; test/mail/fakeSession.ts and test/calendar/fakeICloud.ts
                              are the fakes for IMAP and CalDAV
 scripts/smoke.ts             manual smoke test against real iCloud (not part of `check`)
+Dockerfile                   production image (node:22-alpine, non-root)
+infra/                       Bicep for Azure (registry.bicep, app.bicep) + one-time setup scripts
+.github/workflows/deploy.yml deploys to Azure App Service after CI passes on main (OIDC)
 ```
 
 ## How tools are built
@@ -117,6 +121,7 @@ To add a tool end to end, use the `add-mcp-tool` skill in `.claude/skills/`.
 
 ## Out of scope for now
 
-Deployment (Docker, reverse proxy, VM setup) is on hold; don't add deployment config in feature
-PRs. Write tools, attachment downloads and any server-side credential storage (OAuth, token
+Deployment is Azure App Service (see `docs/deploy.md`). Keep deployment changes out of feature
+PRs, and keep the deployed app free of credentials: no secrets in app settings or the workflow.
+Write tools, attachment downloads and any server-side credential storage (OAuth, token
 stores) are out of scope for v1.

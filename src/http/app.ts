@@ -31,8 +31,9 @@ export function createApp(config: Config, deps: AppDependencies): Express {
 
   const app = express();
   app.disable('x-powered-by');
-  // Only a reverse proxy on this machine (Tailscale Serve) may set X-Forwarded-For.
-  app.set('trust proxy', 'loopback');
+  // Who may set X-Forwarded-For: a proxy on this machine by default, or N hops (TRUST_PROXY=1
+  // behind Azure App Service's front end).
+  app.set('trust proxy', config.trustProxy);
 
   // Request log: method, path, status, timing, IP. Never headers or bodies.
   app.use((req, res, next) => {

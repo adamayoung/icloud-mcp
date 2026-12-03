@@ -27,6 +27,6 @@ EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD wget -q -O /dev/null "http://127.0.0.1:${PORT}/healthz" || exit 1
 
-# Run with `docker run --init` (compose.yaml sets `init: true`) so signals are
-# forwarded and `docker stop` shuts down cleanly.
+# The server handles SIGTERM itself. Locally, `docker run --init` also reaps zombies.
+# App Service ignores HEALTHCHECK and uses its own /healthz health check.
 CMD ["node", "dist/index.js"]

@@ -1,159 +1,188 @@
-# Deploying to the Azure VM
+# Deploying to Azure App Service
 
-The server runs as a Docker container on the VM (host networking), listening
-on `127.0.0.1:3000` only.
-Tailscale on the host terminates HTTPS (with a real Let's Encrypt cert for the
-machine's `*.ts.net` name) and proxies to it. Nothing listens on the VM's
-public IP, and no credentials are stored on the VM: every MCP request carries
-the caller's Apple ID and app-specific password.
+The server runs as a Linux container on Azure App Service. App Service does the
+public HTTPS (including a free managed certificate for a custom domain), restarts
+the container if `/healthz` fails, and keeps it warm with Always On.
 
 ```
-MCP client ──HTTPS──▶ Tailscale (Serve or Funnel) ──HTTP──▶ 127.0.0.1:3000 ──▶ container
-                       https://<vm>.<tailnet>.ts.net/mcp
+Claude / MCP client ──HTTPS──▶ App Service front end ──HTTP──▶ container :3000
+                               https://icloud.adam-young.co.uk/mcp
 ```
 
-## Serve or Funnel?
+Nothing secret is stored anywhere:
 
-| | Tailscale **Serve** | Tailscale **Funnel** |
-|---|---|---|
-| Who can reach it | Devices on your tailnet only | Anyone on the internet |
-| Claude Code / Claude Desktop on a tailnet device | ✅ | ✅ |
-| Claude.ai web, iOS, Android custom connectors | ❌ (Anthropic's servers aren't on your tailnet) | ✅ |
-| Attack surface | Tailnet only | Public endpoint, guarded by Apple app-specific password per request |
+- **Apple credentials** stay with the caller, sent as HTTP Basic on every request.
+- **GitHub → Azure** uses OpenID Connect. GitHub Actions gets a short-lived token
+  for an identity that only trusts workflows on this repo's `main` branch, and
+  only has Contributor on the one resource group.
+- **App Service → registry** pulls the image with the web app's own managed identity
+  (the registry has no admin user or password).
 
-Claude.ai custom connectors call your server from Anthropic's cloud, so they
-need **Funnel**. If you only use Claude Code or other local clients on devices
-in your tailnet, **Serve** is the tighter option. You can switch at any time
-with `sudo ./deploy/expose.sh serve|funnel|off`; the URL stays the same.
+## What gets created
 
-With Funnel the endpoint is public, so:
+All in one resource group (`rg-icloud-mcp`, UK South by default):
 
-- Only port 443 is exposed and only to the MCP server; SSH etc. stay tailnet-only.
-- Set `ALLOWED_APPLE_IDS` to your Apple ID so the server refuses anyone else's
-  credentials before contacting Apple (see setup below).
-- A request without valid Apple credentials gets rejected by Apple's IMAP/CalDAV
-  login, and the server rate-limits failed auth per client IP (Apple can lock
-  accounts after repeated bad logins).
-- Revoke the app-specific password at <https://account.apple.com> if it ever leaks.
+| Resource                                                            | Created by                                                  | Notes                                                                       |
+| ------------------------------------------------------------------- | ----------------------------------------------------------- | --------------------------------------------------------------------------- |
+| Resource group, GitHub identity + federated credential, Contributor | `infra/bootstrap.sh` (once, by you)                         |                                                                             |
+| Container registry (Basic)                                          | `infra/registry.bicep` (bootstrap, then each deploy)        | ~£4/month                                                                   |
+| App Service plan (**Linux** B1) + web app                           | `infra/app.bicep` (bootstrap, then each deploy)             | ~£10/month. B1 is the cheapest tier with Always On and managed certificates |
+| Web app's AcrPull role on the registry                              | `infra/app.bicep` with `grantAcrPull=true` (bootstrap only) | Needs Owner, so the workflow never does it                                  |
+| Custom domain + managed certificate                                 | `infra/custom-domain.sh` (once, by you)                     | Free                                                                        |
 
-## One-time setup
+Web app settings: HTTPS only, TLS 1.2+, HTTP/2, health check on `/healthz`,
+FTP and SCM basic-auth publishing off, `ALLOWED_HOSTS` set to the app's hostnames,
+`TRUST_PROXY=1` so rate limiting sees the real client IP.
 
-### 1. Tailscale admin console (browser)
+## Deploys
 
-1. **DNS → MagicDNS**: on.
-2. **DNS → HTTPS Certificates**: enable.
-3. Only if using Funnel: **Access controls** → make sure the policy grants the
-   `funnel` node attribute to the VM, e.g.
+`.github/workflows/deploy.yml` runs after **CI passes on `main`**, or by hand from
+the Actions tab (**Deploy → Run workflow**). It:
 
-   ```json
-   "nodeAttrs": [
-     { "target": ["autogroup:member"], "attr": ["funnel"] }
-   ]
-   ```
+1. Signs in to Azure with OIDC.
+2. Deploys `infra/registry.bicep`.
+3. Builds the Docker image and pushes `icloud-mcp:<commit sha>`.
+4. Deploys `infra/app.bicep` pointing the web app at that tag.
+5. Waits for `https://<app>/healthz` to answer.
 
-   (If it's missing, `tailscale funnel` prints a link to enable it.)
-4. Optional: rename the machine to something friendly like `icloud-mcp` under
-   **Machines** so the URL is `https://icloud-mcp.<tailnet>.ts.net/mcp`.
-5. Optional: disable key expiry for the VM so it doesn't drop off the tailnet.
+Rolling back means re-running the workflow on an older commit, or setting the
+image tag in the portal (**Deployment Center**).
 
-### 2. Azure (portal)
+## One-time setup (you)
 
-- The VM's Network Security Group needs **no inbound rules** for this. Tailscale
-  works over outbound connections. Once you can SSH over Tailscale
-  (`ssh <user>@<vm>` from a tailnet device), you can remove the public SSH rule
-  too.
-- Size: anything with ~1 GB RAM is fine (B1s/B1ms). The build step is the
-  heaviest part.
+### 1. Azure: identity, permissions and first resources
 
-### 3. On the VM
+In [Azure Cloud Shell](https://shell.azure.com) (Bash), or locally after `az login`
+as an Owner of the subscription:
 
 ```bash
-# SSH in over Tailscale
-ssh <user>@<vm-tailscale-name>
-
-# Get the code (git ships with Azure's Ubuntu images)
-sudo mkdir -p /opt/icloud-mcp && sudo chown "$USER" /opt/icloud-mcp
-git clone https://github.com/adamayoung/icloud-mcp.git /opt/icloud-mcp
-cd /opt/icloud-mcp
-
-# Install Docker, build, start, and expose via Tailscale.
-# Use 'funnel' for Claude.ai, 'serve' for tailnet-only.
-# ALLOWED_APPLE_IDS is optional but strongly recommended with funnel.
-sudo ALLOWED_APPLE_IDS=you@icloud.com ./deploy/setup-vm.sh funnel
+git clone https://github.com/adamayoung/icloud-mcp.git && cd icloud-mcp
+./infra/bootstrap.sh
+# Defaults: RESOURCE_GROUP=rg-icloud-mcp LOCATION=uksouth IDENTITY_NAME=id-icloud-mcp-github
+# Optional: APP_NAME=<globally unique name>, default icloud-mcp-<hash>
 ```
 
-The repo is private, so `git clone` needs auth. Easiest options: a read-only
-[deploy key](https://docs.github.com/en/authentication/connecting-to-github-with-ssh/managing-deploy-keys)
-on the VM (clone via `git@github.com:adamayoung/icloud-mcp.git`), or a
-fine-grained personal access token scoped to this repo with Contents: read.
+It:
 
-`setup-vm.sh` is idempotent. It:
+1. Creates the resource group and a user-assigned managed identity with a
+   federated credential for `repo:adamayoung/icloud-mcp:ref:refs/heads/main`.
+2. Gives that identity **Contributor** on the resource group only.
+3. Deploys the registry and a Linux web app with a placeholder image, and grants
+   the web app **AcrPull** on the registry (`app.bicep` with `grantAcrPull=true`).
+   Granting a role needs Owner, which the GitHub identity deliberately doesn't
+   have; later deploys leave the assignment in place.
 
-1. Installs Docker Engine + Compose from Docker's apt repo, and adds you to the
-   `docker` group.
-2. Turns on unattended security upgrades.
-3. Writes `deploy/.env` (port, the VM's `*.ts.net` hostname, and the optional
-   Apple ID allowlist; no passwords). Re-runs keep the allowlist.
-4. Builds the image and starts the container with `restart: unless-stopped`
-   (comes back after reboots).
-5. Waits for `GET /healthz` to pass.
-6. Runs `deploy/expose.sh` to set up Tailscale Serve or Funnel in the
-   background (persists across reboots).
+It ends by printing `gh variable set ...` commands.
 
-It ends by printing the MCP URL.
-
-## Connecting a client
-
-URL: `https://<vm>.<tailnet>.ts.net/mcp`
-
-Auth is HTTP Basic on every request: username = your Apple ID, password = an
-[app-specific password](https://support.apple.com/en-us/102654) (create one at
-account.apple.com → Sign-In and Security → App-Specific Passwords), i.e.
-`Authorization: Basic base64(appleid:app-password)`. See the README for
-per-client setup.
-
-Quick smoke test from any tailnet device (or anywhere, with Funnel):
+Already have a GitHub identity with Contributor on the resource group (for
+example an app registration with the same federated subject)? Skip the script
+and run just the Owner step:
 
 ```bash
-curl -fsS https://<vm>.<tailnet>.ts.net/healthz
+REGISTRY=$(az deployment group create -g rg-icloud-mcp -n bootstrap-registry \
+  -f infra/registry.bicep --query properties.outputs.registryName.value -o tsv)
+az deployment group create -g rg-icloud-mcp -n bootstrap-app -f infra/app.bicep \
+  -p registryName=$REGISTRY imageTag=bootstrap grantAcrPull=true
 ```
 
-## Updating
+The web app shows as unhealthy until the first real deploy pushes an image.
+
+### 2. GitHub: variables
+
+Run the printed commands, or add them under **Settings → Secrets and variables →
+Actions → Variables**. None are secrets.
+
+| Variable                | Value                                                                     |
+| ----------------------- | ------------------------------------------------------------------------- |
+| `AZURE_CLIENT_ID`       | the managed identity's client ID (printed)                                |
+| `AZURE_TENANT_ID`       | printed                                                                   |
+| `AZURE_SUBSCRIPTION_ID` | printed                                                                   |
+| `AZURE_RESOURCE_GROUP`  | `rg-icloud-mcp`                                                           |
+| `ALLOWED_APPLE_IDS`     | your Apple ID. Strongly recommended: the server refuses any other account |
+| `AZURE_APP_NAME`        | optional; default `icloud-mcp-<hash>`                                     |
+| `AZURE_REGISTRY_NAME`   | optional; default `icloudmcp<hash>`                                       |
+| `CUSTOM_DOMAIN`         | set in step 4                                                             |
+
+### 3. First deploy
+
+Merge to `main` (or run **Deploy** by hand). When it finishes, the job summary
+shows the endpoint, `https://<app>.azurewebsites.net/mcp`. Check it:
 
 ```bash
-cd /opt/icloud-mcp
-./deploy/update.sh          # pulls main, rebuilds, waits for health
-./deploy/update.sh some-branch
+curl https://<app>.azurewebsites.net/healthz
 ```
+
+### 4. Custom domain: `icloud.adam-young.co.uk`
+
+Get the two DNS values (the script prints them, then stops at the hostname step
+if DNS isn't live yet):
+
+```bash
+RESOURCE_GROUP=rg-icloud-mcp ./infra/custom-domain.sh icloud.adam-young.co.uk
+```
+
+In **Cloudflare → adam-young.co.uk → DNS**, add:
+
+| Type  | Name               | Content                                | Proxy status              |
+| ----- | ------------------ | -------------------------------------- | ------------------------- |
+| CNAME | `icloud`       | `<app>.azurewebsites.net`              | **DNS only** (grey cloud) |
+| TXT   | `asuid.icloud` | the app's `customDomainVerificationId` | n/a                       |
+
+Keep the CNAME **DNS only**. App Service's managed certificate is issued and
+renewed by validating that CNAME, which fails if Cloudflare proxies it.
+
+Once the records resolve (usually a minute on Cloudflare), run the script again.
+It adds the hostname, creates the free managed certificate and binds it. Then:
+
+```bash
+gh variable set CUSTOM_DOMAIN --repo adamayoung/icloud-mcp --body icloud.adam-young.co.uk
+gh workflow run deploy.yml --repo adamayoung/icloud-mcp
+```
+
+That redeploy adds the domain to `ALLOWED_HOSTS`; until then the server rejects
+`/mcp` requests sent to the custom domain with 403.
+
+The binding and certificate are deliberately not in Bicep: declaring them there
+makes every deploy briefly drop the certificate. Deploys leave them alone.
+
+## Connecting Claude
+
+- URL: `https://icloud.adam-young.co.uk/mcp`
+- Auth: HTTP Basic on every request, username = Apple ID, password = an
+  [app-specific password](https://support.apple.com/en-us/102654). See the README
+  for client setup.
 
 ## Day-to-day
 
+- **Logs**: portal → web app → **Log stream**, or
+  `az webapp log tail -g rg-icloud-mcp -n <app>`. Logs are JSON lines and never
+  contain credentials or Apple IDs.
+- **Restart**: `az webapp restart -g rg-icloud-mcp -n <app>`.
+- **Take it offline**: `az webapp stop -g rg-icloud-mcp -n <app>`.
+- **Revoke access**: delete the app-specific password at
+  [account.apple.com](https://account.apple.com).
+- **Changing `AZURE_APP_NAME` later** creates a new web app with a new identity, which needs
+  the Owner step again.
+- **Remove everything**: `az group delete -n rg-icloud-mcp`.
+
+## Running the container locally
+
 ```bash
-docker compose logs -f icloud-mcp       # logs
-docker compose ps                        # status / health
-docker compose restart icloud-mcp        # restart
-sudo tailscale serve status              # what Tailscale is exposing
-sudo ./deploy/expose.sh off              # take it offline instantly
+docker build -t icloud-mcp .
+docker run --rm --init -p 3000:3000 -e ALLOWED_APPLE_IDS=you@icloud.com icloud-mcp
+curl localhost:3000/healthz
 ```
-
-## Container hardening
-
-`compose.yaml` runs the container as the non-root `node` user with a read-only
-root filesystem, all Linux capabilities dropped, `no-new-privileges`, and
-memory/PID limits. Logs are capped at 3 × 10 MB. The server should never log
-credentials or the `Authorization` header.
 
 ## Troubleshooting
 
-- **`tailscale funnel` says Funnel isn't enabled**: follow the link it prints,
-  or add the `funnel` nodeAttr above.
-- **Cert errors on first request**: Tailscale fetches the cert on first use;
-  retry after a few seconds.
-- **Health check fails**: `docker compose logs icloud-mcp`. The container
-  expects the app to listen on `HOST`:`PORT` (127.0.0.1:3000) and answer
-  `GET /healthz` with 200.
-- **Port 3000 already in use**: set `PORT=3001` in `deploy/.env`, run
-  `./deploy/update.sh`, then `sudo PORT=3001 ./deploy/expose.sh <mode>`.
-- **421 / host not allowed**: the server checks the `Host` header against
-  `ALLOWED_HOSTS` in `deploy/.env`. If you renamed the machine, re-run
-  `sudo ./deploy/setup-vm.sh <mode>`.
+- **Deploy fails at `azure/login`**: the federated credential subject must be
+  exactly `repo:adamayoung/icloud-mcp:ref:refs/heads/main` (manual runs must be
+  from `main` too), and the three `AZURE_*_ID` variables must match the identity.
+- **App never becomes healthy, Log stream shows an image pull 401/403**: the web
+  app has no AcrPull on the registry. Run the Owner step in setup step 1 again.
+  If you set `AZURE_APP_NAME`, pass the same `appName` there too.
+- **403 on `/mcp`**: the Host isn't in `ALLOWED_HOSTS` (set `CUSTOM_DOMAIN` and
+  redeploy), or the Apple ID isn't in `ALLOWED_APPLE_IDS`.
+- **429**: too many failed logins from your IP; wait 15 minutes.
+- **Long requests cut off at about 4 minutes**: App Service's front end has a
+  230-second request timeout. The tools are normally far quicker than that.
