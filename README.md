@@ -61,6 +61,10 @@ is on. See [`.env.example`](.env.example).
 | `ALLOWED_APPLE_IDS`               | (empty)    | Comma-separated Apple IDs allowed to use the server; empty allows any          |
 | `AUTH_FAILURE_LIMIT`              | `10`       | Failed auth attempts per client IP per window before `429`                     |
 | `AUTH_FAILURE_WINDOW_SECONDS`     | `900`      | Length of that window                                                          |
+| `READ_CALLS_PER_MINUTE`           | `120`      | Read tool calls per Apple ID per minute                                        |
+| `READ_CALLS_PER_HOUR`             | `1500`     | Read tool calls per Apple ID per hour                                          |
+| `WRITE_CALLS_PER_MINUTE`          | `30`       | Write tool calls (previews and commits) per Apple ID per minute                |
+| `WRITE_CALLS_PER_HOUR`            | `300`      | Write tool calls per Apple ID per hour                                         |
 | `TRUST_PROXY`                     | `loopback` | Who may set `X-Forwarded-For`: `loopback`, or a hop count (`1` on App Service) |
 | `PUBLIC_URL`                      | (empty)    | Public origin, e.g. `https://mcp.example.com`. With the key, turns OAuth on    |
 | `OAUTH_TOKEN_KEY`                 | (empty)    | **Secret.** 32 random bytes, base64 (`openssl rand -base64 32`)                |
@@ -187,6 +191,20 @@ The server can't check an app-specific password itself; only iCloud can. So:
 - **Host check.** Set `ALLOWED_HOSTS` to the public hostname(s) to reject requests with any other
   `Host` header on `/mcp`. The App Service deploy sets this for you.
 - **Small bodies.** JSON bodies over 1 MB are refused, and only after auth succeeds.
+- **Tool call limits.** A safety net against an agent stuck in a loop: every tool call counts
+  against the Apple ID, with separate per-minute and per-hour budgets for reads and for writes
+  (tools not annotated `readOnlyHint: true`; a write's preview and commit both count). Over a
+  limit, the call isn't run and returns a tool error (`isError: true`) saying which limit and when
+  to try again. Counters are in memory, keyed by a hash of the Apple ID, and reset on restart.
+
+### Audit log
+
+Every committed write (or a commit that fails) logs one JSON line with `"msg":"audit"`: the tool,
+`outcome` (`done` or `failed`), the caller (`basic`, or `oauth` with the client's registered name
+and a short fingerprint of its client id) and `target`, a few labels of what was touched: folder
+and UID, a subject or event title, ids, which fields changed, how many recipients. Never bodies,
+notes, addresses, field values, tokens, passwords or the Apple ID. Previews aren't logged. On App
+Service these lines go to Log Analytics; see [docs/deploy.md](docs/deploy.md).
 
 ## Calendar tools
 

@@ -34,6 +34,9 @@ All in one resource group (`rg-icloud-mcp` by default; set `LOCATION` for the re
 | App Service plan (**Linux** B1) + web app                           | `infra/app.bicep` (each deploy)               | Paid. B1 is the cheapest tier with Always On and managed certificates |
 | Custom domain + managed certificate                                 | `infra/custom-domain.sh` (once, by you)       | Free                                                                  |
 | Key Vault + `oauth-token-key`, app identity (optional, for OAuth)   | `infra/oauth-setup.sh` (once, by you)         | Pennies: a few secret reads a day                                     |
+| Log Analytics workspace + diagnostic setting                        | `infra/app.bicep` (each deploy)               | First 5 GB/month free; 30-day retention; daily cap 0.15 GB            |
+| Application Insights + standard availability test on `/healthz`     | `infra/app.bicep` (each deploy)               | Billed per check: 3 regions every 15 minutes                          |
+| Action group + "server down" alert (when `ALERT_EMAIL` is set)      | `infra/app.bicep` (each deploy)               | Alert rule is a few pence a month; emails are free                    |
 
 Web app settings: HTTPS only, TLS 1.2+, HTTP/2, health check on `/healthz`,
 FTP and SCM basic-auth publishing off, `ALLOWED_HOSTS` set to the app's hostnames,
@@ -97,6 +100,7 @@ variables.
 | `AZURE_TENANT_ID`       | secret   | printed                                                                   |
 | `AZURE_SUBSCRIPTION_ID` | secret   | printed                                                                   |
 | `ALLOWED_APPLE_IDS`     | secret   | your Apple ID. Strongly recommended: the server refuses any other account |
+| `ALERT_EMAIL`           | secret   | where "server down" alerts go. Empty skips the alert                      |
 | `AZURE_RESOURCE_GROUP`  | variable | `rg-icloud-mcp`                                                           |
 | `AZURE_APP_NAME`        | variable | optional; default `icloud-mcp-<hash>`                                     |
 | `CUSTOM_DOMAIN`         | variable | set in step 4                                                             |
@@ -173,6 +177,23 @@ makes every deploy briefly drop the certificate. Deploys leave them alone.
 - **Logs**: portal → web app → **Log stream**, or
   `az webapp log tail -g rg-icloud-mcp -n <app>`. Logs are JSON lines and never
   contain credentials or Apple IDs.
+- **Audit log and history**: console output goes to the `<app>-logs` Log Analytics
+  workspace (30 days). Portal → the workspace → **Logs**, then for example:
+
+  ```kusto
+  AppServiceConsoleLogs
+  | where ResultDescription has '"msg":"audit"'
+  | extend e = parse_json(ResultDescription)
+  | project TimeGenerated, tool = e.tool, outcome = e.outcome, client = e.client.name, target = e.target
+  | order by TimeGenerated desc
+  ```
+
+  Rate-limited calls log `"msg":"tool call rate limited"`.
+
+- **Uptime**: Application Insights `<app>-insights` → **Availability** runs a GET on
+  `https://<domain>/healthz` from UK South, West Europe and East US every 15 minutes
+  (`availabilityTestFrequency` in `app.bicep`). When 2 or more regions fail, the
+  `<app>-down` alert emails `ALERT_EMAIL`, and again when it recovers.
 - **Restart**: `az webapp restart -g rg-icloud-mcp -n <app>`.
 - **Take it offline**: `az webapp stop -g rg-icloud-mcp -n <app>`.
 - **Revoke access**: delete the app-specific password at

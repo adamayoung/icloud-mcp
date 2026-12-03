@@ -272,6 +272,12 @@ export function registerCalendarWriteTools(
             await caldav.putObject(planned.url, planned.ics, { create: true });
             return { created: { id: planned.id, ...preview.event } };
           },
+          audit: (preview, result) => ({
+            calendarId: preview.calendar.id,
+            title: preview.event.title,
+            start: preview.event.start,
+            eventId: result === undefined ? undefined : planned?.id,
+          }),
         });
         return jsonResult(result);
       }),
@@ -388,6 +394,14 @@ export function registerCalendarWriteTools(
               updated: { id: eventId, recurrenceId: recurrenceId ?? null, ...preview.event },
             };
           },
+          // Which fields changed, never their values (notes can hold anything).
+          audit: (preview) => ({
+            eventId,
+            recurrenceId: recurrenceId ?? null,
+            title: preview.event.title,
+            fields: Object.keys(preview.changes).join(','),
+            notified: 'notifies' in preview ? (preview.notifies?.attendees.length ?? 0) : 0,
+          }),
         });
         return jsonResult(result);
       }),
@@ -454,6 +468,13 @@ export function registerCalendarWriteTools(
               },
             };
           },
+          audit: (preview) => ({
+            eventId: args.eventId,
+            recurrenceId: args.recurrenceId ?? null,
+            scope: preview.scope,
+            title: preview.event.title,
+            notified: 'notifies' in preview ? (preview.notifies?.attendees.length ?? 0) : 0,
+          }),
         });
         return jsonResult(result);
       }),
@@ -553,6 +574,13 @@ export function registerCalendarWriteTools(
               },
             };
           },
+          audit: (preview) => ({
+            eventId: args.eventId,
+            recurrenceId: args.recurrenceId ?? null,
+            scope: preview.scope,
+            title: preview.event.title,
+            response: preview.to,
+          }),
         });
         return jsonResult(result);
       }),

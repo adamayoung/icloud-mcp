@@ -22,6 +22,9 @@ const probeTools: ToolModule = {
     server.registerTool('whoami', { description: 'Echo the caller Apple ID' }, () =>
       jsonResult({ appleId: context.credentials.appleId }),
     );
+    server.registerTool('caller', { description: 'Echo who is calling, for audit' }, () =>
+      jsonResult({ client: context.client }),
+    );
     server.registerTool('reject', { description: 'Simulate iCloud rejecting the password' }, () => {
       context.reportAuthFailure();
       return { content: [{ type: 'text', text: 'rejected' }], isError: true };
@@ -496,6 +499,28 @@ describe('OAuth tokens', () => {
         .send(rpc('tools/call', { name: 'reject', arguments: {} }));
     }
     expect((await callWhoami(app, bearer)).status).toBe(200);
+  });
+
+  it('tells tools which OAuth client is calling, by fingerprint and name only', async () => {
+    const { app } = setup();
+    const { client, res } = await tokens(app);
+    const call = (authorization: string) =>
+      request(app)
+        .post('/mcp')
+        .set(MCP_HEADERS)
+        .set('Authorization', authorization)
+        .send(rpc('tools/call', { name: 'caller', arguments: {} }));
+
+    const bearer = await call(`Bearer ${res.body.access_token}`);
+    const seen = bearer.body.result.structuredContent.client as Record<string, string>;
+    expect(seen).toEqual({ auth: 'oauth', id: expect.any(String) as unknown, name: 'Claude' });
+    expect(seen.id).toHaveLength(22);
+    expect(client).not.toContain(seen.id);
+
+    const basic = `Basic ${Buffer.from(`${APPLE_ID}:${PASSWORD}`).toString('base64')}`;
+    expect((await call(basic)).body.result.structuredContent).toEqual({
+      client: { auth: 'basic' },
+    });
   });
 
   it('keeps Basic auth working alongside OAuth', async () => {

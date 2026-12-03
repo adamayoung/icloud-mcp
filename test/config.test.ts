@@ -11,6 +11,12 @@ describe('loadConfig', () => {
       allowedAppleIds: [],
       authFailureLimit: 10,
       authFailureWindowMs: 900_000,
+      callLimits: {
+        readsPerMinute: 120,
+        readsPerHour: 1500,
+        writesPerMinute: 30,
+        writesPerHour: 300,
+      },
       trustProxy: 'loopback',
     });
   });
@@ -26,6 +32,17 @@ describe('loadConfig', () => {
     expect(config.allowedHosts).toEqual(['vm.tail1234.ts.net', 'localhost']);
     expect(config.allowedAppleIds).toEqual(['me@icloud.com']);
     expect(config.authFailureWindowMs).toBe(60_000);
+  });
+
+  it('reads tool call limits and rejects zero', () => {
+    const config = loadConfig({ WRITE_CALLS_PER_MINUTE: '5', READ_CALLS_PER_HOUR: '50' });
+    expect(config.callLimits).toEqual({
+      readsPerMinute: 120,
+      readsPerHour: 50,
+      writesPerMinute: 5,
+      writesPerHour: 300,
+    });
+    expect(() => loadConfig({ WRITE_CALLS_PER_HOUR: '0' })).toThrow(/WRITE_CALLS_PER_HOUR/);
   });
 
   it('parses TRUST_PROXY as loopback or a hop count', () => {

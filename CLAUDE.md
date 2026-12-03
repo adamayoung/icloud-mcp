@@ -41,6 +41,10 @@ every PR. Run `npm run check` locally before pushing anyway, and say in the PR t
      EXPUNGE is `moveMessage`'s fallback for iCloud's missing MOVE: `UID EXPUNGE` of one UID,
      only after `COPYUID` confirmed the copy, and only with UIDPLUS. Mail writes use
      `ImapWriteSession` and `withWritableMailbox`; `test/mail/writes.test.ts` guards the source.
+   - `confirmWrite` takes an `audit(preview, result)` function and logs one `"msg":"audit"`
+     line per commit (`src/audit/audit.ts`): tool, outcome, OAuth client name/fingerprint and flat
+     target labels (ids, folder, subject or title, changed field names, counts). Never bodies,
+     notes, addresses, field values, tokens or the Apple ID.
    - Approved writes: mail read/unread, flag, move, archive, move to Trash, drafts (compose,
      reply, delete draft); calendar create/update/delete own events and RSVP (subscribed
      and read-only calendars stay read-only; other people's invitations can only be answered,
@@ -63,7 +67,9 @@ every PR. Run `npm run check` locally before pushing anyway, and say in the PR t
    - OAuth stays stateless too: client ids, codes and tokens are AES-256-GCM envelopes
      (`TokenSealer`) holding the credentials, sealed with `OAUTH_TOKEN_KEY`. Don't add a token
      store, database or anything that persists credentials. The only server memory is used-token
-     ids (`UsedTokens`). Never log codes, tokens or the key; the key comes from Key Vault in prod.
+     ids (`UsedTokens`) and the per-account tool call counters (`ToolCallLimiter`, keyed by a hash
+     of the Apple ID, applied to every tool in `createMcpServer`). Never log codes, tokens or
+     the key; the key comes from Key Vault in prod.
    - Credentials reach tools only as `context.credentials` (`AppleCredentials`, which redacts
      itself in JSON, inspect and string interpolation). Read `.appPassword` only at the point you
      hand it to IMAP/CalDAV.
@@ -108,8 +114,12 @@ src/oauth/                   OAuth 2.1 server for Claude.ai/Desktop/mobile, on w
                              OAUTH_TOKEN_KEY are set: sealer.ts (AES-GCM tokens), provider.ts
                              (SDK OAuthServerProvider), router.ts (SDK mcpAuthRouter + POST
                              /login), loginPage.ts, verify.ts (IMAP login check), replay.ts
-src/mcp/context.ts           ToolContext { credentials, logger, reportAuthFailure, confirmations }
-src/mcp/server.ts            createMcpServer(context, modules) + SERVER_INSTRUCTIONS
+src/mcp/context.ts           ToolContext { credentials, logger, reportAuthFailure, confirmations,
+                             client }
+src/mcp/server.ts            createMcpServer(context, modules, { limiter }) + SERVER_INSTRUCTIONS;
+                             wraps registerTool so every call counts against ToolCallLimiter
+src/auth/callLimiter.ts      ToolCallLimiter: per-Apple-ID read/write call limits (env: *_CALLS_*)
+src/audit/audit.ts           audit log line for committed writes
 src/tools/index.ts           defaultToolModules: the list of ToolModules the server exposes
 src/tools/types.ts           ToolModule { name, register(server, context) }
 src/tools/result.ts          jsonResult(data) / errorResult(message)
@@ -133,7 +143,8 @@ test/                        mirrors src; test/mail/fakeSession.ts, test/calenda
                              test/contacts/fakeICloud.ts are the fakes for IMAP, CalDAV, CardDAV
 scripts/smoke.ts             manual smoke test against real iCloud (not part of `check`)
 Dockerfile                   production image (node:22-alpine, non-root)
-infra/                       Bicep for Azure App Service (app.bicep) + one-time setup scripts
+infra/                       Bicep for Azure App Service (app.bicep, incl. Log Analytics, App
+                             Insights availability test, email alert) + one-time setup scripts
                              (oauth-setup.sh: Key Vault token key + app identity)
 .github/workflows/deploy.yml pushes ghcr.io image, deploys to App Service after CI on main (OIDC)
 ```

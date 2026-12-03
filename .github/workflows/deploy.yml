@@ -69,6 +69,9 @@ jobs:
         env:
           APP_NAME: ${{ vars.AZURE_APP_NAME }}
           ALLOWED_APPLE_IDS: ${{ secrets.ALLOWED_APPLE_IDS }}
+          # Where uptime alerts go. A secret so the address stays out of the public repo; empty
+          # skips the alert (the availability test still runs).
+          ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}
           CUSTOM_DOMAIN: ${{ vars.CUSTOM_DOMAIN }}
           # Names from infra/oauth-setup.sh; both empty leaves OAuth off. Not secrets: the key
           # itself stays in Key Vault and the app setting only references it.
@@ -84,6 +87,7 @@ jobs:
             "keyVaultName=$KEY_VAULT_NAME"
             "appIdentityName=$APP_IDENTITY_NAME"
             "oauthRedirectUris=$OAUTH_REDIRECT_URIS"
+            "alertEmail=$ALERT_EMAIL"
           )
           if [ -n "$APP_NAME" ]; then params+=("appName=$APP_NAME"); fi
           out=$(az deployment group create \
@@ -95,6 +99,9 @@ jobs:
           echo "host=$(jq -r .defaultHostName.value <<<"$out")" >> "$GITHUB_OUTPUT"
           echo "url=$(jq -r .mcpUrl.value <<<"$out")" >> "$GITHUB_OUTPUT"
           echo "MCP endpoint: $(jq -r .mcpUrl.value <<<"$out")" >> "$GITHUB_STEP_SUMMARY"
+          if [ -z "$ALERT_EMAIL" ]; then
+            echo "::warning::ALERT_EMAIL secret is not set, so no uptime alert email is configured."
+          fi
 
       - name: Wait for the new container
         env:

@@ -18,6 +18,12 @@ const EnvSchema = z.object({
   ALLOWED_APPLE_IDS: csv,
   AUTH_FAILURE_LIMIT: z.coerce.number().int().min(1).default(10),
   AUTH_FAILURE_WINDOW_SECONDS: z.coerce.number().int().min(1).default(900),
+  // Per-account tool call limits: a safety net against a runaway agent, not a quota. A write
+  // tool's preview and commit are both calls, so 30 a minute is about 15 changes.
+  READ_CALLS_PER_MINUTE: z.coerce.number().int().min(1).default(120),
+  READ_CALLS_PER_HOUR: z.coerce.number().int().min(1).default(1500),
+  WRITE_CALLS_PER_MINUTE: z.coerce.number().int().min(1).default(30),
+  WRITE_CALLS_PER_HOUR: z.coerce.number().int().min(1).default(300),
   // Express `trust proxy`: 'loopback' (a proxy on this machine) or a hop count (e.g. 1 behind
   // Azure App Service's front end). Decides whether X-Forwarded-For sets the client IP.
   TRUST_PROXY: z
@@ -62,6 +68,13 @@ export interface Config {
   readonly allowedAppleIds: readonly string[];
   readonly authFailureLimit: number;
   readonly authFailureWindowMs: number;
+  /** Per-account tool call limits, per minute and per hour. */
+  readonly callLimits: {
+    readonly readsPerMinute: number;
+    readonly readsPerHour: number;
+    readonly writesPerMinute: number;
+    readonly writesPerHour: number;
+  };
   /** Express `trust proxy` setting: 'loopback' or the number of trusted proxy hops. */
   readonly trustProxy: 'loopback' | number;
   /** OAuth authorization server settings, or undefined when OAuth is off. */
@@ -87,6 +100,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     allowedAppleIds: e.ALLOWED_APPLE_IDS.map((id) => id.toLowerCase()),
     authFailureLimit: e.AUTH_FAILURE_LIMIT,
     authFailureWindowMs: e.AUTH_FAILURE_WINDOW_SECONDS * 1000,
+    callLimits: {
+      readsPerMinute: e.READ_CALLS_PER_MINUTE,
+      readsPerHour: e.READ_CALLS_PER_HOUR,
+      writesPerMinute: e.WRITE_CALLS_PER_MINUTE,
+      writesPerHour: e.WRITE_CALLS_PER_HOUR,
+    },
     trustProxy: e.TRUST_PROXY,
     oauth: oauthConfig(e),
   };

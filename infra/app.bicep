@@ -44,6 +44,26 @@ param appIdentityName string = ''
 @description('Extra exact https redirect URIs OAuth clients may register, comma-separated (Claude and loopback are built in). E.g. another assistant\'s OAuth callback.')
 param oauthRedirectUris string = ''
 
+@description('Email address for uptime alerts. Empty skips the alert (the availability test still runs). Passed from a repo secret so it stays out of the public repo.')
+@secure() // keeps the address out of the deployment history
+param alertEmail string = ''
+
+@description('Seconds between availability checks from each location (300, 600 or 900). Each check is billed, so the default is every 15 minutes.')
+@allowed([
+  300
+  600
+  900
+])
+param availabilityTestFrequency int = 900
+
+@description('Days to keep App Service logs (including the audit log) in Log Analytics. 31 or fewer is included at no extra retention cost.')
+@minValue(30)
+@maxValue(730)
+param logRetentionDays int = 30
+
+@description('Daily Log Analytics ingestion cap in GB, so a log storm cannot run up a bill. The first 5 GB a month are free.')
+param logDailyCapGb string = '0.15'
+
 // OAuth lets Claude.ai, Desktop and mobile connect. Its only secret, the token
 // encryption key, stays in Key Vault: the app setting is just a reference to it.
 var oauthEnabled = !empty(keyVaultName) && !empty(appIdentityName)
@@ -119,6 +139,12 @@ var baseSettings = {
   ALLOWED_APPLE_IDS: allowedAppleIds
   AUTH_FAILURE_LIMIT: '10'
   AUTH_FAILURE_WINDOW_SECONDS: '900'
+  // Per-Apple-ID tool call limits (a runaway-agent safety net). These are the code's defaults,
+  // listed here so they're easy to find and change.
+  READ_CALLS_PER_MINUTE: '120'
+  READ_CALLS_PER_HOUR: '1500'
+  WRITE_CALLS_PER_MINUTE: '30'
+  WRITE_CALLS_PER_HOUR: '300'
 }
 
 var oauthSettings = {
@@ -145,9 +171,144 @@ resource scmPolicy 'Microsoft.Web/sites/basicPublishingCredentialsPolicies@2024-
   }
 }
 
+// Monitoring. App Service console output (the JSON request and audit log lines) goes to a Log
+// Analytics workspace. Application Insights runs an availability test against /healthz on the
+// public host and, when alertEmail is set, emails it when the server stops answering.
+resource logs 'Microsoft.OperationalInsights/workspaces@2023-09-01' = {
+  name: '${appName}-logs'
+  location: location
+  properties: {
+    sku: {
+      name: 'PerGB2018'
+    }
+    retentionInDays: logRetentionDays
+    workspaceCapping: {
+      dailyQuotaGb: json(logDailyCapGb)
+    }
+  }
+}
+
+resource appLogs 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' = {
+  name: 'logs-to-workspace'
+  scope: app
+  properties: {
+    workspaceId: logs.id
+    logs: [
+      {
+        category: 'AppServiceConsoleLogs' // stdout: request log and audit lines
+        enabled: true
+      }
+      {
+        category: 'AppServicePlatformLogs' // container starts, image pulls, health check restarts
+        enabled: true
+      }
+    ]
+  }
+}
+
+resource insights 'Microsoft.Insights/components@2020-02-02' = {
+  name: '${appName}-insights'
+  location: location
+  kind: 'web'
+  properties: {
+    Application_Type: 'web'
+    WorkspaceResourceId: logs.id
+    // Only the availability test writes here; the app itself sends no telemetry.
+    DisableIpMasking: false
+    IngestionMode: 'LogAnalytics'
+  }
+}
+
+var healthUrl = 'https://${publicHost}/healthz'
+// Three regions, so one region's network blip doesn't page anyone; the alert needs two to fail.
+var testLocations = [
+  'emea-gb-db3-azr' // UK South
+  'emea-nl-ams-azr' // West Europe
+  'us-va-ash-azr' // East US
+]
+
+resource uptime 'Microsoft.Insights/webtests@2022-06-15' = {
+  name: '${appName}-uptime'
+  location: location
+  kind: 'standard'
+  tags: {
+    'hidden-link:${insights.id}': 'Resource'
+  }
+  properties: {
+    SyntheticMonitorId: '${appName}-uptime'
+    Name: 'MCP server health'
+    Kind: 'standard'
+    Enabled: true
+    Frequency: availabilityTestFrequency
+    Timeout: 30
+    RetryEnabled: true
+    Locations: [for id in testLocations: { Id: id }]
+    Request: {
+      RequestUrl: healthUrl
+      HttpVerb: 'GET'
+      ParseDependentRequests: false
+    }
+    ValidationRules: {
+      ExpectedHttpStatusCode: 200
+      SSLCheck: true
+      SSLCertRemainingLifetimeCheck: 7
+      ContentValidation: {
+        ContentMatch: '"status":"ok"'
+        IgnoreCase: false
+        PassIfTextFound: true
+      }
+    }
+  }
+}
+
+resource alertGroup 'Microsoft.Insights/actionGroups@2023-01-01' = if (!empty(alertEmail)) {
+  name: '${appName}-alerts'
+  location: 'global'
+  properties: {
+    groupShortName: 'icloudmcp'
+    enabled: true
+    emailReceivers: [
+      {
+        name: 'owner'
+        emailAddress: alertEmail
+        useCommonAlertSchema: true
+      }
+    ]
+  }
+}
+
+resource downAlert 'Microsoft.Insights/metricAlerts@2018-03-01' = if (!empty(alertEmail)) {
+  name: '${appName}-down'
+  location: 'global'
+  properties: {
+    description: 'The MCP server health check failed from 2 or more regions.'
+    severity: 1
+    enabled: true
+    scopes: [
+      uptime.id
+      insights.id
+    ]
+    evaluationFrequency: 'PT5M'
+    windowSize: 'PT15M'
+    criteria: {
+      'odata.type': 'Microsoft.Azure.Monitor.WebtestLocationAvailabilityCriteria'
+      webTestId: uptime.id
+      componentId: insights.id
+      failedLocationCount: 2
+    }
+    autoMitigate: true
+    actions: [
+      {
+        actionGroupId: alertGroup.id
+      }
+    ]
+  }
+}
+
 output appName string = app.name
 output defaultHostName string = app.properties.defaultHostName
 // Value for the asuid.<subdomain> TXT record that proves you own the custom domain.
 output customDomainVerificationId string = app.properties.customDomainVerificationId
 output mcpUrl string = 'https://${publicHost}/mcp'
 output oauthEnabled bool = oauthEnabled
+output logWorkspaceName string = logs.name
