@@ -41,6 +41,9 @@ param keyVaultName string = ''
 @description('User-assigned identity the app reads that Key Vault with, created by infra/oauth-setup.sh.')
 param appIdentityName string = ''
 
+@description('Extra exact https redirect URIs OAuth clients may register, comma-separated (Claude and loopback are built in). E.g. another assistant\'s OAuth callback.')
+param oauthRedirectUris string = ''
+
 // OAuth lets Claude.ai, Desktop and mobile connect. Its only secret, the token
 // encryption key, stays in Key Vault: the app setting is just a reference to it.
 var oauthEnabled = !empty(keyVaultName) && !empty(appIdentityName)
@@ -122,6 +125,7 @@ var oauthSettings = {
   // The issuer and MCP URL Claude sees, so the custom domain when there is one.
   PUBLIC_URL: 'https://${publicHost}'
   OAUTH_TOKEN_KEY: '@Microsoft.KeyVault(VaultName=${keyVaultName};SecretName=oauth-token-key)'
+  OAUTH_REDIRECT_URIS: oauthRedirectUris
 }
 
 // Turn off basic-auth publishing (FTP and Kudu/SCM passwords).

@@ -74,6 +74,8 @@ jobs:
           # itself stays in Key Vault and the app setting only references it.
           KEY_VAULT_NAME: ${{ vars.KEY_VAULT_NAME }}
           APP_IDENTITY_NAME: ${{ vars.APP_IDENTITY_NAME }}
+          # Optional extra OAuth redirect URIs (comma-separated), for clients other than Claude.
+          OAUTH_REDIRECT_URIS: ${{ vars.OAUTH_REDIRECT_URIS }}
         run: |
           params=(
             "image=$IMAGE"
@@ -81,6 +83,7 @@ jobs:
             "customDomain=$CUSTOM_DOMAIN"
             "keyVaultName=$KEY_VAULT_NAME"
             "appIdentityName=$APP_IDENTITY_NAME"
+            "oauthRedirectUris=$OAUTH_REDIRECT_URIS"
           )
           if [ -n "$APP_NAME" ]; then params+=("appName=$APP_NAME"); fi
           out=$(az deployment group create \
