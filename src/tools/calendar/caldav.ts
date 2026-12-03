@@ -210,7 +210,9 @@ function escapeXml(value: string): string {
 }
 
 /**
- * A minimal, read-only CalDAV client for iCloud. Only PROPFIND and REPORT are ever sent.
+ * A minimal CalDAV client for iCloud. Reads send only PROPFIND and REPORT. The two write methods
+ * (`putObject`, `deleteObject`) send PUT or DELETE on one event resource inside the user's own
+ * calendar home, always conditional on its ETag, and are called only from a confirmed write.
  *
  * Credentials go only to `*.icloud.com` over HTTPS; redirects are followed by hand so that holds
  * for every hop.
@@ -403,12 +405,68 @@ export class CalDavClient {
     return { url: result.url, responses: parseMultistatus(result.body) };
   }
 
+  /**
+   * Write one event resource: create it (`If-None-Match: *`, so an existing one is never
+   * overwritten) or replace the version the preview read (`If-Match`). Only called from a
+   * confirmed write, and only for `<home>/<calendar>/<resource>`.
+   */
+  async putObject(
+    objectUrl: string,
+    ics: string,
+    precondition: { create: true } | { etag: string },
+  ): Promise<{ etag: string | null }> {
+    await this.#assertOwnResource(objectUrl);
+    const result = await this.#request('PUT', objectUrl, {
+      headers: {
+        'Content-Type': 'text/calendar; charset=utf-8',
+        ...('create' in precondition
+          ? { 'If-None-Match': '*' }
+          : { 'If-Match': precondition.etag }),
+      },
+      body: ics,
+      ok: [200, 201, 204],
+    });
+    return { etag: result.etag };
+  }
+
+  /** Delete one event resource, only if it is still the version the preview read. */
+  async deleteObject(objectUrl: string, etag: string): Promise<void> {
+    await this.#assertOwnResource(objectUrl);
+    await this.#request('DELETE', objectUrl, { headers: { 'If-Match': etag }, ok: [200, 204] });
+  }
+
+  /** Writes only ever touch a single resource directly inside one of the user's calendars. */
+  async #assertOwnResource(objectUrl: string): Promise<void> {
+    const home = await this.calendarHome();
+    const rest = objectUrl.startsWith(home) ? objectUrl.slice(home.length) : null;
+    if (rest === null || !/^[^/?#]+\/[^/?#]+$/.test(rest) || /(^|\/)\.\.?(\/|$)/.test(rest)) {
+      throw new CalDavError('Refusing to write outside your own calendars');
+    }
+  }
+
   async #send(
     method: 'PROPFIND' | 'REPORT',
     url: string,
     body: string,
     depth: 0 | 1,
   ): Promise<{ url: string; body: string }> {
+    const result = await this.#request(method, url, {
+      headers: {
+        Depth: String(depth),
+        'Content-Type': 'application/xml; charset=utf-8',
+        Accept: 'application/xml, text/xml',
+      },
+      body,
+      ok: [200, 207],
+    });
+    return { url: result.url, body: result.body };
+  }
+
+  async #request(
+    method: 'PROPFIND' | 'REPORT' | 'PUT' | 'DELETE',
+    url: string,
+    options: { headers: Record<string, string>; body?: string; ok: number[] },
+  ): Promise<{ url: string; body: string; etag: string | null }> {
     let target = url;
     for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
       assertICloudUrl(target);
@@ -420,12 +478,10 @@ export class CalDavClient {
           signal: AbortSignal.timeout(this.#timeoutMs),
           headers: {
             Authorization: this.#authorization(),
-            Depth: String(depth),
-            'Content-Type': 'application/xml; charset=utf-8',
-            Accept: 'application/xml, text/xml',
             'User-Agent': `${SERVER_NAME}/${SERVER_VERSION}`,
+            ...options.headers,
           },
-          body,
+          body: options.body,
         });
       } catch (error) {
         const reason =
@@ -448,11 +504,23 @@ export class CalDavClient {
         await response.body?.cancel();
         throw new CalDavError('Not found in iCloud Calendar', 404);
       }
-      if (response.status !== 207 && response.status !== 200) {
+      if (response.status === 412) {
+        await response.body?.cancel();
+        throw new CalDavError(
+          'The event changed in iCloud since the preview, so nothing was written. Call the tool ' +
+            'again without confirmToken for a new preview.',
+          412,
+        );
+      }
+      if (!options.ok.includes(response.status)) {
         await response.body?.cancel();
         throw new CalDavError(`iCloud Calendar returned HTTP ${response.status}`, response.status);
       }
-      return { url: target, body: await response.text() };
+      return {
+        url: target,
+        body: await response.text(),
+        etag: response.headers.get('etag'),
+      };
     }
     throw new CalDavError('Too many redirects from iCloud Calendar');
   }

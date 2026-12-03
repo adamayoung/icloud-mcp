@@ -190,8 +190,10 @@ The server can't check an app-specific password itself; only iCloud can. So:
 
 ## Calendar tools
 
-Read-only, over CalDAV at `caldav.icloud.com`. The calendar home is discovered on each call through
-the principal, so nothing about the account is cached between requests.
+Over CalDAV at `caldav.icloud.com`. The calendar home is discovered on each call through the
+principal, so nothing about the account is cached between requests. The read tools send only
+`PROPFIND` and `REPORT`; the [write tools](#calendar-write-tools) change one event at a time, only
+after a confirmed preview.
 
 | Tool                       | What it returns                                                                                                |
 | -------------------------- | -------------------------------------------------------------------------------------------------------------- |
@@ -244,6 +246,39 @@ the principal, so nothing about the account is cached between requests.
   so it finds moved or renamed occurrences of a series too.
 - **Credentials only go to `*.icloud.com` over HTTPS.** Redirects are followed by hand and each hop
   is checked, and a CalDAV `401` counts towards the failed-auth rate limit.
+
+### Calendar write tools
+
+Each works in two calls, as described in [Write tools](#write-tools-preview-then-commit): the first
+returns a preview and changes nothing, the second (with the `confirmToken`) writes.
+
+| Tool                             | What it does                                                                                                                                     |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `calendar_create_event`          | New event in one of your calendars: title, start/end (a date-only start makes it all-day), zone, location, notes, busy/free, alerts, repeat rule |
+| `calendar_update_event`          | Change only the fields passed (null clears location, notes or repeat rule), on the whole series or one occurrence (`recurrenceId`)               |
+| `calendar_delete_event`          | Delete an event or series, or one occurrence (`recurrenceId`, added as an `EXDATE`)                                                              |
+| `calendar_respond_to_invitation` | Accept, decline or reply maybe (`tentative`) to an invitation, for the series or one occurrence; iCloud tells the organizer                      |
+
+- **Only your own calendars.** Subscribed calendars and calendars shared with you read-only are
+  refused, and so is anything outside your calendar home. Other people's invitations can only be
+  answered with `calendar_respond_to_invitation`, never edited or deleted.
+- **Nobody is invited.** New events have no attendees, so creating one emails nobody. If you
+  organized an event that has attendees, iCloud emails them when you update or delete it; the
+  preview lists them under `notifies`.
+- **Conditional writes.** Updates, deletes and replies are a `PUT` or `DELETE` with `If-Match` on
+  the ETag the preview read (shown as `version`), and new events use `If-None-Match: *`. If the
+  event changed in between, you get a fresh preview (or an error, if iCloud catches it at write
+  time) and nothing is written.
+- **Times.** Times without an offset are read in `timeZone`, which defaults to the event's own zone,
+  then the calendar's, then UTC. Timed events are written with `TZID` and a `VTIMEZONE` built from
+  the server's time zone data (a yearly `RRULE` where the zone has one, as Apple writes them), so
+  repeating events keep their local time across DST changes. A new event without `end` lasts an
+  hour (all-day: one day); an update without `end` keeps the event's length.
+- **Series.** Moving a whole series moves its cancelled occurrences and the occurrences that were
+  only edited (not moved) with it. Changing one occurrence adds an override (`RECURRENCE-ID`)
+  copied from the series. Removing the repeat rule drops the series' exceptions too.
+- **Alerts** (`alarmMinutesBefore`) replace the event's existing alerts. Repeat rules are iCalendar
+  `RRULE`s, daily or slower.
 
 ## Contacts tools
 

@@ -69,17 +69,26 @@ const objects = {
 };
 
 describe('calendar tools', () => {
-  it('registers five read-only tools', async () => {
+  it('registers five read-only tools and four write tools', async () => {
     const { client } = await connect();
     const { tools } = await client.listTools();
-    expect(tools.map((t) => t.name).sort()).toEqual([
+    const reads = [
       'calendar_find_free_slots',
       'calendar_get_event',
       'calendar_list_calendars',
       'calendar_list_events',
       'calendar_search_events',
-    ]);
-    for (const tool of tools) {
+    ];
+    expect(tools.map((t) => t.name).sort()).toEqual(
+      [
+        ...reads,
+        'calendar_create_event',
+        'calendar_delete_event',
+        'calendar_respond_to_invitation',
+        'calendar_update_event',
+      ].sort(),
+    );
+    for (const tool of tools.filter((t) => reads.includes(t.name))) {
       expect(tool.annotations).toMatchObject({ readOnlyHint: true, destructiveHint: false });
     }
   });
