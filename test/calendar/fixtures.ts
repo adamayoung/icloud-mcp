@@ -136,3 +136,36 @@ DTSTART;VALUE=DATE:20261202
 DTEND;VALUE=DATE:20261203
 SUMMARY:Day off
 END:VEVENT`);
+
+/**
+ * A Google-style subscription feed: one VCALENDAR holding a weekly stand-up (with one moved
+ * occurrence) and a one-off meeting.
+ */
+export const googleFeed = wrap(
+  'X-WR-CALNAME:Work',
+  'X-WR-TIMEZONE:Europe/London',
+  `BEGIN:VEVENT
+UID:standup@google.com
+DTSTAMP:20261201T000000Z
+DTSTART;TZID=Europe/London:20261130T093000
+DTEND;TZID=Europe/London:20261130T094500
+RRULE:FREQ=WEEKLY;BYDAY=MO,WE
+SUMMARY:Stand-up
+END:VEVENT`,
+  `BEGIN:VEVENT
+UID:standup@google.com
+DTSTAMP:20261201T000000Z
+RECURRENCE-ID;TZID=Europe/London:20261202T093000
+DTSTART;TZID=Europe/London:20261202T110000
+DTEND;TZID=Europe/London:20261202T111500
+SUMMARY:Stand-up (moved)
+END:VEVENT`,
+  `BEGIN:VEVENT
+UID:planning@google.com
+DTSTAMP:20261201T000000Z
+DTSTART:20261203T140000Z
+DTEND:20261203T150000Z
+SUMMARY:Sprint planning
+LOCATION:Zoom
+END:VEVENT`,
+);

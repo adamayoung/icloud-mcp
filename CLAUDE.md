@@ -49,6 +49,11 @@ every PR. Run `npm run check` locally before pushing anyway, and say in the PR t
    CalDAV redirects are followed by hand (`redirect: 'manual'`) and every hop is checked against
    `ICLOUD_HOST` in `src/tools/calendar/caldav.ts`. Never use `fetch`'s automatic redirects
    with credentials, and never let a caller-supplied URL or id choose the host.
+   - The one uncredentialed outbound fetch is a subscribed calendar's feed (`src/tools/calendar/
+feed.ts`): its URL comes from iCloud, never from the caller. It sends no credentials, is
+     HTTPS only, refuses non-public addresses at connect time on every hop, and is bounded in
+     size and time. The feed URL holds a secret token: keep it in `FeedUrl` and out of results,
+     errors and logs.
 4. **Report iCloud auth rejections.** When iCloud rejects the credentials (IMAP
    `authenticationFailed`, CalDAV 401), call `context.reportAuthFailure()`. It feeds the per-IP
    failed-auth rate limiter, which is the only brute-force protection the server has (OAuth

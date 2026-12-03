@@ -184,7 +184,12 @@ export async function diagnoseCalDav(
           steps,
           'list calendars',
           async () => (await client.listCalendars()).filter(holdsEvents),
-          (c) => `${c.length} calendars`,
+          (c) => {
+            const subscribed = c.filter((cal) => cal.subscription !== null);
+            if (subscribed.length === 0) return `${c.length} calendars`;
+            const withFeed = subscribed.filter((cal) => cal.subscription?.feed).length;
+            return `${c.length} calendars (${subscribed.length} subscribed, ${withFeed} with a feed address)`;
+          },
           describeDavError,
         );
   return {

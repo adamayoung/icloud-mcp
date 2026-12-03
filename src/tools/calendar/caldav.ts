@@ -1,6 +1,7 @@
 import { XMLParser } from 'fast-xml-parser';
 import type { AppleCredentials } from '../../auth/credentials.js';
 import { SERVER_NAME, SERVER_VERSION } from '../../version.js';
+import { FeedUrl } from './feed.js';
 import { toCalDavUtc } from './time.js';
 
 export const ICLOUD_CALDAV_URL = 'https://caldav.icloud.com/';
@@ -41,6 +42,11 @@ export interface CalendarCollection {
   components: string[];
   /** Whether the user can only read it (shared or subscribed calendars). */
   readOnly: boolean;
+  /**
+   * A subscribed (webcal) calendar: iCloud keeps only a link to an iCalendar feed, not events,
+   * so its events come from fetching the feed. Null for a normal calendar.
+   */
+  subscription: { feed: FeedUrl | null } | null;
   /** RFC 6578 sync token: changes whenever anything in the collection changes. */
   syncToken: string | null;
 }
@@ -165,7 +171,11 @@ function normaliseColor(value: string | null): string | null {
 
 function toCollection(url: string, props: XmlNode): CalendarCollection | null {
   const resourceType = asNode(props.resourcetype);
-  if (!resourceType || !('calendar' in resourceType)) return null;
+  if (!resourceType) return null;
+  // CalendarServer marks a subscription as {http://calendarserver.org/ns/}subscribed, with the
+  // feed URL in {http://calendarserver.org/ns/}source.
+  const subscribed = 'subscribed' in resourceType;
+  if (!subscribed && !('calendar' in resourceType)) return null;
 
   const components = asArray(asNode(props['supported-calendar-component-set'])?.comp)
     .map((c) => asNode(c)?.['@_name'])
@@ -184,9 +194,15 @@ function toCollection(url: string, props: XmlNode): CalendarCollection | null {
     color: normaliseColor(text(props['calendar-color'])),
     timeZone: timeZoneFromVtimezone(text(props['calendar-timezone'])),
     components,
-    readOnly: privileges.length > 0 && !canWrite,
-    syncToken: text(props['sync-token']),
+    readOnly: subscribed || (privileges.length > 0 && !canWrite),
+    subscription: subscribed ? { feed: subscriptionFeed(props.source) } : null,
+    syncToken: subscribed ? null : text(props['sync-token']),
   };
+}
+
+function subscriptionFeed(source: unknown): FeedUrl | null {
+  const href = firstHref(source) ?? text(source);
+  return href && href.trim() !== '' ? new FeedUrl(href.trim()) : null;
 }
 
 function escapeXml(value: string): string {
@@ -271,7 +287,7 @@ export class CalDavClient {
     const result = await this.#propfind(
       home,
       1,
-      `<d:propfind ${NS} xmlns:a="http://apple.com/ns/ical/">
+      `<d:propfind ${NS} xmlns:a="http://apple.com/ns/ical/" xmlns:cs="http://calendarserver.org/ns/">
   <d:prop>
     <d:resourcetype/>
     <d:displayname/>
@@ -281,6 +297,7 @@ export class CalDavClient {
     <c:supported-calendar-component-set/>
     <a:calendar-color/>
     <d:sync-token/>
+    <cs:source/>
   </d:prop>
 </d:propfind>`,
     );

@@ -4,7 +4,15 @@ import type { ToolContext } from '../../mcp/context.js';
 import { errorResult, jsonResult } from '../result.js';
 import type { ToolModule } from '../types.js';
 import { CalDavClient, CalDavError, type CalendarCollection, type FetchFn } from './caldav.js';
-import { expandEvents, findEvent, type ExpandedEvent, type ExpandOptions } from './events.js';
+import {
+  expandEvents,
+  expandFeed,
+  findEvent,
+  findFeedEvent,
+  type ExpandedEvent,
+  type ExpandOptions,
+} from './events.js';
+import { createFeedFetcher, FeedError, type FeedFetcher } from './feed.js';
 import { findFreeSlots, minutesBetween, parseClockTime } from './freeSlots.js';
 import { formatInstant, isValidTimeZone, parseInstant } from './time.js';
 
@@ -28,6 +36,8 @@ export interface CalendarToolsOptions {
   fetch?: FetchFn;
   /** Defaults to `https://caldav.icloud.com/`. */
   baseUrl?: string;
+  /** Fetches subscribed calendars' feeds. Injected for tests; defaults to `createFeedFetcher()`. */
+  fetchFeed?: FeedFetcher;
 }
 
 const SEGMENT = /^[^/\\]{1,255}$/;
@@ -68,7 +78,28 @@ function calendarJson(c: CalendarCollection) {
     color: c.color,
     timeZone: c.timeZone,
     readOnly: c.readOnly,
+    subscribed: c.subscription !== null,
   };
+}
+
+/** A calendar whose events couldn't be read this time, e.g. a subscription feed that failed. */
+export interface UnavailableCalendar {
+  calendarId: string;
+  name: string | null;
+  reason: string;
+}
+
+/** Events plus the calendars that were skipped. */
+export interface CollectedEvents {
+  events: ExpandedEvent[];
+  unavailable: UnavailableCalendar[];
+}
+
+/** The feed of a subscribed calendar, or a FeedError saying why it can't be read. */
+async function readFeed(fetchFeed: FeedFetcher, calendar: CalendarCollection): Promise<string> {
+  const feed = calendar.subscription?.feed;
+  if (!feed) throw new FeedError('iCloud did not return the subscribed calendar’s feed address');
+  return fetchFeed(feed);
 }
 
 async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>) {
@@ -137,11 +168,12 @@ function parseRange(
  */
 async function collectEvents(
   caldav: CalDavClient,
+  fetchFeed: FeedFetcher,
   calendarIds: string[] | undefined,
   start: number,
   end: number,
   options: ExpandOptions,
-): Promise<ExpandedEvent[] | string> {
+): Promise<CollectedEvents | string> {
   const all = (await caldav.listCalendars()).filter(holdsEvents);
   const byId = new Map(all.map((c) => [calendarIdOf(c.url), c]));
   let selected = all;
@@ -151,8 +183,20 @@ async function collectEvents(
     selected = all.filter((c) => calendarIds.includes(calendarIdOf(c.url)));
   }
 
+  const unavailable: UnavailableCalendar[] = [];
   const perCalendar = await mapLimit(selected, CALENDAR_CONCURRENCY, async (cal) => {
     const calendarId = calendarIdOf(cal.url);
+    if (cal.subscription) {
+      // A feed that fails shouldn't hide every other calendar: skip it and say so.
+      try {
+        const ics = await readFeed(fetchFeed, cal);
+        return expandFeed(ics, { calendarId, calendarName: cal.displayName }, start, end, options);
+      } catch (error) {
+        if (!(error instanceof FeedError)) throw error;
+        unavailable.push({ calendarId, name: cal.displayName, reason: error.message });
+        return [];
+      }
+    }
     const objects = await caldav.queryEvents(cal.url, start, end);
     return objects.flatMap((object) =>
       expandEvents(
@@ -169,18 +213,27 @@ async function collectEvents(
     );
   });
 
-  return perCalendar
+  const events = perCalendar
     .flat()
     .sort(
       (a, b) =>
         a.startEpoch - b.startEpoch || (a.event.title ?? '').localeCompare(b.event.title ?? ''),
     );
+  return { events, unavailable };
 }
+
+/** `{ unavailableCalendars }` when some calendars were skipped, to spread into a result. */
+const unavailableJson = (unavailable: UnavailableCalendar[]) =>
+  unavailable.length > 0 ? { unavailableCalendars: unavailable } : {};
 
 async function run(context: ToolContext, tool: string, body: () => Promise<CallToolResult>) {
   try {
     return await body();
   } catch (error) {
+    if (error instanceof FeedError) {
+      context.logger.warn('calendar feed failed', { tool, reason: error.message });
+      return errorResult(error.message);
+    }
     if (error instanceof CalDavError) {
       if (error.isAuthFailure) context.reportAuthFailure();
       context.logger.warn('calendar tool failed', { tool, status: error.status, error });
@@ -197,6 +250,7 @@ export function createCalendarTools(options: CalendarToolsOptions = {}): ToolMod
     register(server, context) {
       const client = () =>
         new CalDavClient(context.credentials, { fetch: options.fetch, baseUrl: options.baseUrl });
+      const fetchFeed = options.fetchFeed ?? createFeedFetcher();
 
       server.registerTool(
         'calendar_list_calendars',
@@ -204,7 +258,8 @@ export function createCalendarTools(options: CalendarToolsOptions = {}): ToolMod
           title: 'List calendars',
           description:
             'List the iCloud calendars that hold events, with the id to pass to the other ' +
-            'calendar tools.',
+            'calendar tools. Includes subscribed calendars (`subscribed: true`, e.g. a work ' +
+            'Google Calendar added by URL), whose events the other tools read from the feed.',
           annotations: READ_ONLY,
         },
         () =>
@@ -244,17 +299,23 @@ export function createCalendarTools(options: CalendarToolsOptions = {}): ToolMod
             if (typeof range === 'string') return errorResult(range);
             const { start, end } = range;
 
-            const sorted = await collectEvents(client(), args.calendarIds, start, end, {
-              displayTimeZone: args.timeZone,
-              rangeTimeZone: inputZone,
-            });
-            if (typeof sorted === 'string') return errorResult(sorted);
+            const collected = await collectEvents(
+              client(),
+              fetchFeed,
+              args.calendarIds,
+              start,
+              end,
+              { displayTimeZone: args.timeZone, rangeTimeZone: inputZone },
+            );
+            if (typeof collected === 'string') return errorResult(collected);
+            const sorted = collected.events;
             const limit = args.limit ?? DEFAULT_LIMIT;
             return jsonResult({
               range: { start: new Date(start).toISOString(), end: new Date(end).toISOString() },
               count: Math.min(sorted.length, limit),
               truncated: sorted.length > limit,
               events: sorted.slice(0, limit).map((e) => e.event),
+              ...unavailableJson(collected.unavailable),
             });
           }),
       );
@@ -296,12 +357,16 @@ export function createCalendarTools(options: CalendarToolsOptions = {}): ToolMod
             const range = parseRange(args.start, args.end, inputZone);
             if (typeof range === 'string') return errorResult(range);
 
-            const found = await collectEvents(client(), args.calendarIds, range.start, range.end, {
-              displayTimeZone: args.timeZone,
-              rangeTimeZone: inputZone,
-              text: args.query,
-            });
-            if (typeof found === 'string') return errorResult(found);
+            const collected = await collectEvents(
+              client(),
+              fetchFeed,
+              args.calendarIds,
+              range.start,
+              range.end,
+              { displayTimeZone: args.timeZone, rangeTimeZone: inputZone, text: args.query },
+            );
+            if (typeof collected === 'string') return errorResult(collected);
+            const found = collected.events;
 
             const limit = args.limit ?? DEFAULT_LIMIT;
             return jsonResult({
@@ -313,6 +378,7 @@ export function createCalendarTools(options: CalendarToolsOptions = {}): ToolMod
               count: Math.min(found.length, limit),
               truncated: found.length > limit,
               events: found.slice(0, limit).map((e) => e.event),
+              ...unavailableJson(collected.unavailable),
             });
           }),
       );
@@ -390,13 +456,17 @@ export function createCalendarTools(options: CalendarToolsOptions = {}): ToolMod
             const range = parseRange(args.start, args.end, args.timeZone);
             if (typeof range === 'string') return errorResult(range);
 
-            const events = await collectEvents(client(), args.calendarIds, range.start, range.end, {
-              displayTimeZone: args.timeZone,
-              rangeTimeZone: args.timeZone,
-            });
-            if (typeof events === 'string') return errorResult(events);
+            const collected = await collectEvents(
+              client(),
+              fetchFeed,
+              args.calendarIds,
+              range.start,
+              range.end,
+              { displayTimeZone: args.timeZone, rangeTimeZone: args.timeZone },
+            );
+            if (typeof collected === 'string') return errorResult(collected);
 
-            const blocking = events.filter(
+            const blocking = collected.events.filter(
               (e) => e.busy && (args.includeAllDayEvents || !e.event.allDay),
             );
             const { slots, truncated } = findFreeSlots({
@@ -433,6 +503,8 @@ export function createCalendarTools(options: CalendarToolsOptions = {}): ToolMod
                 end: formatInstant(slot.end, args.timeZone),
                 minutes: minutesBetween(slot),
               })),
+              // Busy time in these calendars was not considered.
+              ...unavailableJson(collected.unavailable),
             });
           }),
       );
@@ -460,20 +532,37 @@ export function createCalendarTools(options: CalendarToolsOptions = {}): ToolMod
             const caldav = client();
             const home = await caldav.calendarHome();
             const { calendarId, url } = eventUrl(home, args.eventId);
-            const [object, calendars] = await Promise.all([
-              caldav.getObject(url),
-              caldav.listCalendars(),
-            ]);
-            if (!object) return errorResult(`No event with id ${args.eventId}`);
-            const calendarName =
-              calendars.find((c) => calendarIdOf(c.url) === calendarId)?.displayName ?? null;
+            const calendars = await caldav.listCalendars();
+            const calendar = calendars.find((c) => calendarIdOf(c.url) === calendarId);
+            const calendarName = calendar?.displayName ?? null;
+            const format = {
+              displayTimeZone: args.timeZone,
+              rangeTimeZone: args.timeZone ?? 'UTC',
+            };
 
-            const event = findEvent(
-              object.data,
-              { id: args.eventId, calendarId, calendarName },
-              args.recurrenceId,
-              { displayTimeZone: args.timeZone, rangeTimeZone: args.timeZone ?? 'UTC' },
-            );
+            let event;
+            if (calendar?.subscription) {
+              const ics = await readFeed(fetchFeed, calendar);
+              event = findFeedEvent(
+                ics,
+                { calendarId, calendarName },
+                args.eventId,
+                args.recurrenceId,
+                format,
+              );
+              if (!event && args.recurrenceId === undefined) {
+                return errorResult(`No event with id ${args.eventId}`);
+              }
+            } else {
+              const object = await caldav.getObject(url);
+              if (!object) return errorResult(`No event with id ${args.eventId}`);
+              event = findEvent(
+                object.data,
+                { id: args.eventId, calendarId, calendarName },
+                args.recurrenceId,
+                format,
+              );
+            }
             if (!event) {
               return errorResult(
                 args.recurrenceId === undefined

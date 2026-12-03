@@ -130,3 +130,21 @@ export function fakeICloud(routes: Route[] = []) {
 
 export const xmlResponse = (body: string, status = 207) =>
   new Response(body, { status, headers: { 'Content-Type': 'application/xml' } });
+
+/** The secret feed address of the subscribed calendar below. */
+export const FEED_URL =
+  'webcal://calendar.example.com/ical/work%40example.com/private-s3cr3t/basic.ics';
+
+/** The calendar home listing plus a subscribed (webcal) calendar, as CalendarServer shows it. */
+export const calendarsWithSubscriptionResponse = (source: string | null = FEED_URL) =>
+  calendarsResponse.replace(
+    '</multistatus>',
+    `<response>
+  <href>/123456/calendars/sub-1234/</href>
+  ${ok(`<resourcetype><collection/><subscribed xmlns="http://calendarserver.org/ns/"/></resourcetype>
+    <displayname>Google Work</displayname>
+    <calendar-color xmlns="http://apple.com/ns/ical/">#FF2968FF</calendar-color>
+    <current-user-privilege-set><privilege><read/></privilege></current-user-privilege-set>
+    ${source === null ? '' : `<source xmlns="http://calendarserver.org/ns/"><href>${source}</href></source>`}`)}
+</response></multistatus>`,
+  );
