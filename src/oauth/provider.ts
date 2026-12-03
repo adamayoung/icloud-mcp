@@ -312,8 +312,17 @@ export class ICloudOAuthProvider implements OAuthServerProvider {
     return parsed.data;
   }
 
+  /**
+   * RFC 8707 resource indicator. We protect one resource, so accept its URL or the bare origin
+   * (some clients send that), with or without a trailing slash.
+   */
   #checkResource(resource: URL | undefined): void {
-    if (resource !== undefined && resource.href !== this.#resource) {
+    if (resource === undefined) return;
+    const ours = new URL(this.#resource);
+    const path = resource.pathname.replace(/\/$/, '');
+    const sameOrigin =
+      resource.origin === ours.origin && resource.search === '' && resource.hash === '';
+    if (!sameOrigin || (path !== '' && path !== ours.pathname)) {
       throw new InvalidTargetError(`This server only issues tokens for ${this.#resource}`);
     }
   }

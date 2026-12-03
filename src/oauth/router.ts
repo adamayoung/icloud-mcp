@@ -68,7 +68,17 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
     validate: false,
   });
 
+  const metadata = createOAuthMetadata({ provider, issuerUrl: issuer });
+
   const router = Router();
+  // RFC 9207: we send `iss` on every authorization response (see withIssuer), and say so. ChatGPT
+  // only uses its stable callback URL for servers that do. Served ahead of the SDK's copy.
+  router.use(
+    '/.well-known/oauth-authorization-server',
+    metadataHandler({ ...metadata, authorization_response_iss_parameter_supported: true }),
+  );
+  router.use('/authorize', withIssuer(issuer.href));
+  router.use('/token', basicClientAuth);
   router.post(
     '/login',
     express.urlencoded({ extended: false, limit: '16kb' }),
@@ -86,7 +96,6 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
     }),
   );
   // Clients that ignore the WWW-Authenticate pointer probe the root path too.
-  const metadata = createOAuthMetadata({ provider, issuerUrl: issuer });
   router.use(
     '/.well-known/oauth-protected-resource',
     metadataHandler({
@@ -102,6 +111,55 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
     resourceMetadataUrl: new URL('/.well-known/oauth-protected-resource/mcp', issuer).href,
   };
 }
+
+/**
+ * The SDK's /authorize sends error redirects without `iss`. RFC 9207 wants it on every response,
+ * so add it to any redirect that lacks it.
+ */
+function withIssuer(issuer: string): RequestHandler {
+  return (_req, res, next) => {
+    const redirect = res.redirect.bind(res) as (status: number, url: string) => void;
+    res.redirect = ((status: number, url: string) => {
+      if (URL.canParse(url)) {
+        const target = new URL(url);
+        if (!target.searchParams.has('iss')) target.searchParams.set('iss', issuer);
+        url = target.href;
+      }
+      redirect(status, url);
+    }) as Response['redirect'];
+    next();
+  };
+}
+
+/**
+ * Accept `client_secret_basic`-style client authentication at /token. Our clients are public, so
+ * there is no secret to check, but some clients put the client_id in a Basic header rather than
+ * the form body, where the SDK looks for it. Copy it across.
+ */
+const basicClientAuth: RequestHandler = (req, res, next) => {
+  express.urlencoded({ extended: false, limit: '64kb' })(req, res, (error?: unknown) => {
+    if (error !== undefined) {
+      next(error);
+      return;
+    }
+    const match = /^Basic[ \t]+([A-Za-z0-9+/]+={0,2})[ \t]*$/i.exec(
+      req.headers.authorization ?? '',
+    );
+    const body: unknown = req.body;
+    if (match?.[1] !== undefined && typeof body === 'object' && body !== null) {
+      const decoded = Buffer.from(match[1], 'base64').toString('utf8');
+      let clientId = '';
+      try {
+        clientId = decodeURIComponent(decoded.slice(0, Math.max(decoded.indexOf(':'), 0)));
+      } catch {
+        // Malformed escapes: leave the body alone and let the SDK reject the request.
+      }
+      const form = body as Record<string, unknown>;
+      if (clientId !== '' && form.client_id === undefined) form.client_id = clientId;
+    }
+    next();
+  });
+};
 
 interface LoginDeps {
   provider: ICloudOAuthProvider;

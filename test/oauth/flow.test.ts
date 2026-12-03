@@ -167,6 +167,8 @@ describe('OAuth discovery', () => {
       grant_types_supported: ['authorization_code', 'refresh_token'],
     });
     expect(res.body.token_endpoint_auth_methods_supported).toContain('none');
+    // RFC 9207: ChatGPT only uses its stable callback URL for servers that send `iss`.
+    expect(res.body.authorization_response_iss_parameter_supported).toBe(true);
   });
 
   it('is off without PUBLIC_URL and OAUTH_TOKEN_KEY, keeping the Basic challenge', async () => {
@@ -208,9 +210,13 @@ describe('OAuth client registration', () => {
     }
   });
 
-  it('allows extra redirect URIs from OAUTH_REDIRECT_URIS', async () => {
-    const { app } = setup({ OAUTH_REDIRECT_URIS: 'https://app.example.com/cb' });
+  it('allows extra redirect URIs from OAUTH_REDIRECT_URIS, exactly', async () => {
+    const { app } = setup({
+      OAUTH_REDIRECT_URIS: 'https://app.example.com/cb, https://other.example.org/oauth/callback',
+    });
     expect((await register(app, ['https://app.example.com/cb'])).status).toBe(201);
+    expect((await register(app, ['https://other.example.org/oauth/callback'])).status).toBe(201);
+    expect((await register(app, ['https://app.example.com/cb2'])).status).toBe(400);
   });
 
   it('refuses a forged client_id at /authorize', async () => {
@@ -317,9 +323,20 @@ describe('OAuth sign-in', () => {
       .get('/authorize')
       .query(authorizeQuery(client, pkce().challenge, { resource: 'https://other.example/mcp' }));
     expect(res.status).toBe(302);
-    expect(new URL(res.headers.location as string).searchParams.get('error')).toBe(
-      'invalid_target',
-    );
+    const location = new URL(res.headers.location as string);
+    expect(location.searchParams.get('error')).toBe('invalid_target');
+    expect(location.searchParams.get('iss')).toBe(`${BASE}/`);
+  });
+
+  it('accepts the bare origin as the resource, as some clients send', async () => {
+    const { app } = setup();
+    const client = (await register(app)).body.client_id as string;
+    for (const resource of [BASE, `${BASE}/`, `${RESOURCE}/`]) {
+      const res = await request(app)
+        .get('/authorize')
+        .query(authorizeQuery(client, pkce().challenge, { resource }));
+      expect(res.status, resource).toBe(200);
+    }
   });
 });
 
@@ -335,6 +352,19 @@ describe('OAuth tokens', () => {
     const call = await callWhoami(app, `Bearer ${res.body.access_token}`);
     expect(call.status).toBe(200);
     expect(call.body.result.structuredContent).toEqual({ appleId: APPLE_ID });
+  });
+
+  it('takes the client_id from a Basic header (client_secret_basic clients)', async () => {
+    const { app } = setup();
+    const { client, verifier, login } = await signIn(app);
+    const code = new URL(login.headers.location as string).searchParams.get('code');
+    const res = await request(app)
+      .post('/token')
+      .type('form')
+      .set('Authorization', `Basic ${Buffer.from(`${client}:unused`).toString('base64')}`)
+      .send({ grant_type: 'authorization_code', code, code_verifier: verifier });
+    expect(res.status).toBe(200);
+    expect(res.body.token_type).toBe('Bearer');
   });
 
   it('rejects a wrong PKCE verifier', async () => {
