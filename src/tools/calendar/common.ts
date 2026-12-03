@@ -1,5 +1,6 @@
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import type { ToolContext } from '../../mcp/context.js';
+import { AttachmentError } from '../attachment/content.js';
 import { errorResult } from '../result.js';
 import { writeErrorResult } from '../write.js';
 import { CalDavError, type CalDavClient, type CalendarCollection } from './caldav.js';
@@ -68,7 +69,9 @@ export async function run(context: ToolContext, tool: string, body: () => Promis
   } catch (error) {
     const refused = writeErrorResult(error);
     if (refused) return refused;
-    if (error instanceof CalendarEditError) return errorResult(error.message);
+    if (error instanceof CalendarEditError || error instanceof AttachmentError) {
+      return errorResult(error.message);
+    }
     if (error instanceof FeedError) {
       context.logger.warn('calendar feed failed', { tool, reason: error.message });
       return errorResult(error.message);

@@ -1,4 +1,5 @@
 import { XMLParser } from 'fast-xml-parser';
+import { assertWithinLimit } from '../attachment/content.js';
 import type { AppleCredentials } from '../../auth/credentials.js';
 import { SERVER_NAME, SERVER_VERSION } from '../../version.js';
 import { FeedUrl } from './feed.js';
@@ -480,21 +481,69 @@ export class CalDavClient {
   async #request(
     method: 'PROPFIND' | 'REPORT' | 'PUT' | 'DELETE',
     url: string,
-    options: {
-      headers: Record<string, string>;
-      body?: string;
-      ok: number[];
-      /**
-       * A PUT or DELETE. Redirects are refused, not followed: `#assertOwnResource` checked only
-       * the original URL, and a hop could point the write at another resource.
-       */
-      write?: boolean;
-      preconditionFailed?: string;
-    },
+    options: RequestOptions,
   ): Promise<{ url: string; body: string; etag: string | null }> {
+    const { url: final, response } = await this.#exchange(method, url, options);
+    return {
+      url: final,
+      body: await response.text(),
+      etag: response.headers.get('etag'),
+    };
+  }
+
+  /**
+   * Download a managed (RFC 8607) attachment of one of the user's own events with GET. The URL
+   * comes from the event, so it is held to the same rule as every request: credentials only go to
+   * `*.icloud.com` over HTTPS. A redirect to Apple's content host (`*.icloud-content.com`) is
+   * followed without credentials. Refuses anything over `maxBytes`.
+   */
+  async getAttachment(
+    url: string,
+    maxBytes: number,
+  ): Promise<{ data: Buffer; contentType: string | null }> {
+    const { response } = await this.#exchange('GET', url, {
+      headers: { Accept: '*/*' },
+      ok: [200],
+      contentHost: true,
+    });
+    const declared = Number(response.headers.get('content-length'));
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      await response.body?.cancel();
+      assertWithinLimit(declared, maxBytes); // throws
+    }
+    const chunks: Buffer[] = [];
+    let length = 0;
+    if (response.body) {
+      for await (const chunk of response.body) {
+        const buffer = Buffer.from(chunk as Uint8Array);
+        length += buffer.length;
+        // Leaving the loop by throwing cancels the stream.
+        assertWithinLimit(length, maxBytes);
+        chunks.push(buffer);
+      }
+    }
+    return {
+      data: Buffer.concat(chunks),
+      contentType: response.headers.get('content-type'),
+    };
+  }
+
+  /** Send one request, following redirects by hand; resolves with a response whose status is ok. */
+  async #exchange(
+    method: 'PROPFIND' | 'REPORT' | 'PUT' | 'DELETE' | 'GET',
+    url: string,
+    options: RequestOptions,
+  ): Promise<{ url: string; response: Response }> {
     let target = url;
+    let credentialed = true;
     for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-      assertICloudUrl(target);
+      // After a hop to Apple's content host, credentials are never sent again.
+      if (credentialed && !(options.contentHost && hop > 0 && isContentHost(target))) {
+        assertICloudUrl(target);
+      } else {
+        credentialed = false;
+        assertContentUrl(target);
+      }
       let response: Response;
       try {
         response = await this.#fetch(target, {
@@ -502,7 +551,7 @@ export class CalDavClient {
           redirect: 'manual',
           signal: AbortSignal.timeout(this.#timeoutMs),
           headers: {
-            Authorization: this.#authorization(),
+            ...(credentialed ? { Authorization: this.#authorization() } : {}),
             'User-Agent': `${SERVER_NAME}/${SERVER_VERSION}`,
             ...options.headers,
           },
@@ -543,11 +592,7 @@ export class CalDavClient {
         await response.body?.cancel();
         throw new CalDavError(`iCloud Calendar returned HTTP ${response.status}`, response.status);
       }
-      return {
-        url: target,
-        body: await response.text(),
-        etag: response.headers.get('etag'),
-      };
+      return { url: target, response };
     }
     throw new CalDavError('Too many redirects from iCloud Calendar');
   }
@@ -555,6 +600,44 @@ export class CalDavClient {
   #authorization(): string {
     const pair = `${this.#credentials.appleId}:${this.#credentials.appPassword}`;
     return `Basic ${Buffer.from(pair, 'utf8').toString('base64')}`;
+  }
+}
+
+interface RequestOptions {
+  headers: Record<string, string>;
+  body?: string;
+  ok: number[];
+  /**
+   * A PUT or DELETE. Redirects are refused, not followed: `#assertOwnResource` checked only
+   * the original URL, and a hop could point the write at another resource.
+   */
+  write?: boolean;
+  preconditionFailed?: string;
+  /** A GET that may be redirected to Apple's content host, which then gets no credentials. */
+  contentHost?: boolean;
+}
+
+/** Apple's host for iCloud file content, reached by redirect from iCloud with a signed URL. */
+const CONTENT_HOST = /^([a-z0-9-]+\.)*icloud-content\.com$/i;
+
+function isContentHost(url: string): boolean {
+  try {
+    return CONTENT_HOST.test(new URL(url).hostname);
+  } catch {
+    return false;
+  }
+}
+
+/** A redirect off iCloud is only followed to Apple's content host, over HTTPS. */
+function assertContentUrl(url: string): void {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new CalDavError('Refusing to follow a redirect to an invalid URL');
+  }
+  if (parsed.protocol !== 'https:' || !CONTENT_HOST.test(parsed.hostname)) {
+    throw new CalDavError(`Refusing to follow a redirect to ${parsed.protocol}//${parsed.host}`);
   }
 }
 

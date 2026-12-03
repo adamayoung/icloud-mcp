@@ -172,6 +172,7 @@ describe('findEvent', () => {
       availability: 'busy',
       categories: ['Work', 'Design'],
       alarms: [{ action: 'display', minutesBefore: 15, relativeTo: 'start', at: null }],
+      attachments: [],
       created: '2026-11-01T12:00:00Z',
       lastModified: '2026-11-02T08:00:00Z',
     });

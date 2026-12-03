@@ -5,8 +5,10 @@ import type { ImapWriteSession } from '../../src/tools/mail/writeSession.js';
 
 export interface FakeMailbox {
   messages: FetchMessageObject[];
-  /** Decoded text of body parts, keyed by `${uid}:${part}`. */
-  parts?: Record<string, string>;
+  /** Decoded content of body parts, keyed by `${uid}:${part}`. */
+  parts?: Record<string, string | Buffer>;
+  /** `meta.charset` that download() reports for a part, keyed like `parts`. */
+  charsets?: Record<string, string>;
   /** UIDs `search` returns. Defaults to every message. */
   searchResult?: number[];
   /** STATUS UIDVALIDITY. Defaults to 1. */
@@ -126,9 +128,15 @@ export function createFakeSession(
       return Promise.resolve(found ?? false);
     }),
     download: vi.fn((uid: string, part?: string) => {
-      const text = box().parts?.[`${uid}:${part ?? ''}`];
+      const key = `${uid}:${part ?? ''}`;
+      const text = box().parts?.[key];
       return Promise.resolve(
-        text === undefined ? {} : { meta: {}, content: Readable.from([Buffer.from(text)]) },
+        text === undefined
+          ? {}
+          : {
+              meta: { charset: box().charsets?.[key] },
+              content: Readable.from([Buffer.from(text)]),
+            },
       );
     }),
     messageFlagsAdd: vi.fn((uid: string, flags: string[]) => {
