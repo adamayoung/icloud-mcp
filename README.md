@@ -1,7 +1,7 @@
 # icloud-mcp
 
 A read-only [Model Context Protocol](https://modelcontextprotocol.io) server for **iCloud Mail**
-(IMAP) and **iCloud Calendar** (CalDAV), served over the Streamable HTTP transport.
+(IMAP), **iCloud Calendar** (CalDAV) and **iCloud Contacts** (CardDAV), served over the Streamable HTTP transport.
 
 The server stores **no credentials**. Every request carries the caller's Apple ID and an
 [app-specific password](https://support.apple.com/en-us/102654), which live only for that request.
@@ -141,6 +141,27 @@ the principal, so nothing about the account is cached between requests.
 - **Credentials only go to `*.icloud.com` over HTTPS.** Redirects are followed by hand and each hop
   is checked, and a CalDAV `401` counts towards the failed-auth rate limit.
 
+## Contacts tools
+
+Read-only, over CardDAV at `contacts.icloud.com`. The address book home is discovered on each call
+through the principal, like calendar.
+
+| Tool                       | What it returns                                                                                                              |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `contacts_search_contacts` | Contacts matching every word of `query` (name, nickname, org, title, email, phone): `id`, name, organization, emails, phones |
+| `contacts_get_contact`     | One contact in full: names, org, emails, phones, postal addresses, URLs, birthday and other dates, related names, note       |
+
+- **Search runs on the server, not in iCloud.** iCloud's support for CardDAV text-match filters
+  isn't documented, so each search fetches the address book once (`addressbook-query` with no
+  filter) and matches locally. Phone numbers also match on digits alone (`7700900123`).
+- **Groups are left out**, photos are never returned (only `hasPhoto`), and notes are cut at
+  10,000 characters. Apple's labels (`_$!<Mobile>!$_`, `X-ABLabel`) come back as plain lowercase
+  labels such as `mobile`, `home` or a custom one.
+- **Ids** are `addressBookId/resource.vcf` (iCloud has one address book, `card`). They are
+  resolved inside the caller's own address book home and nowhere else.
+- **Credentials only go to `*.icloud.com` over HTTPS**, with the same hand-checked redirects as
+  calendar, and a CardDAV `401` counts towards the failed-auth rate limit.
+
 ## Mail tools
 
 All mail tools open a fresh IMAP connection to `imap.mail.me.com:993` with the request's
@@ -173,6 +194,7 @@ src/
   tools/result.ts       jsonResult / errorResult helpers
   tools/mail/           iCloud Mail (IMAP) tools
   tools/calendar/       iCloud Calendar (CalDAV) tools
+  tools/contacts/       iCloud Contacts (CardDAV) tools
 test/                   vitest + supertest
 ```
 

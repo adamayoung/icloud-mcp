@@ -1,0 +1,97 @@
+import { describe, expect, it } from 'vitest';
+import { matches, parseVCard, summarize } from '../../src/tools/contacts/vcard.js';
+import { acme, bob, group, jane } from './fixtures.js';
+
+describe('parseVCard', () => {
+  it('reads an Apple vCard with grouped labels', () => {
+    const parsed = parseVCard(jane, 'card/jane.vcf');
+    expect(parsed?.isGroup).toBe(false);
+    expect(parsed?.contact).toEqual({
+      id: 'card/jane.vcf',
+      uid: 'jane-uid',
+      name: 'Dr Jane Q Doe',
+      structuredName: { prefix: 'Dr', given: 'Jane', middle: 'Q', family: 'Doe', suffix: null },
+      nickname: 'JD',
+      organization: 'Acme Ltd',
+      department: 'Research',
+      jobTitle: 'Chief Scientist',
+      emails: [
+        { label: 'other', value: 'jane@example.com', primary: true },
+        { label: 'work', value: 'jane.doe@acme.example', primary: false },
+      ],
+      phones: [
+        { label: 'mobile', value: '+44 7700 900123', primary: true },
+        { label: 'studio', value: '020 7946 0000', primary: false },
+      ],
+      addresses: [
+        {
+          label: 'home',
+          primary: true,
+          poBox: null,
+          extended: null,
+          street: '1 High St',
+          city: 'London',
+          region: null,
+          postalCode: 'N1 1AA',
+          country: 'United Kingdom',
+        },
+      ],
+      urls: [{ label: 'homepage', value: 'https://jane.example.com', primary: true }],
+      birthday: '1980-02-29',
+      dates: [{ label: 'anniversary', value: '2010-06-12', primary: true }],
+      relatedNames: [{ label: 'spouse', value: 'John Doe', primary: true }],
+      note: 'Met at the conference\nLikes tea',
+      hasPhoto: true,
+      updated: '2026-01-01T00:00:00Z',
+    });
+  });
+
+  it('names a company card after its organization', () => {
+    expect(parseVCard(acme, 'card/acme.vcf')?.contact.name).toBe('Acme Ltd');
+  });
+
+  it('treats Apple’s 1604 birthday year as unknown', () => {
+    expect(parseVCard(bob, 'card/bob.vcf')?.contact.birthday).toBe('--03-15');
+  });
+
+  it('flags groups', () => {
+    expect(parseVCard(group, 'card/group.vcf')?.isGroup).toBe(true);
+  });
+
+  it('returns null for something that is not a vCard', () => {
+    expect(parseVCard('not a vcard', 'x')).toBeNull();
+    expect(parseVCard('BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n', 'x')).toBeNull();
+  });
+
+  it('summarizes to the search fields', () => {
+    const contact = parseVCard(bob, 'card/bob.vcf')!.contact;
+    expect(summarize(contact)).toEqual({
+      id: 'card/bob.vcf',
+      name: 'Bob Builder',
+      organization: null,
+      emails: [{ label: 'home', value: 'bob@example.org', primary: false }],
+      phones: [],
+    });
+  });
+});
+
+describe('matches', () => {
+  const contact = parseVCard(jane, 'card/jane.vcf')!.contact;
+
+  it.each([
+    'jane',
+    'DOE',
+    'jane acme',
+    'chief',
+    'jane.doe@acme',
+    '7700 900123',
+    '7700900123',
+    'jd',
+  ])('matches %s', (query) => {
+    expect(matches(contact, query)).toBe(true);
+  });
+
+  it.each(['bob', 'jane bob', '999', 'london'])('does not match %s', (query) => {
+    expect(matches(contact, query)).toBe(false);
+  });
+});
