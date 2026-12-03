@@ -94,6 +94,29 @@ export function createMailTools(connect: ImapConnector = connectToICloud): ToolM
       );
 
       server.registerTool(
+        'mail_list_unread',
+        {
+          title: 'List unread messages',
+          description:
+            'List the unread messages in one folder (the inbox by default), newest first, with ' +
+            '`total` unread. Optionally only those received on or after `since` (YYYY-MM-DD). ' +
+            'Page with `offset` and the returned `nextOffset`. Listing does not mark anything ' +
+            'as read; use mail_read_message to read one.',
+          inputSchema: {
+            folder: folder.default('INBOX'),
+            since: day.optional().describe('Received on or after this day (YYYY-MM-DD).'),
+            limit: z.number().int().min(1).max(100).default(25).describe('Messages per page.'),
+            offset: z.number().int().min(0).default(0).describe('Messages to skip.'),
+          },
+          annotations: READ_ONLY,
+        },
+        (args) =>
+          run('mail_list_unread', async (s) => ({
+            ...(await searchMessages(s, { ...args, unreadOnly: true })),
+          })),
+      );
+
+      server.registerTool(
         'mail_read_message',
         {
           title: 'Read a message',

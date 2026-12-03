@@ -7,7 +7,13 @@ import type { EventSummary } from '../../src/tools/calendar/events.js';
 import { createCalendarTools } from '../../src/tools/calendar/index.js';
 import { createLogger } from '../../src/util/logger.js';
 import { eventsResponse, fakeICloud, xmlResponse, type Route } from './fakeICloud.js';
-import { allDayEvent, singleEvent, weeklyEvent } from './fixtures.js';
+import {
+  allDayEvent,
+  busyAllDayEvent,
+  cancelledEvent,
+  singleEvent,
+  weeklyEvent,
+} from './fixtures.js';
 
 const CAL = 'https://p42-caldav.icloud.com/123456/calendars/';
 const PASSWORD = 'abcd-efgh-ijkl-mnop';
@@ -61,15 +67,19 @@ const objects = {
 };
 
 describe('calendar tools', () => {
-  it('registers three read-only tools', async () => {
+  it('registers five read-only tools', async () => {
     const { client } = await connect();
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([
+      'calendar_find_free_slots',
       'calendar_get_event',
       'calendar_list_calendars',
       'calendar_list_events',
+      'calendar_search_events',
     ]);
-    expect(tools.every((t) => t.annotations?.readOnlyHint === true)).toBe(true);
+    for (const tool of tools) {
+      expect(tool.annotations).toMatchObject({ readOnlyHint: true, destructiveHint: false });
+    }
   });
 
   it('lists event calendars only', async () => {
@@ -197,6 +207,182 @@ describe('calendar tools', () => {
     expect(result.isError).toBe(true);
     expect(result.content[0]?.text).toContain('No event with id home/missing.ics');
   });
+
+  it('searches events by title, attendee and location across calendars', async () => {
+    const { call } = await connect([calendarData(objects)]);
+    const search = async (query: string) => {
+      const result = await call('calendar_search_events', {
+        query,
+        start: '2026-11-01',
+        end: '2026-12-31',
+        timeZone: 'Europe/London',
+      });
+      expect(result.isError).toBeFalsy();
+      return result.structuredContent!;
+    };
+
+    const byAttendee = await search('ALEX@example');
+    expect(byAttendee).toMatchObject({ query: 'ALEX@example', count: 1, truncated: false });
+    expect(byAttendee.events!.map((e) => e.id)).toEqual(['home/single.ics']);
+
+    expect((await search('room 4')).events!.map((e) => e.title)).toEqual(['Design review']);
+    expect((await search('jo bloggs')).events!.map((e) => e.title)).toEqual(['Design review']);
+    expect((await search('design')).events!.map((e) => e.title)).toEqual(['Design review']);
+    // Only the moved occurrence of the weekly series has "(moved)" in its title.
+    expect((await search('moved')).events!.map((e) => e.recurrenceId)).toEqual([
+      '2026-11-23T09:30:00Z',
+    ]);
+    // Nov 2, 9, 23 (moved), 30 and Dec 7, 14, 21, 28; 16 Nov is cancelled.
+    expect((await search('standup')).count).toBe(8);
+    expect((await search('nothing like this')).events).toEqual([]);
+  });
+
+  it('limits search results to the chosen calendars', async () => {
+    const { call, requests } = await connect([calendarData(objects)]);
+    const result = await call('calendar_search_events', {
+      query: 'away',
+      start: '2026-12-01',
+      end: '2026-12-31',
+      calendarIds: ['home'],
+    });
+    expect(result.structuredContent).toMatchObject({ count: 0, events: [] });
+    expect(requests.filter((r) => r.method === 'REPORT').map((r) => r.url)).toEqual([
+      `${CAL}home/`,
+    ]);
+  });
+
+  it.each([
+    [{ query: '', start: '2026-12-01', end: '2026-12-02' }],
+    [{ query: '   ', start: '2026-12-01', end: '2026-12-02' }],
+    [{ query: 'x'.repeat(257), start: '2026-12-01', end: '2026-12-02' }],
+    [{ query: 'x', start: '2026-12-02', end: '2026-12-01' }],
+    [{ query: 'x', start: '2026-12-01', end: '2026-12-02', calendarIds: ['nope'] }],
+  ])('rejects bad search arguments %j', async (args) => {
+    const { call } = await connect([calendarData(objects)]);
+    const result = await call('calendar_search_events', args);
+    expect(result.isError).toBe(true);
+  });
+
+  const freeSlotObjects = {
+    ...objects,
+    'ABC-DEF': {
+      'away.ics': allDayEvent,
+      'cancelled.ics': cancelledEvent,
+      'dayoff.ics': busyAllDayEvent,
+    },
+  };
+
+  it('finds free time inside working hours, skipping free, cancelled and all-day events', async () => {
+    const { call } = await connect([calendarData(freeSlotObjects)]);
+    const result = await call('calendar_find_free_slots', {
+      start: '2026-11-30',
+      end: '2026-12-05',
+      durationMinutes: 30,
+      timeZone: 'Europe/London',
+    });
+    expect(result.isError).toBeFalsy();
+    const content = result.structuredContent as Record<string, unknown> & {
+      slots: { start: string; end: string; minutes: number }[];
+    };
+    expect(content).toMatchObject({
+      range: { start: '2026-11-30T00:00:00+00:00', end: '2026-12-05T00:00:00+00:00' },
+      timeZone: 'Europe/London',
+      durationMinutes: 30,
+      workingHours: { start: '09:00', end: '17:00', days: ['mon', 'tue', 'wed', 'thu', 'fri'] },
+      busyEvents: 2,
+      truncated: false,
+    });
+    expect(content.slots.map((s) => [s.start, s.end, s.minutes])).toEqual([
+      ['2026-11-30T09:00:00+00:00', '2026-11-30T09:30:00+00:00', 30],
+      ['2026-11-30T10:00:00+00:00', '2026-11-30T17:00:00+00:00', 420],
+      ['2026-12-01T09:00:00+00:00', '2026-12-01T17:00:00+00:00', 480],
+      ['2026-12-02T09:00:00+00:00', '2026-12-02T17:00:00+00:00', 480],
+      ['2026-12-03T09:00:00+00:00', '2026-12-03T14:00:00+00:00', 300],
+      ['2026-12-03T15:00:00+00:00', '2026-12-03T17:00:00+00:00', 120],
+      ['2026-12-04T09:00:00+00:00', '2026-12-04T17:00:00+00:00', 480],
+    ]);
+    expect(content).toMatchObject({ count: 7 });
+  });
+
+  it('honours custom hours, days, duration and busy all-day events', async () => {
+    const { call } = await connect([calendarData(freeSlotObjects)]);
+    const result = await call('calendar_find_free_slots', {
+      start: '2026-11-30',
+      end: '2026-12-05',
+      durationMinutes: 90,
+      timeZone: 'America/New_York',
+      workdayStart: '08:00',
+      workdayEnd: '10:30',
+      workingDays: ['wed', 'thu'],
+      includeAllDayEvents: true,
+    });
+    const slots = (result.structuredContent as { slots: { start: string; end: string }[] }).slots;
+    // Wednesday is the busy day off; Thursday has the 09:00 New York design review.
+    expect(slots).toEqual([]);
+
+    const shorter = await call('calendar_find_free_slots', {
+      start: '2026-11-30',
+      end: '2026-12-05',
+      durationMinutes: 60,
+      timeZone: 'America/New_York',
+      workdayStart: '08:00',
+      workdayEnd: '10:30',
+      workingDays: ['wed', 'thu'],
+      includeAllDayEvents: true,
+    });
+    expect(
+      (shorter.structuredContent as { slots: { start: string; end: string }[] }).slots,
+    ).toEqual([
+      { start: '2026-12-03T08:00:00-05:00', end: '2026-12-03T09:00:00-05:00', minutes: 60 },
+    ]);
+  });
+
+  it.each([
+    [{ timeZone: 'Mars/Olympus' }, undefined],
+    [{ timeZone: undefined }, undefined],
+    [{ durationMinutes: 0 }, undefined],
+    [{ durationMinutes: 1441 }, undefined],
+    [{ workdayStart: '9am' }, undefined],
+    [{ workdayStart: '17:00', workdayEnd: '09:00' }, /workdayEnd must be after workdayStart/],
+    [{ workingDays: [] }, undefined],
+    [{ workingDays: ['funday'] }, undefined],
+    [{ limit: 501 }, undefined],
+    [{ end: '2027-12-31' }, /at most 366 days/],
+    [{ calendarIds: ['nope'] }, /Unknown calendar id/],
+  ])('rejects bad free-slot arguments %j', async (overrides, message) => {
+    const { call } = await connect([calendarData(objects)]);
+    const result = await call('calendar_find_free_slots', {
+      start: '2026-12-01',
+      end: '2026-12-02',
+      durationMinutes: 30,
+      timeZone: 'Europe/London',
+      ...overrides,
+    });
+    expect(result.isError).toBe(true);
+    if (message) expect(result.content[0]?.text).toMatch(message);
+  });
+
+  it.each(['calendar_search_events', 'calendar_find_free_slots'])(
+    'reports rejected credentials from %s without leaking them',
+    async (tool) => {
+      const { call, reportAuthFailure, lines } = await connect([
+        () => new Response('', { status: 401 }),
+      ]);
+      const result = await call(tool, {
+        query: 'x',
+        start: '2026-12-01',
+        end: '2026-12-02',
+        durationMinutes: 30,
+        timeZone: 'Europe/London',
+      });
+      expect(result.isError).toBe(true);
+      expect(result.content[0]?.text).toMatch(/rejected the Apple ID or app-specific password/);
+      expect(reportAuthFailure).toHaveBeenCalledOnce();
+      const everything = JSON.stringify(result) + lines.join('\n');
+      expect(everything).not.toContain(PASSWORD);
+      expect(everything).not.toContain('me@icloud.com');
+    },
+  );
 
   it('reports rejected credentials to the rate limiter without leaking them', async () => {
     const { call, reportAuthFailure, lines } = await connect([

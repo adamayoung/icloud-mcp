@@ -110,9 +110,23 @@ async function main() {
 
     await call(client, 'mail_list_folders');
     await call(client, 'mail_search_messages', { limit: 3 });
+    await call(client, 'mail_list_unread', { limit: 3 });
     await checkReadDoesNotMarkSeen(client);
     await call(client, 'calendar_list_calendars');
     await call(client, 'calendar_list_events', { start: isoDay(0), end: isoDay(7), limit: 10 });
+    await call(client, 'calendar_search_events', {
+      query: 'a',
+      start: isoDay(0),
+      end: isoDay(30),
+      limit: 5,
+    });
+    await call(client, 'calendar_find_free_slots', {
+      start: isoDay(0),
+      end: isoDay(7),
+      durationMinutes: 30,
+      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      limit: 10,
+    });
   } finally {
     await client.close();
   }

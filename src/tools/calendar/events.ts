@@ -277,10 +277,49 @@ function summarise(
   };
 }
 
-/** An occurrence plus its start instant, for sorting across calendars. */
+/** An occurrence plus its instants, for sorting across calendars and finding free time. */
 export interface ExpandedEvent {
   event: EventSummary;
   startEpoch: number;
+  endEpoch: number;
+  /** False for events marked free (TRANSP:TRANSPARENT) or cancelled. */
+  busy: boolean;
+}
+
+export interface ExpandOptions extends FormatOptions {
+  /**
+   * Keep only occurrences whose title, location, description, organizer, attendees or categories
+   * contain this text (case-insensitive).
+   */
+  text?: string;
+}
+
+/** Lower-cased text the `text` filter searches in. */
+function searchableText(event: IcalEvent): string {
+  const component = event.component;
+  const parts: unknown[] = [event.summary, event.location, event.description];
+  const people = [
+    ...component.getAllProperties('organizer'),
+    ...component.getAllProperties('attendee'),
+  ];
+  for (const person of people) {
+    parts.push(person.getParameter('cn'), person.getFirstValue());
+  }
+  for (const property of component.getAllProperties('categories')) {
+    parts.push(...(property.getValues() as unknown[]));
+  }
+  return parts
+    .filter((p): p is string => typeof p === 'string')
+    .join('\n')
+    .replace(/mailto:/gi, '')
+    .toLowerCase();
+}
+
+function isBusy(event: IcalEvent): boolean {
+  const component = event.component;
+  const transp = component.getFirstPropertyValue('transp');
+  const status = component.getFirstPropertyValue('status');
+  return transp !== 'TRANSPARENT' && status !== 'CANCELLED';
 }
 
 /** Every occurrence in one resource that overlaps the range, as clean JSON. */
@@ -289,17 +328,21 @@ export function expandEvents(
   source: EventSource,
   rangeStart: number,
   rangeEnd: number,
-  options: FormatOptions,
+  options: ExpandOptions,
 ): ExpandedEvent[] {
   const calendar = parseCalendarObject(ics);
   if (!calendar) return [];
+  const needle = options.text?.toLowerCase();
   const results: ExpandedEvent[] = [];
   for (const series of seriesIn(calendar)) {
     const fallback = declaredZone(series);
     for (const occurrence of occurrences(series, rangeStart, rangeEnd, options.rangeTimeZone)) {
+      if (needle !== undefined && !searchableText(occurrence.event).includes(needle)) continue;
       results.push({
         event: summarise(occurrence, series, source, options),
         startEpoch: toEpoch(occurrence.start, fallback, options.rangeTimeZone),
+        endEpoch: toEpoch(occurrence.end, fallback, options.rangeTimeZone),
+        busy: isBusy(occurrence.event),
       });
     }
   }

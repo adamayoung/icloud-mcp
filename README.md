@@ -123,11 +123,13 @@ The server can't check an app-specific password itself; only iCloud can. So:
 Read-only, over CalDAV at `caldav.icloud.com`. The calendar home is discovered on each call through
 the principal, so nothing about the account is cached between requests.
 
-| Tool                      | What it returns                                                                         |
-| ------------------------- | --------------------------------------------------------------------------------------- |
-| `calendar_list_calendars` | Calendars that hold events: `id`, name, description, colour, time zone, read-only flag  |
-| `calendar_list_events`    | Occurrences overlapping `start`..`end` (up to 366 days), across all or chosen calendars |
-| `calendar_get_event`      | One event in full (description, organizer, attendees, RRULE, alarms count, ...)         |
+| Tool                       | What it returns                                                                                                |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `calendar_list_calendars`  | Calendars that hold events: `id`, name, description, colour, time zone, read-only flag                         |
+| `calendar_list_events`     | Occurrences overlapping `start`..`end` (up to 366 days), across all or chosen calendars                        |
+| `calendar_search_events`   | Occurrences in `start`..`end` whose title, location, notes, organizer, attendees or categories contain `query` |
+| `calendar_find_free_slots` | Free gaps of at least `durationMinutes` in `start`..`end`, inside working hours, in `timeZone`                 |
+| `calendar_get_event`       | One event in full (description, organizer, attendees, RRULE, alarms count, ...)                                |
 
 - **Recurring events are expanded** client-side with [ical.js](https://github.com/kewisch/ical.js),
   honouring `RRULE`, `RDATE`, `EXDATE` and moved or edited occurrences. Each occurrence carries a
@@ -138,6 +140,13 @@ the principal, so nothing about the account is cached between requests.
   `timeZone` (default UTC).
 - **Ids** are `calendarId` (the collection name, e.g. `home`) and `calendarId/resource.ics` for
   events. They are resolved inside the caller's own calendar home and nowhere else.
+- **Free slots** default to 09:00 to 17:00, Monday to Friday (`workdayStart`, `workdayEnd`,
+  `workingDays`). Every occurrence is busy except ones marked free (`TRANSP:TRANSPARENT`) or
+  cancelled. All-day events are ignored unless `includeAllDayEvents` is true. Each slot is the whole
+  free gap, not cut into `durationMinutes` pieces. Your reply to an invitation isn't checked, so a
+  declined event still counts as busy.
+- **Search** is a case-insensitive substring match done by the server after expanding the range,
+  so it finds moved or renamed occurrences of a series too.
 - **Credentials only go to `*.icloud.com` over HTTPS.** Redirects are followed by hand and each hop
   is checked, and a CalDAV `401` counts towards the failed-auth rate limit.
 
@@ -151,10 +160,11 @@ fetched with `BODY.PEEK`, so nothing is ever marked as read, moved or changed.
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `mail_list_folders`    | Every folder with its path, special use (Inbox, Sent, Drafts, Trash, Junk, Archive) and total/unread counts.                                                                                            |
 | `mail_search_messages` | Newest-first message list for one folder (default `INBOX`), filtered by `since`/`before` day, `from`, `to`, `subject`, `text`, unread, flagged. Paged with `limit` (max 100) and `offset`/`nextOffset`. |
+| `mail_list_unread`     | Unread messages in one folder (default `INBOX`), newest first, optionally received `since` a day, with the unread `total`. Paged like `mail_search_messages`.                                           |
 | `mail_read_message`    | Headers, body as plain text (HTML-only mail converted to text, truncated at `maxBodyChars`) and attachment metadata, by `folder` + `uid`.                                                               |
 | `mail_get_attachments` | Attachment metadata only (filename, MIME type, size, part number). Contents are never downloaded.                                                                                                       |
 
-Messages are addressed by `folder` + `uid` as returned by `mail_search_messages`.
+Messages are addressed by `folder` + `uid` as returned by `mail_search_messages` and `mail_list_unread`.
 
 ## Project layout
 

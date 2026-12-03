@@ -4,8 +4,9 @@ import type { ToolContext } from '../../mcp/context.js';
 import { errorResult, jsonResult } from '../result.js';
 import type { ToolModule } from '../types.js';
 import { CalDavClient, CalDavError, type CalendarCollection, type FetchFn } from './caldav.js';
-import { expandEvents, findEvent, type ExpandedEvent, type FormatOptions } from './events.js';
-import { isValidTimeZone, parseInstant } from './time.js';
+import { expandEvents, findEvent, type ExpandedEvent, type ExpandOptions } from './events.js';
+import { findFreeSlots, minutesBetween, parseClockTime } from './freeSlots.js';
+import { formatInstant, isValidTimeZone, parseInstant } from './time.js';
 
 /**
  * iCloud Calendar tools (CalDAV, caldav.icloud.com). Read-only: the client only sends PROPFIND
@@ -17,6 +18,10 @@ const MAX_RANGE_DAYS = 366;
 const DEFAULT_LIMIT = 250;
 const MAX_LIMIT = 1000;
 const CALENDAR_CONCURRENCY = 4;
+
+const READ_ONLY = { readOnlyHint: true, destructiveHint: false, openWorldHint: true } as const;
+const WEEKDAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'] as const;
+const HH_MM_PATTERN = /^(?:[01]\d|2[0-3]):[0-5]\d$|^24:00$/;
 
 export interface CalendarToolsOptions {
   /** Injected for tests; defaults to global `fetch`. */
@@ -87,6 +92,90 @@ const timeZoneArg = z
       'offset in. Defaults to each event’s own zone for display and UTC for input.',
   );
 
+const rangeStartArg = z
+  .string()
+  .max(64)
+  .describe('Range start, inclusive: ISO 8601 date (2026-12-03) or date-time.');
+const rangeEndArg = z
+  .string()
+  .max(64)
+  .describe(
+    'Range end, exclusive: ISO 8601 date or date-time. A date means the start of that day, so ' +
+      'use the next day to include a whole day.',
+  );
+const calendarIdsArg = z
+  .array(z.string().max(255))
+  .max(100)
+  .optional()
+  .describe('Calendar ids from calendar_list_calendars. Defaults to all calendars.');
+
+/** Parse and bound a tool's range, or say what's wrong with it. */
+function parseRange(
+  startArg: string,
+  endArg: string,
+  zone: string,
+): { start: number; end: number } | string {
+  const start = parseInstant(startArg, zone);
+  const end = parseInstant(endArg, zone);
+  if (start === undefined || end === undefined) {
+    return (
+      'start and end must be ISO 8601 dates (2026-12-03) or date-times ' +
+      '(2026-12-03T09:00, optionally with Z or an offset)'
+    );
+  }
+  if (end <= start) return 'end must be after start';
+  if (end - start > MAX_RANGE_DAYS * DAY_MS) {
+    return `The range can span at most ${MAX_RANGE_DAYS} days`;
+  }
+  return { start, end };
+}
+
+/**
+ * Every occurrence overlapping `[start, end)` in the chosen calendars (all by default), sorted by
+ * start then title. Returns an error message for unknown calendar ids.
+ */
+async function collectEvents(
+  caldav: CalDavClient,
+  calendarIds: string[] | undefined,
+  start: number,
+  end: number,
+  options: ExpandOptions,
+): Promise<ExpandedEvent[] | string> {
+  const all = (await caldav.listCalendars()).filter(holdsEvents);
+  const byId = new Map(all.map((c) => [calendarIdOf(c.url), c]));
+  let selected = all;
+  if (calendarIds !== undefined) {
+    const unknown = calendarIds.filter((id) => !byId.has(id));
+    if (unknown.length > 0) return `Unknown calendar id(s): ${unknown.join(', ')}`;
+    selected = all.filter((c) => calendarIds.includes(calendarIdOf(c.url)));
+  }
+
+  const perCalendar = await mapLimit(selected, CALENDAR_CONCURRENCY, async (cal) => {
+    const calendarId = calendarIdOf(cal.url);
+    const objects = await caldav.queryEvents(cal.url, start, end);
+    return objects.flatMap((object) =>
+      expandEvents(
+        object.data,
+        {
+          id: `${calendarId}/${resourceNameOf(object.url)}`,
+          calendarId,
+          calendarName: cal.displayName,
+        },
+        start,
+        end,
+        options,
+      ),
+    );
+  });
+
+  return perCalendar
+    .flat()
+    .sort(
+      (a, b) =>
+        a.startEpoch - b.startEpoch || (a.event.title ?? '').localeCompare(b.event.title ?? ''),
+    );
+}
+
 async function run(context: ToolContext, tool: string, body: () => Promise<CallToolResult>) {
   try {
     return await body();
@@ -115,7 +204,7 @@ export function createCalendarTools(options: CalendarToolsOptions = {}): ToolMod
           description:
             'List the iCloud calendars that hold events, with the id to pass to the other ' +
             'calendar tools.',
-          annotations: { readOnlyHint: true, openWorldHint: true },
+          annotations: READ_ONLY,
         },
         () =>
           run(context, 'calendar_list_calendars', async () => {
@@ -133,19 +222,9 @@ export function createCalendarTools(options: CalendarToolsOptions = {}): ToolMod
             'given. Recurring events are expanded into one entry per occurrence. Sorted by start. ' +
             `The range can span up to ${MAX_RANGE_DAYS} days.`,
           inputSchema: {
-            start: z
-              .string()
-              .describe('Range start, inclusive: ISO 8601 date (2026-12-03) or date-time.'),
-            end: z
-              .string()
-              .describe(
-                'Range end, exclusive: ISO 8601 date or date-time. A date means the start of ' +
-                  'that day, so use the next day to include a whole day.',
-              ),
-            calendarIds: z
-              .array(z.string())
-              .optional()
-              .describe('Calendar ids from calendar_list_calendars. Defaults to all calendars.'),
+            start: rangeStartArg,
+            end: rangeEndArg,
+            calendarIds: calendarIdsArg,
             timeZone: timeZoneArg,
             limit: z
               .number()
@@ -155,71 +234,202 @@ export function createCalendarTools(options: CalendarToolsOptions = {}): ToolMod
               .optional()
               .describe(`Maximum occurrences to return (default ${DEFAULT_LIMIT}).`),
           },
-          annotations: { readOnlyHint: true, openWorldHint: true },
+          annotations: READ_ONLY,
         },
         (args) =>
           run(context, 'calendar_list_events', async () => {
             const inputZone = args.timeZone ?? 'UTC';
-            const start = parseInstant(args.start, inputZone);
-            const end = parseInstant(args.end, inputZone);
-            if (start === undefined || end === undefined) {
-              return errorResult(
-                'start and end must be ISO 8601 dates (2026-12-03) or date-times ' +
-                  '(2026-12-03T09:00, optionally with Z or an offset)',
-              );
-            }
-            if (end <= start) return errorResult('end must be after start');
-            if (end - start > MAX_RANGE_DAYS * DAY_MS) {
-              return errorResult(`The range can span at most ${MAX_RANGE_DAYS} days`);
-            }
+            const range = parseRange(args.start, args.end, inputZone);
+            if (typeof range === 'string') return errorResult(range);
+            const { start, end } = range;
 
-            const caldav = client();
-            const all = (await caldav.listCalendars()).filter(holdsEvents);
-            const byId = new Map(all.map((c) => [calendarIdOf(c.url), c]));
-            let selected = all;
-            if (args.calendarIds !== undefined) {
-              const unknown = args.calendarIds.filter((id) => !byId.has(id));
-              if (unknown.length > 0) {
-                return errorResult(`Unknown calendar id(s): ${unknown.join(', ')}`);
-              }
-              selected = args.calendarIds.map((id) => byId.get(id)!);
-            }
-
-            const format: FormatOptions = {
+            const sorted = await collectEvents(client(), args.calendarIds, start, end, {
               displayTimeZone: args.timeZone,
               rangeTimeZone: inputZone,
-            };
-            const perCalendar = await mapLimit(selected, CALENDAR_CONCURRENCY, async (cal) => {
-              const calendarId = calendarIdOf(cal.url);
-              const objects = await caldav.queryEvents(cal.url, start, end);
-              return objects.flatMap((object) =>
-                expandEvents(
-                  object.data,
-                  {
-                    id: `${calendarId}/${resourceNameOf(object.url)}`,
-                    calendarId,
-                    calendarName: cal.displayName,
-                  },
-                  start,
-                  end,
-                  format,
-                ),
-              );
             });
-
-            const sorted = perCalendar
-              .flat()
-              .sort(
-                (a: ExpandedEvent, b: ExpandedEvent) =>
-                  a.startEpoch - b.startEpoch ||
-                  (a.event.title ?? '').localeCompare(b.event.title ?? ''),
-              );
+            if (typeof sorted === 'string') return errorResult(sorted);
             const limit = args.limit ?? DEFAULT_LIMIT;
             return jsonResult({
               range: { start: new Date(start).toISOString(), end: new Date(end).toISOString() },
               count: Math.min(sorted.length, limit),
               truncated: sorted.length > limit,
               events: sorted.slice(0, limit).map((e) => e.event),
+            });
+          }),
+      );
+
+      server.registerTool(
+        'calendar_search_events',
+        {
+          title: 'Search events',
+          description:
+            'Find event occurrences in a date range whose title, location, notes, organizer, ' +
+            'attendees (names or email addresses) or categories contain the query ' +
+            '(case-insensitive). Searches all calendars or the ones given; recurring events are ' +
+            'expanded and each matching occurrence is returned, sorted by start. Results have the ' +
+            `same shape as calendar_list_events. The range can span up to ${MAX_RANGE_DAYS} days.`,
+          inputSchema: {
+            query: z
+              .string()
+              .trim()
+              .min(1)
+              .max(256)
+              .describe('Text to look for, e.g. "dentist" or "alex@example.com".'),
+            start: rangeStartArg,
+            end: rangeEndArg,
+            calendarIds: calendarIdsArg,
+            timeZone: timeZoneArg,
+            limit: z
+              .number()
+              .int()
+              .min(1)
+              .max(MAX_LIMIT)
+              .optional()
+              .describe(`Maximum occurrences to return (default ${DEFAULT_LIMIT}).`),
+          },
+          annotations: READ_ONLY,
+        },
+        (args) =>
+          run(context, 'calendar_search_events', async () => {
+            const inputZone = args.timeZone ?? 'UTC';
+            const range = parseRange(args.start, args.end, inputZone);
+            if (typeof range === 'string') return errorResult(range);
+
+            const found = await collectEvents(client(), args.calendarIds, range.start, range.end, {
+              displayTimeZone: args.timeZone,
+              rangeTimeZone: inputZone,
+              text: args.query,
+            });
+            if (typeof found === 'string') return errorResult(found);
+
+            const limit = args.limit ?? DEFAULT_LIMIT;
+            return jsonResult({
+              query: args.query,
+              range: {
+                start: new Date(range.start).toISOString(),
+                end: new Date(range.end).toISOString(),
+              },
+              count: Math.min(found.length, limit),
+              truncated: found.length > limit,
+              events: found.slice(0, limit).map((e) => e.event),
+            });
+          }),
+      );
+
+      server.registerTool(
+        'calendar_find_free_slots',
+        {
+          title: 'Find free time',
+          description:
+            'Find free time of at least `durationMinutes` in a date range, inside working hours, ' +
+            'across all calendars or the ones given. Busy time is every event occurrence except ' +
+            'ones marked free (TRANSP:TRANSPARENT) or cancelled; all-day events are ignored ' +
+            'unless `includeAllDayEvents` is true. Each slot is a whole free gap (not chopped ' +
+            'into `durationMinutes` pieces), with times in `timeZone`. Invitation replies are ' +
+            'not considered: an event you declined still counts as busy.',
+          inputSchema: {
+            start: rangeStartArg,
+            end: rangeEndArg,
+            durationMinutes: z
+              .number()
+              .int()
+              .min(5)
+              .max(1440)
+              .describe('Shortest free slot worth returning, in minutes.'),
+            timeZone: z
+              .string()
+              .refine(isValidTimeZone, 'Must be an IANA time zone such as Europe/London')
+              .describe(
+                'IANA time zone (e.g. Europe/London) that working hours, dates and date-times ' +
+                  'without an offset are read in, and that slots are shown in.',
+              ),
+            calendarIds: calendarIdsArg,
+            workdayStart: z
+              .string()
+              .regex(HH_MM_PATTERN, 'Must be HH:MM, e.g. 09:00')
+              .default('09:00')
+              .describe('Start of the working day, HH:MM local time. 00:00 for the whole day.'),
+            workdayEnd: z
+              .string()
+              .regex(HH_MM_PATTERN, 'Must be HH:MM, e.g. 17:30')
+              .default('17:00')
+              .describe('End of the working day, HH:MM local time. 24:00 for midnight.'),
+            workingDays: z
+              .array(z.enum(WEEKDAYS))
+              .min(1)
+              .max(7)
+              .default(['mon', 'tue', 'wed', 'thu', 'fri'])
+              .describe('Days of the week to look in. Defaults to Monday to Friday.'),
+            includeAllDayEvents: z
+              .boolean()
+              .default(false)
+              .describe(
+                'Count busy all-day events (not ones marked free) as blocking the whole day. Off ' +
+                  'by default because all-day entries are usually holidays, birthdays or notes.',
+              ),
+            limit: z
+              .number()
+              .int()
+              .min(1)
+              .max(500)
+              .default(50)
+              .describe('Maximum slots to return.'),
+          },
+          annotations: READ_ONLY,
+        },
+        (args) =>
+          run(context, 'calendar_find_free_slots', async () => {
+            const dayStart = parseClockTime(args.workdayStart);
+            const dayEnd = parseClockTime(args.workdayEnd);
+            if (dayStart === undefined || dayEnd === undefined || dayEnd <= dayStart) {
+              return errorResult('workdayEnd must be after workdayStart (HH:MM, 00:00 to 24:00)');
+            }
+            const range = parseRange(args.start, args.end, args.timeZone);
+            if (typeof range === 'string') return errorResult(range);
+
+            const events = await collectEvents(client(), args.calendarIds, range.start, range.end, {
+              displayTimeZone: args.timeZone,
+              rangeTimeZone: args.timeZone,
+            });
+            if (typeof events === 'string') return errorResult(events);
+
+            const blocking = events.filter(
+              (e) => e.busy && (args.includeAllDayEvents || !e.event.allDay),
+            );
+            const { slots, truncated } = findFreeSlots({
+              rangeStart: range.start,
+              rangeEnd: range.end,
+              durationMs: args.durationMinutes * 60_000,
+              timeZone: args.timeZone,
+              workingHours: {
+                dayStart,
+                dayEnd,
+                days: new Set(args.workingDays.map((d) => WEEKDAYS.indexOf(d))),
+              },
+              busy: blocking.map((e) => ({ start: e.startEpoch, end: e.endEpoch })),
+              limit: args.limit,
+            });
+
+            return jsonResult({
+              range: {
+                start: formatInstant(range.start, args.timeZone),
+                end: formatInstant(range.end, args.timeZone),
+              },
+              timeZone: args.timeZone,
+              durationMinutes: args.durationMinutes,
+              workingHours: {
+                start: args.workdayStart,
+                end: args.workdayEnd,
+                days: args.workingDays,
+              },
+              busyEvents: blocking.length,
+              count: slots.length,
+              truncated,
+              slots: slots.map((slot) => ({
+                start: formatInstant(slot.start, args.timeZone),
+                end: formatInstant(slot.end, args.timeZone),
+                minutes: minutesBetween(slot),
+              })),
             });
           }),
       );
@@ -240,7 +450,7 @@ export function createCalendarTools(options: CalendarToolsOptions = {}): ToolMod
               .describe('The occurrence’s recurrenceId from calendar_list_events.'),
             timeZone: timeZoneArg,
           },
-          annotations: { readOnlyHint: true, openWorldHint: true },
+          annotations: READ_ONLY,
         },
         (args) =>
           run(context, 'calendar_get_event', async () => {
