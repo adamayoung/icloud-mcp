@@ -38,14 +38,36 @@ if [[ -z "$(az webapp config hostname list -g "$RESOURCE_GROUP" --webapp-name "$
   az webapp config hostname add -g "$RESOURCE_GROUP" --webapp-name "$APP_NAME" --hostname "$DOMAIN" -o none
 fi
 
-THUMBPRINT="$(az webapp config ssl list -g "$RESOURCE_GROUP" --query "[?subjectName=='$DOMAIN'].thumbprint | [0]" -o tsv)"
+# Look the managed certificate up by canonicalName or name: some Azure CLI
+# versions (2.94) return it with subjectName and hostNames set to null.
+find_cert() {
+  az webapp config ssl list -g "$RESOURCE_GROUP" \
+    --query "[?canonicalName=='$DOMAIN' || name=='$DOMAIN' || subjectName=='$DOMAIN'].thumbprint | [0]" -o tsv
+}
+
+THUMBPRINT="$(find_cert)"
 if [[ -z "$THUMBPRINT" ]]; then
   echo "==> Creating managed certificate (can take a few minutes)"
-  THUMBPRINT="$(az webapp config ssl create -g "$RESOURCE_GROUP" -n "$APP_NAME" --hostname "$DOMAIN" --query thumbprint -o tsv)"
+  # Some CLI versions fail to parse the (empty) response even though the
+  # certificate is created, so don't trust the exit code; poll for it instead.
+  az webapp config ssl create -g "$RESOURCE_GROUP" -n "$APP_NAME" --hostname "$DOMAIN" -o none \
+    || echo "    (az reported an error; checking whether the certificate was created anyway)"
+  for _ in $(seq 1 40); do
+    THUMBPRINT="$(find_cert)"
+    [[ -n "$THUMBPRINT" ]] && break
+    sleep 15
+  done
+  [[ -n "$THUMBPRINT" ]] || { echo "managed certificate for $DOMAIN did not appear within 10 minutes" >&2; exit 1; }
 fi
 
-echo "==> Binding certificate (SNI)"
-az webapp config ssl bind -g "$RESOURCE_GROUP" -n "$APP_NAME" --certificate-thumbprint "$THUMBPRINT" --ssl-type SNI -o none
+# Bind with the ARM API directly: `az webapp config ssl bind` crashes on
+# certificates whose hostNames is null.
+echo "==> Binding certificate $THUMBPRINT (SNI)"
+SITE_ID="$(az webapp show -g "$RESOURCE_GROUP" -n "$APP_NAME" --query id -o tsv)"
+az rest --method put \
+  --url "https://management.azure.com$SITE_ID/hostNameBindings/$DOMAIN?api-version=2024-04-01" \
+  --body "{\"properties\":{\"siteName\":\"$APP_NAME\",\"hostNameType\":\"Verified\",\"customHostNameDnsRecordType\":\"CName\",\"sslState\":\"SniEnabled\",\"thumbprint\":\"$THUMBPRINT\"}}" \
+  -o none
 
 cat <<EOT
 
