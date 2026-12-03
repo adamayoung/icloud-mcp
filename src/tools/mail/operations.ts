@@ -123,7 +123,7 @@ export function toSearchQuery(criteria: SearchCriteria): SearchObject {
   return query;
 }
 
-const SUMMARY_FETCH = {
+export const SUMMARY_FETCH = {
   uid: true,
   envelope: true,
   flags: true,
@@ -315,7 +315,7 @@ async function downloadText(session: ImapSession, uid: number, part: string): Pr
   return Buffer.concat(chunks).toString('utf8');
 }
 
-function toSummary(message: FetchMessageObject): MessageSummary {
+export function toSummary(message: FetchMessageObject): MessageSummary {
   const envelope: MessageEnvelopeObject = message.envelope ?? {};
   const flags = message.flags ?? new Set<string>();
   return {
