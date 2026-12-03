@@ -252,12 +252,12 @@ after a confirmed preview.
 Each works in two calls, as described in [Write tools](#write-tools-preview-then-commit): the first
 returns a preview and changes nothing, the second (with the `confirmToken`) writes.
 
-| Tool                             | What it does                                                                                                                                     |
-| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `calendar_create_event`          | New event in one of your calendars: title, start/end (a date-only start makes it all-day), zone, location, notes, busy/free, alerts, repeat rule |
-| `calendar_update_event`          | Change only the fields passed (null clears location, notes or repeat rule), on the whole series or one occurrence (`recurrenceId`)               |
-| `calendar_delete_event`          | Delete an event or series, or one occurrence (`recurrenceId`, added as an `EXDATE`)                                                              |
-| `calendar_respond_to_invitation` | Accept, decline or reply maybe (`tentative`) to an invitation, for the series or one occurrence; iCloud tells the organizer                      |
+| Tool                             | What it does                                                                                                                                                                                                                         |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `calendar_create_event`          | New event in one of your calendars: title, start/end (a date-only start makes it all-day), zone, location, notes, busy/free, alerts, repeat rule                                                                                     |
+| `calendar_update_event`          | Change only the fields passed (null clears location, notes or repeat rule), on the whole series or one occurrence (`recurrenceId`, matched in `listedTimeZone`); series changes reach moved occurrences that still had the old value |
+| `calendar_delete_event`          | Delete an event or series, or one occurrence (`recurrenceId`, added as an `EXDATE`)                                                                                                                                                  |
+| `calendar_respond_to_invitation` | Accept, decline or reply maybe (`tentative`) to an invitation, for the series or one occurrence; iCloud tells the organizer                                                                                                          |
 
 - **Only your own calendars.** Subscribed calendars and calendars shared with you read-only are
   refused, and so is anything outside your calendar home. Other people's invitations can only be

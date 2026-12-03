@@ -100,7 +100,12 @@ export async function setFlag(
     const ok = on
       ? await session.messageFlagsAdd(String(ref.uid), [flag], { uid: true })
       : await session.messageFlagsRemove(String(ref.uid), [flag], { uid: true });
-    if (!ok) throw new Error('STORE failed');
+    if (!ok) {
+      throw new WriteRefusedError(
+        'iCloud did not apply the change. Check the message with mail_read_message before ' +
+          'trying again.',
+      );
+    }
   });
 }
 
@@ -129,7 +134,9 @@ export async function moveMessage(
   return withWritableMailbox(session, ref.folder, async () => {
     if (caps.has('MOVE')) {
       const moved = await session.messageMove(uid, destination, { uid: true });
-      if (moved === false) throw new Error('MOVE failed');
+      if (moved === false) {
+        throw new WriteRefusedError('iCloud did not move the message, so it was left in place.');
+      }
       return { folder: destination, uid: moved.uidMap?.get(ref.uid) ?? null };
     }
     if (!caps.has('UIDPLUS')) {
@@ -141,7 +148,11 @@ export async function moveMessage(
     const copied = await session.messageCopy(uid, destination, { uid: true });
     const newUid = copied === false ? undefined : copied.uidMap?.get(ref.uid);
     if (newUid === undefined) {
-      throw new Error('COPY not confirmed; the original was left in place');
+      // The copy may still have landed: say so, so a retry doesn't make a second one.
+      throw new WriteRefusedError(
+        `iCloud did not confirm the copy to "${destination}", so the original was left in ` +
+          'place. A copy may already be there: check that folder before trying again.',
+      );
     }
     // Copy confirmed: remove the original. UIDPLUS is checked above, so imapflow issues
     // `UID EXPUNGE <uid>` for this one message.
@@ -163,7 +174,11 @@ export async function saveDraft(
   spec: DraftSpec,
 ): Promise<MoveResult> {
   const saved = await session.append(draftsFolder, buildDraft(spec), ['\\Draft', '\\Seen']);
-  if (saved === false) throw new Error('APPEND failed');
+  if (saved === false) {
+    throw new WriteRefusedError(
+      'iCloud did not save the draft. Check Drafts with mail_search_messages before trying again.',
+    );
+  }
   return { folder: saved.destination || draftsFolder, uid: saved.uid ?? null };
 }
 

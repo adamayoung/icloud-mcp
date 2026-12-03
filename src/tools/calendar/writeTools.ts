@@ -72,6 +72,14 @@ const recurrenceRuleArg = z
 
 const calendarLabel = (c: CalendarCollection) => ({ id: calendarIdOf(c.url), name: c.displayName });
 
+/** The calendar's own zone when it's an IANA name; iCloud can hold Windows names like "Pacific Standard Time". */
+const calendarZone = (c: CalendarCollection) =>
+  c.timeZone !== null && isValidTimeZone(c.timeZone) ? c.timeZone : 'UTC';
+
+const listedTimeZoneDescription =
+  'The timeZone you listed events with, if any, so a floating event’s recurrenceId matches. ' +
+  'Defaults to UTC.';
+
 /** The calendar with this id, if the user can write events to it. */
 async function writableCalendar(caldav: CalDavClient, calendarId: string) {
   const calendar = (await caldav.listCalendars()).find((c) => calendarIdOf(c.url) === calendarId);
@@ -246,7 +254,7 @@ export function registerCalendarWriteTools(
             const ics = newEventIcs(args, {
               uid,
               now: now(),
-              defaultZone: args.timeZone ?? calendar.timeZone ?? 'UTC',
+              defaultZone: args.timeZone ?? calendarZone(calendar),
             });
             const id = `${args.calendarId}/${resource}`;
             const event = findEvent(
@@ -299,7 +307,10 @@ export function registerCalendarWriteTools(
           .describe('Switch between all-day and timed; pass start (and end) with it.'),
         timeZone: timeZoneArg.describe(
           'IANA zone to move the event into, and that times without an offset are read in. ' +
-            'Defaults to the event’s own zone.',
+            'Defaults to the event’s own zone. To match a recurrenceId, use listedTimeZone.',
+        ),
+        listedTimeZone: timeZoneArg.describe(
+          `${listedTimeZoneDescription} Doesn’t move the event: use timeZone for that.`,
         ),
         location: locationArg.nullable().optional().describe('New location; null clears it.'),
         description: descriptionArg.nullable().optional().describe('New notes; null clears them.'),
@@ -318,13 +329,13 @@ export function registerCalendarWriteTools(
     },
     ({ confirmToken: token, ...args }) =>
       run(context, 'calendar_update_event', async () => {
-        const { eventId, recurrenceId, ...rest } = args;
+        const { eventId, recurrenceId, listedTimeZone, ...rest } = args;
         const fields: EventFields = rest;
         if (Object.values(fields).every((v) => v === undefined)) {
           return errorResult('Nothing to change: pass at least one field to update.');
         }
         const caldav = deps.client();
-        const floatingZone = args.timeZone ?? 'UTC';
+        const floatingZone = listedTimeZone ?? 'UTC';
         let planned: { url: string; ics: string; etag: string } | undefined;
         const result = await confirmWrite(context, {
           tool: 'calendar_update_event',
@@ -334,10 +345,10 @@ export function registerCalendarWriteTools(
             const load = await loadEvent(caldav, eventId, recurrenceId, floatingZone);
             const role = await roleOf(caldav, load.detail);
             if (role.kind === 'invited') throw invitationRefusal(load.detail, 'change');
-            const ics = updatedEventIcs(load.ics, fields, {
+            const { ics, keptOccurrences } = updatedEventIcs(load.ics, fields, {
               recurrenceId,
               floatingZone,
-              defaultZone: load.calendar.timeZone ?? 'UTC',
+              defaultZone: calendarZone(load.calendar),
               current: load.detail,
               now: now(),
             });
@@ -356,6 +367,16 @@ export function registerCalendarWriteTools(
               scope: scopeOf(load.detail, recurrenceId),
               changes,
               event: after,
+              ...(keptOccurrences.length > 0
+                ? {
+                    occurrencesKeepingTheirOwn: {
+                      occurrences: keptOccurrences,
+                      note:
+                        'These occurrences were changed on their own before, so they keep their ' +
+                        'own value for these fields.',
+                    },
+                  }
+                : {}),
               ...notifiesJson(role.kind === 'organizer' ? role.notifies : []),
               version: load.etag,
             };
@@ -386,10 +407,7 @@ export function registerCalendarWriteTools(
       inputSchema: {
         eventId: eventIdArg,
         recurrenceId: recurrenceIdArg,
-        timeZone: timeZoneArg.describe(
-          'The timeZone you listed events with, if any, so a floating event’s recurrenceId ' +
-            'matches. Defaults to UTC.',
-        ),
+        timeZone: timeZoneArg.describe(listedTimeZoneDescription),
         confirmToken,
       },
       annotations: DESTRUCTIVE_WRITE,
@@ -466,10 +484,7 @@ export function registerCalendarWriteTools(
             'Other addresses that are you, if you were invited under one that isn’t on your ' +
               'iCloud account.',
           ),
-        timeZone: timeZoneArg.describe(
-          'The timeZone you listed events with, if any, so a floating event’s recurrenceId ' +
-            'matches. Defaults to UTC.',
-        ),
+        timeZone: timeZoneArg.describe(listedTimeZoneDescription),
         confirmToken,
       },
       annotations: WRITE,
