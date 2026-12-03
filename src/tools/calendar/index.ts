@@ -1,9 +1,17 @@
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
-import type { ToolContext } from '../../mcp/context.js';
 import { errorResult, jsonResult } from '../result.js';
 import type { ToolModule } from '../types.js';
-import { CalDavClient, CalDavError, type CalendarCollection, type FetchFn } from './caldav.js';
+import { CalDavClient, type CalendarCollection, type FetchFn } from './caldav.js';
+import {
+  calendarIdOf,
+  calendarJson,
+  eventUrl,
+  holdsEvents,
+  ownerEmails,
+  resourceNameOf,
+  run,
+} from './common.js';
+import { registerCalendarWriteTools } from './writeTools.js';
 import {
   expandEvents,
   expandFeed,
@@ -20,9 +28,12 @@ import { createFeedFetcher, FeedError, type FeedFetcher } from './feed.js';
 import { findFreeSlots, minutesBetween, parseClockTime } from './freeSlots.js';
 import { formatInstant, isValidTimeZone, parseInstant } from './time.js';
 
+export { calendarIdOf, holdsEvents, resourceNameOf } from './common.js';
+
 /**
- * iCloud Calendar tools (CalDAV, caldav.icloud.com). Read-only: the client only sends PROPFIND
- * and REPORT, and authenticates every call with `context.credentials`.
+ * iCloud Calendar tools (CalDAV, caldav.icloud.com). The read tools only send PROPFIND and
+ * REPORT; the write tools (`writeTools.ts`) PUT or DELETE one event, only from a confirmed
+ * preview. Every call authenticates with `context.credentials`.
  */
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -42,48 +53,9 @@ export interface CalendarToolsOptions {
   baseUrl?: string;
   /** Fetches subscribed calendars' feeds. Injected for tests; defaults to `createFeedFetcher()`. */
   fetchFeed?: FeedFetcher;
-}
-
-const SEGMENT = /^[^/\\]{1,255}$/;
-const isSafeSegment = (s: string) => SEGMENT.test(s) && s !== '.' && s !== '..';
-
-/** Last path segment of a collection URL, used as the calendar's id. */
-export function calendarIdOf(url: string): string {
-  const segments = new URL(url).pathname.split('/').filter(Boolean);
-  return decodeURIComponent(segments.at(-1) ?? '');
-}
-
-/** Last path segment of an object URL, e.g. `event.ics`. */
-export function resourceNameOf(url: string): string {
-  return decodeURIComponent(new URL(url).pathname.split('/').filter(Boolean).at(-1) ?? '');
-}
-
-function eventUrl(home: string, eventId: string): { calendarId: string; url: string } {
-  const slash = eventId.indexOf('/');
-  const calendarId = eventId.slice(0, slash);
-  const resource = eventId.slice(slash + 1);
-  if (slash <= 0 || !isSafeSegment(calendarId) || !isSafeSegment(resource)) {
-    throw new CalDavError(`Invalid event id: ${eventId}`);
-  }
-  return {
-    calendarId,
-    url: new URL(`${encodeURIComponent(calendarId)}/${encodeURIComponent(resource)}`, home).href,
-  };
-}
-
-export const holdsEvents = (c: CalendarCollection) =>
-  c.components.length === 0 || c.components.includes('VEVENT');
-
-function calendarJson(c: CalendarCollection) {
-  return {
-    id: calendarIdOf(c.url),
-    name: c.displayName,
-    description: c.description,
-    color: c.color,
-    timeZone: c.timeZone,
-    readOnly: c.readOnly,
-    subscribed: c.subscription !== null,
-  };
+  /** Clock and UID source for new events. Injected for tests. */
+  now?: () => Date;
+  newUid?: () => string;
 }
 
 /** A calendar whose events couldn't be read this time, e.g. a subscription feed that failed. */
@@ -153,15 +125,6 @@ const myEmailsArg = z
       'e.g. a work address that a subscribed work calendar invites you as. Your iCloud ' +
       'addresses are always included, and a subscribed calendar’s owner is usually inferred.',
   );
-
-/**
- * Every address that is the account owner: the CalDAV principal's addresses plus any the caller
- * names. Only fetched when some event has attendees, to save a request.
- */
-async function ownerEmails(caldav: CalDavClient, extra: string[] = []): Promise<Set<string>> {
-  const info = await caldav.principalInfo();
-  return new Set([...info.emails, ...extra].map((e) => e.trim().toLowerCase()));
-}
 
 /** Fill in `myResponse` on every invitation. */
 async function resolveResponses(
@@ -270,24 +233,6 @@ function attendanceOfDetail(event: EventDetail, feedOwner: string | null): Atten
     }),
     feedOwner,
   };
-}
-
-async function run(context: ToolContext, tool: string, body: () => Promise<CallToolResult>) {
-  try {
-    return await body();
-  } catch (error) {
-    if (error instanceof FeedError) {
-      context.logger.warn('calendar feed failed', { tool, reason: error.message });
-      return errorResult(error.message);
-    }
-    if (error instanceof CalDavError) {
-      if (error.isAuthFailure) context.reportAuthFailure();
-      context.logger.warn('calendar tool failed', { tool, status: error.status, error });
-      return errorResult(error.message);
-    }
-    context.logger.error('calendar tool crashed', { tool, error });
-    return errorResult('Calendar request failed unexpectedly');
-  }
 }
 
 export function createCalendarTools(options: CalendarToolsOptions = {}): ToolModule {
@@ -675,6 +620,12 @@ export function createCalendarTools(options: CalendarToolsOptions = {}): ToolMod
             return jsonResult({ event });
           }),
       );
+
+      registerCalendarWriteTools(server, context, {
+        client,
+        now: options.now,
+        newUid: options.newUid,
+      });
     },
   };
 }

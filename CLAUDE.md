@@ -41,8 +41,15 @@ every PR. Run `npm run check` locally before pushing anyway, and say in the PR t
      mailbox. The one exception is deleting a draft (a `\Draft` message in the Drafts folder).
    - Approved writes: mail read/unread, flag, move, archive, move to Trash, drafts (compose,
      reply, delete draft); calendar create/update/delete own events and RSVP (subscribed
-     calendars stay read-only); contacts create/update. Anything else (bulk actions, sending,
-     emptying Trash) needs Adam's say-so first.
+     and read-only calendars stay read-only; other people's invitations can only be answered,
+     never edited or deleted; new events never get attendees, so creating one emails nobody);
+     contacts create/update. Anything else (bulk actions, sending, emptying Trash, inviting
+     people) needs Adam's say-so first.
+   - Calendar writes (`src/tools/calendar/writeTools.ts`) build the new `.ics` in `edit.ts`
+     during the preview, PUT it against the ETag the preview read, and show the ETag in the
+     preview as `version`, so an event edited meanwhile gets a new preview instead of a write.
+     When the user organized an event with attendees, iCloud emails them about updates and
+     deletes: the preview must list them under `notifies`.
    - CalDAV/CardDAV: reads send only `PROPFIND` and `REPORT`. Writes may send `PUT`/`DELETE` on
      a single resource inside the caller's own home, with `If-Match`/`If-None-Match`, and only
      from a `confirmWrite` commit. No MKCALENDAR or collection deletes.
@@ -107,8 +114,11 @@ src/tools/write.ts           confirmWrite (preview -> commit), confirmToken fiel
 src/write/confirm.ts         WriteConfirmer: sealed single-use confirm tokens (HKDF of the OAuth key)
 src/tools/mail/              index.ts (tool registration + error mapping), operations.ts (IMAP
                              logic), session.ts (connect, read-only session), mime.ts, text.ts
-src/tools/calendar/          index.ts (tools), caldav.ts (CalDavClient), events.ts (ical.js
-                             parsing + recurrence expansion), time.ts (zones, ISO parsing)
+src/tools/calendar/          index.ts (read tools), writeTools.ts (create/update/delete/RSVP),
+                             common.ts (ids, `run` error mapping), caldav.ts (CalDavClient),
+                             events.ts (ical.js parsing + recurrence expansion), edit.ts (builds
+                             and edits .ics for writes), vtimezone.ts (VTIMEZONE from Intl data),
+                             time.ts (zones, ISO parsing)
 src/tools/contacts/          index.ts (tools), carddav.ts (CardDavClient: PROPFIND/REPORT only),
                              vcard.ts (ical.js vCard parsing + local search matching)
 src/tools/account/           tools spanning mail + DAV: changes feed (cursor.ts holds the

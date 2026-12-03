@@ -14,7 +14,7 @@ type IcalEvent = InstanceType<typeof ICAL.Event>;
 type IcalComponent = InstanceType<typeof ICAL.Component>;
 
 /** Hard cap on recurrence steps per event, so a broken RRULE can't spin forever. */
-const MAX_RECURRENCE_STEPS = 50_000;
+export const MAX_RECURRENCE_STEPS = 50_000;
 
 /** Where an event lives, used to build ids and labels. */
 export interface EventSource {
@@ -122,7 +122,7 @@ interface OccurrenceDetails {
   endDate: IcalTime;
 }
 
-function occurrenceAt(series: IcalEvent, time: IcalTime): Occurrence {
+export function occurrenceAt(series: IcalEvent, time: IcalTime): Occurrence {
   const getDetails = series.getOccurrenceDetails.bind(series) as (t: IcalTime) => unknown;
   const details = getDetails(time) as OccurrenceDetails;
   return {
@@ -133,7 +133,7 @@ function occurrenceAt(series: IcalEvent, time: IcalTime): Occurrence {
   };
 }
 
-interface Occurrence {
+export interface Occurrence {
   event: IcalEvent;
   start: IcalTime;
   end: IcalTime;
@@ -152,7 +152,7 @@ export function parseCalendarObject(ics: string): IcalComponent | null {
 }
 
 /** The TZID parameter of DTSTART, used when the resource has no VTIMEZONE for it. */
-function declaredZone(event: IcalEvent): string | null {
+export function declaredZone(event: IcalEvent): string | null {
   const tzid = event.component.getFirstProperty('dtstart')?.getParameter('tzid');
   return typeof tzid === 'string' && tzid !== '' ? tzid : null;
 }
@@ -205,12 +205,16 @@ function formatTime(
 }
 
 /** `recurrenceId` as shown to callers: a date for all-day series, else a UTC instant. */
-function formatRecurrenceId(time: IcalTime, fallbackZone: string | null, floating: string): string {
+export function formatRecurrenceId(
+  time: IcalTime,
+  fallbackZone: string | null,
+  floating: string,
+): string {
   if (time.isDate) return formatDate(time);
   return new Date(toEpoch(time, fallbackZone, floating)).toISOString().replace('.000Z', 'Z');
 }
 
-function endOf(event: IcalEvent, start: IcalTime): IcalTime {
+export function endOf(event: IcalEvent, start: IcalTime): IcalTime {
   if (event.component.hasProperty('dtend') || event.component.hasProperty('duration')) {
     return event.endDate;
   }
@@ -221,7 +225,7 @@ function endOf(event: IcalEvent, start: IcalTime): IcalTime {
 }
 
 /** Every VEVENT in a resource, grouped into series (master plus its overrides) by UID. */
-function seriesIn(calendar: IcalComponent): IcalEvent[] {
+export function seriesIn(calendar: IcalComponent): IcalEvent[] {
   const vevents = calendar.getAllSubcomponents('vevent');
   const masters = new Map<string, IcalEvent>();
   const exceptions: IcalComponent[] = [];
