@@ -247,13 +247,16 @@ the principal, so nothing about the account is cached between requests.
 
 ## Contacts tools
 
-Read-only, over CardDAV at `contacts.icloud.com`. The address book home is discovered on each call
-through the principal, like calendar.
+Over CardDAV at `contacts.icloud.com`. The address book home is discovered on each call through
+the principal, like calendar. Reads send only `PROPFIND` and `REPORT`; the two write tools work in
+[two steps](#write-tools-preview-then-commit) and end in one conditional `PUT`.
 
-| Tool                       | What it returns                                                                                                              |
-| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `contacts_search_contacts` | Contacts matching every word of `query` (name, nickname, org, title, email, phone): `id`, name, organization, emails, phones |
-| `contacts_get_contact`     | One contact in full: names, org, emails, phones, postal addresses, URLs, birthday and other dates, related names, note       |
+| Tool                       | What it returns                                                                                                                  |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `contacts_search_contacts` | Contacts matching every word of `query` (name, nickname, org, title, email, phone): `id`, name, organization, emails, phones     |
+| `contacts_get_contact`     | One contact in full: names, org, emails, phones, postal addresses, URLs, birthday and other dates, related names, note           |
+| `contacts_create_contact`  | Write. Previews the new contact plus `possibleDuplicates` (same name, email or phone), then saves it and returns its `contactId` |
+| `contacts_update_contact`  | Write (destructive). Previews each changed field as `{ from, to }`, then saves it                                                |
 
 - **Search runs on the server, not in iCloud.** iCloud ignores parts of CardDAV filters, so each
   search lists the address book with a `Depth: 1` `PROPFIND`, fetches the cards in batches of 100
@@ -266,6 +269,19 @@ through the principal, like calendar.
   resolved inside the caller's own address book home and nowhere else.
 - **Credentials only go to `*.icloud.com` over HTTPS**, with the same hand-checked redirects as
   calendar, and a CardDAV `401` counts towards the failed-auth rate limit.
+- **Writing contacts.** Both write tools take names, nickname, organization, department, job
+  title, emails, phones, postal addresses, URLs, birthday (`YYYY-MM-DD`, or `--MM-DD` without a
+  year) and note. On update a field left out stays as it is, `null` clears it, and a list
+  (`emails`, `phones`, `addresses`, `urls`) replaces the whole list. Labels such as `home`,
+  `work` and `mobile` become vCard types; `other`, `homepage` and custom labels become Apple's
+  `X-ABLabel`. Updates edit the stored card line by line, so the photo, other dates, related
+  names, social profiles and anything else the server doesn't manage are kept exactly, as are
+  entries you send back unchanged.
+- **Writes are conditional.** A new card is `PUT` with `If-None-Match: *` under a fresh UUID; an
+  update with `If-Match` on the ETag the preview read (the preview's `version`), so an edit made
+  elsewhere in between means a new preview rather than a lost change. A write never follows a
+  redirect and only ever goes to a single `.vcf` inside the caller's own address book. There is no
+  delete, and contact groups can't be changed.
 
 ## Write tools: preview, then commit
 

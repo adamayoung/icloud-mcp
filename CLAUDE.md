@@ -43,7 +43,8 @@ every PR. Run `npm run check` locally before pushing anyway, and say in the PR t
      `ImapWriteSession` and `withWritableMailbox`; `test/mail/writes.test.ts` guards the source.
    - Approved writes: mail read/unread, flag, move, archive, move to Trash, drafts (compose,
      reply, delete draft); calendar create/update/delete own events and RSVP (subscribed
-     calendars stay read-only); contacts create/update. Anything else (bulk actions, sending,
+     calendars stay read-only); contacts create/update (no contact or group deletes; updates
+     keep every vCard property they don't change). Anything else (bulk actions, sending,
      emptying Trash) needs Adam's say-so first.
    - CalDAV/CardDAV: reads send only `PROPFIND` and `REPORT`. Writes may send `PUT`/`DELETE` on
      a single resource inside the caller's own home, with `If-Match`/`If-None-Match`, and only
@@ -113,8 +114,9 @@ src/tools/mail/              index.ts (tool registration + error mapping), opera
                              withWritableMailbox), compose.ts (draft MIME, reply threading)
 src/tools/calendar/          index.ts (tools), caldav.ts (CalDavClient), events.ts (ical.js
                              parsing + recurrence expansion), time.ts (zones, ISO parsing)
-src/tools/contacts/          index.ts (tools), carddav.ts (CardDavClient: PROPFIND/REPORT only),
-                             vcard.ts (ical.js vCard parsing + local search matching)
+src/tools/contacts/          index.ts (tools), carddav.ts (CardDavClient: PROPFIND/REPORT, plus
+                             one conditional PUT for writes), vcard.ts (ical.js vCard parsing +
+                             local search matching), vcardWrite.ts (line-level vCard edits)
 src/tools/account/           tools spanning mail + DAV: changes feed (cursor.ts holds the
                              stateless cursor), identity, diagnose.ts (connection checks)
 test/                        mirrors src; test/mail/fakeSession.ts, test/calendar/fakeICloud.ts and
