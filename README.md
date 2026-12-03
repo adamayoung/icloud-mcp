@@ -313,8 +313,8 @@ Hard limits, whatever the arguments: **mail is never sent** (there is no SMTP co
 ## Mail tools
 
 All mail tools open a fresh IMAP connection to `imap.mail.me.com:993` with the request's
-credentials and log out before returning. Every folder is opened with `EXAMINE` and bodies are
-fetched with `BODY.PEEK`, so nothing is ever marked as read, moved or changed.
+credentials and log out before returning. Read tools open every folder with `EXAMINE` and fetch
+bodies with `BODY.PEEK`, so reading never marks anything as read, moves or changes it.
 
 | Tool                      | What it does                                                                                                                                                                                                                                                                                                                                                                                   |
 | ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -326,6 +326,29 @@ fetched with `BODY.PEEK`, so nothing is ever marked as read, moved or changed.
 | `mail_get_attachments`    | Attachment metadata only (filename, MIME type, size, part number). Contents are never downloaded.                                                                                                                                                                                                                                                                                              |
 
 Messages are addressed by `folder` + `uid` as returned by `mail_search_messages`, `mail_search_all_folders` and `mail_list_unread`.
+
+### Mail write tools
+
+All of these [preview first and only write on a confirmed second call](#write-tools-preview-then-commit).
+Previews only `EXAMINE`; the commit `SELECT`s the folder.
+
+| Tool                      | What it does                                                                                                                                                   |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `mail_mark_read`          | Mark one message read (`read: true`, default) or unread (`\Seen`).                                                                                             |
+| `mail_flag_message`       | Flag (`flagged: true`, default) or unflag one message (`\Flagged`).                                                                                            |
+| `mail_move_message`       | Move one message to another folder (`to`). Returns its new `folder` + `uid`.                                                                                   |
+| `mail_archive_message`    | Move one message to the Archive folder.                                                                                                                        |
+| `mail_trash_message`      | Move one message to Trash (`Deleted Messages`). Refuses mail already in Trash. Destructive hint.                                                               |
+| `mail_create_draft`       | Save a new plain-text email (`to`, `cc`, `bcc`, `subject`, `body`, optional `from`, default the Apple ID) to Drafts with `\Draft`. Never sent.                 |
+| `mail_create_reply_draft` | Save a reply to `folder` + `uid` to Drafts: `Re:` subject, `In-Reply-To` and `References`, original quoted below (`quoteOriginal`), `replyAll` to Cc the rest. |
+| `mail_delete_draft`       | Delete one draft (a `\Draft` message in Drafts) by moving it to Trash. Refuses anything else. Destructive hint.                                                |
+
+**Mail is never sent and never permanently deleted.** There is no SMTP code or dependency. No
+tool can set `\Deleted`, empty or delete from Trash, or delete a folder. iCloud has no IMAP `MOVE`,
+so a move is `UID COPY` and, only once iCloud confirms the copy with `COPYUID`, a `UID EXPUNGE` of
+that one UID (`UIDPLUS`). A plain `EXPUNGE`, which would also purge other mail marked `\Deleted`,
+is never sent: without `MOVE` or `UIDPLUS` the move is refused. `test/mail/writes.test.ts` checks
+the source for any other path to a permanent delete. iCloud itself empties Trash after 30 days.
 
 iCloud IMAP has no cross-folder search (no `MULTISEARCH`), so `mail_search_all_folders` opens
 each folder with `EXAMINE`, runs `SEARCH`, and fetches only the received date of the matches.

@@ -36,9 +36,11 @@ every PR. Run `npm run check` locally before pushing anyway, and say in the PR t
      writes with `WRITE` or, when they remove or replace something, `DESTRUCTIVE_WRITE`.
    - **Mail is never sent.** No SMTP, no submission, anywhere. Compose and reply only save to
      Drafts.
-   - **Mail is never permanently deleted.** "Delete" means move to Trash. No EXPUNGE, no
-     `\Deleted` outside Drafts, nothing that empties or deletes from Trash or deletes a
-     mailbox. The one exception is deleting a draft (a `\Draft` message in the Drafts folder).
+   - **Mail is never permanently deleted.** "Delete" means move to Trash (deleting a draft too).
+     Nothing sets `\Deleted`, empties or deletes from Trash, or deletes a mailbox. The only
+     EXPUNGE is `moveMessage`'s fallback for iCloud's missing MOVE: `UID EXPUNGE` of one UID,
+     only after `COPYUID` confirmed the copy, and only with UIDPLUS. Mail writes use
+     `ImapWriteSession` and `withWritableMailbox`; `test/mail/writes.test.ts` guards the source.
    - Approved writes: mail read/unread, flag, move, archive, move to Trash, drafts (compose,
      reply, delete draft); calendar create/update/delete own events and RSVP (subscribed
      calendars stay read-only); contacts create/update (no contact or group deletes; updates
@@ -107,7 +109,9 @@ src/tools/result.ts          jsonResult(data) / errorResult(message)
 src/tools/write.ts           confirmWrite (preview -> commit), confirmToken field, WRITE annotations
 src/write/confirm.ts         WriteConfirmer: sealed single-use confirm tokens (HKDF of the OAuth key)
 src/tools/mail/              index.ts (tool registration + error mapping), operations.ts (IMAP
-                             logic), session.ts (connect, read-only session), mime.ts, text.ts
+                             logic), session.ts (connect, read-only session), mime.ts, text.ts,
+                             writes.ts (flags, move, drafts), writeSession.ts (ImapWriteSession,
+                             withWritableMailbox), compose.ts (draft MIME, reply threading)
 src/tools/calendar/          index.ts (tools), caldav.ts (CalDavClient), events.ts (ical.js
                              parsing + recurrence expansion), time.ts (zones, ISO parsing)
 src/tools/contacts/          index.ts (tools), carddav.ts (CardDavClient: PROPFIND/REPORT, plus

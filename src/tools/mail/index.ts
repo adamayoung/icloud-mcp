@@ -1,11 +1,21 @@
+import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import type { ToolContext } from '../../mcp/context.js';
 import { errorResult, jsonResult } from '../result.js';
 import type { ToolModule } from '../types.js';
 import {
+  confirmToken,
+  confirmWrite,
+  DESTRUCTIVE_WRITE,
+  WRITE,
+  writeErrorResult,
+} from '../write.js';
+import { quoteReply, replyReferences, replySubject, type DraftSpec } from './compose.js';
+import {
   listAttachments,
   listFolders,
+  mailboxState,
   NotFoundError,
   readMessage,
   searchMessages,
@@ -17,6 +27,21 @@ import {
   type ImapConnector,
   type ImapSession,
 } from './session.js';
+import {
+  connectToICloudForWrites,
+  type ImapWriteConnector,
+  type ImapWriteSession,
+} from './writeSession.js';
+import {
+  findSpecialFolder,
+  messageRef,
+  moveMessage,
+  replySource,
+  saveDraft,
+  setFlag,
+  WriteRefusedError,
+  type MessageRef,
+} from './writes.js';
 
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false, openWorldHint: true } as const;
 
@@ -33,6 +58,13 @@ const uid = z
   .positive()
   .describe('Message UID within the folder, as returned by mail_search_messages.');
 const day = z.iso.date();
+const email = z.email().max(320);
+const recipients = (what: string) =>
+  z.array(email).max(50).default([]).describe(`${what} addresses, e.g. ["alex@example.com"].`);
+const bodyText = z
+  .string()
+  .max(100_000)
+  .describe('Plain text body. Saved as a draft only: it is never sent.');
 
 /** Filters shared by the single-folder and all-folder searches. */
 const filters = {
@@ -52,7 +84,10 @@ const filters = {
  * connection is opened with the caller's credentials for each tool call and closed before it
  * returns.
  */
-export function createMailTools(connect: ImapConnector = connectToICloud): ToolModule {
+export function createMailTools(
+  connect: ImapConnector = connectToICloud,
+  connectForWrites: ImapWriteConnector = connectToICloudForWrites,
+): ToolModule {
   return {
     name: 'mail',
     register(server, context) {
@@ -60,6 +95,11 @@ export function createMailTools(connect: ImapConnector = connectToICloud): ToolM
         tool: string,
         work: (session: ImapSession) => Promise<Record<string, unknown>>,
       ) => runTool(context, connect, tool, work);
+      const write = (
+        tool: string,
+        work: (session: ImapWriteSession) => Promise<Record<string, unknown>>,
+      ) => runTool(context, connectForWrites, tool, work);
+      registerWriteTools(server, context, write);
 
       server.registerTool(
         'mail_list_folders',
@@ -218,11 +258,376 @@ export function createMailTools(connect: ImapConnector = connectToICloud): ToolM
 
 export const mailTools: ToolModule = createMailTools();
 
-async function runTool(
-  context: ToolContext,
-  connect: ImapConnector,
+type WriteRunner = (
   tool: string,
-  work: (session: ImapSession) => Promise<Record<string, unknown>>,
+  work: (session: ImapWriteSession) => Promise<Record<string, unknown>>,
+) => Promise<CallToolResult>;
+
+/** What a preview says about the message: enough for the user to recognise it. */
+const shown = (ref: MessageRef) => ({
+  folder: ref.folder,
+  uid: ref.uid,
+  uidValidity: ref.uidValidity,
+  subject: ref.subject,
+  from: ref.from,
+  date: ref.date,
+});
+
+/**
+ * Mail write tools. Each goes through `confirmWrite`: the first call returns a preview and a
+ * confirm token and changes nothing. Mail is never sent and never permanently deleted.
+ */
+function registerWriteTools(server: McpServer, context: ToolContext, write: WriteRunner): void {
+  const target = { folder, uid };
+
+  server.registerTool(
+    'mail_mark_read',
+    {
+      title: 'Mark a message read or unread',
+      description:
+        'Mark one message as read (`read: true`, the default) or unread. Two steps: without ' +
+        'confirmToken it returns a preview and a confirmToken and changes nothing; call again ' +
+        'with the same arguments and the token once the user agrees.',
+      inputSchema: {
+        ...target,
+        read: z.boolean().default(true).describe('true marks read, false marks unread.'),
+        confirmToken,
+      },
+      annotations: WRITE,
+    },
+    ({ confirmToken: token, ...args }) =>
+      write('mail_mark_read', (s) =>
+        confirmWrite(context, {
+          tool: 'mail_mark_read',
+          args,
+          confirmToken: token,
+          preview: async () => {
+            const ref = await messageRef(s, args.folder, args.uid);
+            return {
+              action: args.read ? 'Mark as read' : 'Mark as unread',
+              message: shown(ref),
+              read: { from: ref.seen, to: args.read },
+              alreadyDone: ref.seen === args.read,
+            };
+          },
+          commit: async (preview) => {
+            if (!preview.alreadyDone) {
+              await setFlag(s, await messageRef(s, args.folder, args.uid), '\\Seen', args.read);
+            }
+            return { message: preview.message, read: args.read };
+          },
+        }),
+      ),
+  );
+
+  server.registerTool(
+    'mail_flag_message',
+    {
+      title: 'Flag or unflag a message',
+      description:
+        'Flag one message (`flagged: true`, the default) or clear its flag. Two steps: without ' +
+        'confirmToken it returns a preview and a confirmToken and changes nothing.',
+      inputSchema: {
+        ...target,
+        flagged: z.boolean().default(true).describe('true flags, false clears the flag.'),
+        confirmToken,
+      },
+      annotations: WRITE,
+    },
+    ({ confirmToken: token, ...args }) =>
+      write('mail_flag_message', (s) =>
+        confirmWrite(context, {
+          tool: 'mail_flag_message',
+          args,
+          confirmToken: token,
+          preview: async () => {
+            const ref = await messageRef(s, args.folder, args.uid);
+            return {
+              action: args.flagged ? 'Flag' : 'Clear flag',
+              message: shown(ref),
+              flagged: { from: ref.flagged, to: args.flagged },
+              alreadyDone: ref.flagged === args.flagged,
+            };
+          },
+          commit: async (preview) => {
+            if (!preview.alreadyDone) {
+              const ref = await messageRef(s, args.folder, args.uid);
+              await setFlag(s, ref, '\\Flagged', args.flagged);
+            }
+            return { message: preview.message, flagged: args.flagged };
+          },
+        }),
+      ),
+  );
+
+  /** Move to `destination` (or a special folder), with the shared preview/commit. */
+  const move = (
+    tool: string,
+    action: string,
+    args: { folder: string; uid: number },
+    token: string | undefined,
+    destination: (s: ImapWriteSession) => Promise<string>,
+    extraArgs: Record<string, unknown> = {},
+  ) =>
+    write(tool, (s) =>
+      confirmWrite(context, {
+        tool,
+        args: { ...args, ...extraArgs },
+        confirmToken: token,
+        preview: async () => {
+          const ref = await messageRef(s, args.folder, args.uid);
+          const to = await destination(s);
+          if (to === ref.folder) {
+            throw new WriteRefusedError(`The message is already in "${to}".`);
+          }
+          // Fails with "folder does not exist" before anything is previewed.
+          const { uidValidity } = await mailboxState(s, to);
+          return { action, message: shown(ref), to, toUidValidity: uidValidity };
+        },
+        commit: async (preview) => {
+          const ref = await messageRef(s, args.folder, args.uid);
+          const moved = await moveMessage(s, ref, preview.to);
+          return {
+            message: preview.message,
+            movedTo: moved,
+            note: 'Use the new folder and uid to read the message now.',
+          };
+        },
+      }),
+    );
+
+  server.registerTool(
+    'mail_move_message',
+    {
+      title: 'Move a message to another folder',
+      description:
+        'Move one message to another folder (path from mail_list_folders). Two steps: without ' +
+        'confirmToken it returns a preview and a confirmToken and changes nothing. The message ' +
+        'gets a new uid in the destination, returned as movedTo.',
+      inputSchema: {
+        ...target,
+        to: folder.describe('Destination folder path, exactly as returned by mail_list_folders.'),
+        confirmToken,
+      },
+      annotations: WRITE,
+    },
+    ({ confirmToken: token, to, ...args }) =>
+      move('mail_move_message', 'Move', args, token, () => Promise.resolve(to), { to }),
+  );
+
+  server.registerTool(
+    'mail_archive_message',
+    {
+      title: 'Archive a message',
+      description:
+        "Move one message to the account's Archive folder. Two steps: without confirmToken it " +
+        'returns a preview and a confirmToken and changes nothing.',
+      inputSchema: { ...target, confirmToken },
+      annotations: WRITE,
+    },
+    ({ confirmToken: token, ...args }) =>
+      move('mail_archive_message', 'Archive', args, token, (s) =>
+        findSpecialFolder(s, '\\Archive'),
+      ),
+  );
+
+  server.registerTool(
+    'mail_trash_message',
+    {
+      title: 'Move a message to Trash',
+      description:
+        'Move one message to Trash ("Deleted Messages"), where it can be recovered. Mail is ' +
+        'never permanently deleted: nothing can empty Trash or delete from it. Two steps: ' +
+        'without confirmToken it returns a preview and a confirmToken and changes nothing.',
+      inputSchema: { ...target, confirmToken },
+      annotations: DESTRUCTIVE_WRITE,
+    },
+    ({ confirmToken: token, ...args }) =>
+      move('mail_trash_message', 'Move to Trash', args, token, (s) =>
+        findSpecialFolder(s, '\\Trash'),
+      ),
+  );
+
+  /** Save a draft built by `spec`, with the shared preview/commit. */
+  const draft = (
+    tool: string,
+    args: Record<string, unknown>,
+    token: string | undefined,
+    spec: (s: ImapWriteSession) => Promise<{ draft: DraftSpec; replyingTo?: unknown }>,
+  ) =>
+    write(tool, (s) =>
+      confirmWrite(context, {
+        tool,
+        args,
+        confirmToken: token,
+        preview: async () => {
+          const drafts = await findSpecialFolder(s, '\\Drafts');
+          const built = await spec(s);
+          return {
+            action: 'Save draft (not sent)',
+            folder: drafts,
+            ...(built.replyingTo === undefined ? {} : { replyingTo: built.replyingTo }),
+            draft: built.draft,
+          };
+        },
+        commit: async (preview) => ({
+          savedTo: await saveDraft(s, preview.folder, preview.draft),
+          note: 'Saved to Drafts only. Nothing was sent: open it in Mail to review and send.',
+        }),
+      }),
+    );
+
+  server.registerTool(
+    'mail_create_draft',
+    {
+      title: 'Save a new draft',
+      description:
+        'Write a new email and save it to the Drafts folder. It is never sent: the user ' +
+        'reviews and sends it from Mail. Two steps: without confirmToken it returns a preview ' +
+        'and a confirmToken and saves nothing.',
+      inputSchema: {
+        to: recipients('To'),
+        cc: recipients('Cc'),
+        bcc: recipients('Bcc'),
+        subject: z
+          .string()
+          .max(998)
+          .regex(/^[^\r\n]*$/, 'Subject must be one line')
+          .default('')
+          .describe('Subject line.'),
+        body: bodyText,
+        from: email
+          .optional()
+          .describe('From address. Defaults to the Apple ID; Mail lets the user change it.'),
+        confirmToken,
+      },
+      annotations: WRITE,
+    },
+    ({ confirmToken: token, ...args }) =>
+      draft('mail_create_draft', args, token, () =>
+        Promise.resolve({
+          draft: {
+            from: args.from ?? context.credentials.appleId,
+            to: args.to,
+            cc: args.cc,
+            bcc: args.bcc,
+            subject: args.subject,
+            body: args.body,
+            inReplyTo: null,
+            references: [],
+          },
+        }),
+      ),
+  );
+
+  server.registerTool(
+    'mail_create_reply_draft',
+    {
+      title: 'Save a reply as a draft',
+      description:
+        'Write a reply to one message and save it to Drafts, threaded with In-Reply-To and ' +
+        'References and quoting the original below your text. It is never sent. `replyAll` ' +
+        'also copies the original recipients. Two steps: without confirmToken it returns a ' +
+        'preview and a confirmToken and saves nothing.',
+      inputSchema: {
+        ...target,
+        body: bodyText.describe('Your reply, above the quoted original. Never sent.'),
+        replyAll: z.boolean().default(false).describe('Also Cc everyone the original went to.'),
+        quoteOriginal: z.boolean().default(true).describe('Quote the original message below.'),
+        from: email
+          .optional()
+          .describe('From address. Defaults to the Apple ID; Mail lets the user change it.'),
+        confirmToken,
+      },
+      annotations: WRITE,
+    },
+    ({ confirmToken: token, ...args }) =>
+      draft('mail_create_reply_draft', args, token, async (s) => {
+        const source = await replySource(s, args.folder, args.uid);
+        const from = args.from ?? context.credentials.appleId;
+        const me = new Set([from.toLowerCase(), context.credentials.appleId.toLowerCase()]);
+        const addressesOf = (list: { address: string | null }[]) =>
+          list.map((a) => a.address).filter((a): a is string => a !== null && a !== '');
+        const to = addressesOf(source.replyTo.length > 0 ? source.replyTo : source.ref.from);
+        const seen = new Set([...me, ...to.map((a) => a.toLowerCase())]);
+        const cc = args.replyAll
+          ? addressesOf([...source.to, ...source.cc]).filter((a) => {
+              const key = a.toLowerCase();
+              if (seen.has(key)) return false;
+              seen.add(key);
+              return true;
+            })
+          : [];
+        const sender = source.ref.from[0];
+        return {
+          replyingTo: shown(source.ref),
+          draft: {
+            from,
+            to,
+            cc,
+            bcc: [],
+            subject: replySubject(source.ref.subject),
+            body: args.quoteOriginal
+              ? quoteReply(args.body, {
+                  date: source.ref.date,
+                  from: sender?.name ?? sender?.address ?? null,
+                  body: source.body,
+                })
+              : args.body,
+            inReplyTo: source.messageId,
+            references: replyReferences(source.references, source.messageId),
+          },
+        };
+      }),
+  );
+
+  server.registerTool(
+    'mail_delete_draft',
+    {
+      title: 'Delete a draft',
+      description:
+        'Delete one draft: a message in the Drafts folder marked as a draft. It is moved to ' +
+        'Trash, so it can still be recovered. Only drafts can be deleted this way; use ' +
+        'mail_trash_message for other mail. Two steps: without confirmToken it returns a ' +
+        'preview and a confirmToken and changes nothing.',
+      inputSchema: {
+        uid: uid.describe('UID of the draft in the Drafts folder (from mail_search_messages).'),
+        confirmToken,
+      },
+      annotations: DESTRUCTIVE_WRITE,
+    },
+    ({ confirmToken: token, ...args }) =>
+      write('mail_delete_draft', (s) =>
+        confirmWrite(context, {
+          tool: 'mail_delete_draft',
+          args,
+          confirmToken: token,
+          preview: async () => {
+            const drafts = await findSpecialFolder(s, '\\Drafts');
+            const ref = await messageRef(s, drafts, args.uid);
+            if (!ref.draft) {
+              throw new WriteRefusedError(
+                `Message ${args.uid} in "${drafts}" is not marked as a draft, so it was not ` +
+                  'deleted. Use mail_trash_message to move other mail to Trash.',
+              );
+            }
+            const trash = await findSpecialFolder(s, '\\Trash');
+            return { action: 'Delete draft (move to Trash)', message: shown(ref), to: trash };
+          },
+          commit: async (preview) => {
+            const ref = await messageRef(s, preview.message.folder, args.uid);
+            return { message: preview.message, movedTo: await moveMessage(s, ref, preview.to) };
+          },
+        }),
+      ),
+  );
+}
+
+async function runTool<S extends ImapSession>(
+  context: ToolContext,
+  connect: (credentials: ToolContext['credentials']) => Promise<S>,
+  tool: string,
+  work: (session: S) => Promise<Record<string, unknown>>,
 ): Promise<CallToolResult> {
   try {
     return jsonResult(await withImapSession(connect, context.credentials, work));
@@ -240,7 +645,11 @@ interface ImapErrorShape {
 
 /** Map an IMAP failure to a tool error: auth -> rate limiter, missing folder, or generic. */
 export function toToolError(context: ToolContext, tool: string, error: unknown): CallToolResult {
-  if (error instanceof NotFoundError) return errorResult(error.message);
+  const refused = writeErrorResult(error);
+  if (refused !== undefined) return refused;
+  if (error instanceof NotFoundError || error instanceof WriteRefusedError) {
+    return errorResult(error.message);
+  }
 
   const imap = (typeof error === 'object' && error !== null ? error : {}) as ImapErrorShape;
   if (imap.authenticationFailed === true) {

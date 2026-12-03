@@ -30,7 +30,10 @@ export type ImapSession = Pick<
 export type ImapConnector = (credentials: AppleCredentials) => Promise<ImapSession>;
 
 /** Connects to iCloud Mail over implicit TLS with the caller's app-specific password. */
-export const connectToICloud: ImapConnector = async (credentials) => {
+export const connectToICloud: ImapConnector = (credentials) => openICloudImap(credentials);
+
+/** The full imapflow client. Only the connectors hand it out, narrowed to a session type. */
+export async function openICloudImap(credentials: AppleCredentials): Promise<ImapFlow> {
   const client = new ImapFlow({
     host: ICLOUD_IMAP_HOST,
     port: ICLOUD_IMAP_PORT,
@@ -46,13 +49,13 @@ export const connectToICloud: ImapConnector = async (credentials) => {
   });
   await client.connect();
   return client;
-};
+}
 
 /** Run `work` on a fresh session and always tear the connection down afterwards. */
-export async function withImapSession<T>(
-  connect: ImapConnector,
+export async function withImapSession<S extends ImapSession, T>(
+  connect: (credentials: AppleCredentials) => Promise<S>,
   credentials: AppleCredentials,
-  work: (session: ImapSession) => Promise<T>,
+  work: (session: S) => Promise<T>,
 ): Promise<T> {
   const session = await connect(credentials);
   try {
