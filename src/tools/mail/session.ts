@@ -7,11 +7,23 @@ export const ICLOUD_IMAP_PORT = 993;
 /**
  * The slice of `ImapFlow` the mail tools use. Only read operations are listed on purpose: nothing
  * that writes (STORE, APPEND, COPY, MOVE, EXPUNGE, CREATE, DELETE...) can be reached through it.
- * Tests provide a fake that implements just this.
+ * `status` is IMAP STATUS, which reads counters without selecting the mailbox. `capabilities`
+ * and `serverInfo` are what the server announced at login. Tests provide a fake that implements
+ * just this.
  */
 export type ImapSession = Pick<
   ImapFlow,
-  'list' | 'getMailboxLock' | 'search' | 'fetchAll' | 'fetchOne' | 'download' | 'logout' | 'close'
+  | 'list'
+  | 'status'
+  | 'getMailboxLock'
+  | 'search'
+  | 'fetchAll'
+  | 'fetchOne'
+  | 'download'
+  | 'logout'
+  | 'close'
+  | 'capabilities'
+  | 'serverInfo'
 >;
 
 /** Opens an authenticated IMAP session for one tool call. */

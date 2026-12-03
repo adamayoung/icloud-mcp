@@ -199,6 +199,92 @@ export async function readMessage(
   });
 }
 
+/** A folder's UID counters, read with STATUS (the folder isn't selected). */
+export interface MailboxState {
+  path: string;
+  /** UIDVALIDITY as a string (it's a 32-bit unsigned value; imapflow gives a bigint). */
+  uidValidity: string;
+  /** The UID the next message to arrive will get. */
+  uidNext: number;
+  messages: number | null;
+}
+
+export async function mailboxState(session: ImapSession, path: string): Promise<MailboxState> {
+  const missing = () =>
+    new NotFoundError(
+      `Folder "${path}" does not exist or has no UIDs. Use mail_list_folders to see valid paths.`,
+    );
+  let status: Awaited<ReturnType<ImapSession['status']>>;
+  try {
+    status = await session.status(path, { messages: true, uidNext: true, uidValidity: true });
+  } catch (error) {
+    // imapflow confirms a failed STATUS with LIST and throws code "NotFound" if it's missing.
+    if ((error as { code?: unknown } | null)?.code === 'NotFound') throw missing();
+    throw error;
+  }
+  if (status === false || status.uidNext === undefined || status.uidValidity === undefined) {
+    throw missing();
+  }
+  return {
+    path,
+    uidValidity: status.uidValidity.toString(),
+    uidNext: status.uidNext,
+    messages: status.messages ?? null,
+  };
+}
+
+export interface NewMessage {
+  uid: number;
+  subject: string | null;
+  from: Address[];
+  date: string | null;
+  seen: boolean;
+  hasAttachments: boolean;
+  /** The message has a List-Id header, so it came from a mailing list. */
+  mailingList: boolean;
+}
+
+/**
+ * Messages with `fromUid <= uid < toUid` (UIDs that arrived between two `uidNext` readings),
+ * newest first, at most `limit` of them. Envelope and flags only, never bodies.
+ */
+export async function messagesInUidRange(
+  session: ImapSession,
+  path: string,
+  fromUid: number,
+  toUid: number,
+  limit: number,
+): Promise<{ total: number; messages: NewMessage[] }> {
+  if (toUid <= fromUid) return { total: 0, messages: [] };
+  return withReadOnlyMailbox(session, path, async () => {
+    const found = await session.search({ uid: `${fromUid}:${toUid - 1}` }, { uid: true });
+    // `n:m` can match the highest UID even when it's outside the range, so filter again.
+    const uids = (found || []).filter((u) => u >= fromUid && u < toUid).sort((a, b) => b - a);
+    const page = uids.slice(0, limit);
+    if (page.length === 0) return { total: uids.length, messages: [] };
+    const fetched = await session.fetchAll(
+      page.join(','),
+      { ...SUMMARY_FETCH, headers: ['list-id'] },
+      { uid: true },
+    );
+    const messages = fetched
+      .map((m) => {
+        const summary = toSummary(m);
+        return {
+          uid: summary.uid,
+          subject: summary.subject,
+          from: summary.from,
+          date: summary.date,
+          seen: summary.seen,
+          hasAttachments: summary.hasAttachments,
+          mailingList: /^list-id:/im.test(m.headers?.toString('utf8') ?? ''),
+        };
+      })
+      .sort((a, b) => b.uid - a.uid);
+    return { total: uids.length, messages };
+  });
+}
+
 export async function listAttachments(
   session: ImapSession,
   folder: string,

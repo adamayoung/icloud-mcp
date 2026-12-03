@@ -41,7 +41,20 @@ export interface CalendarCollection {
   components: string[];
   /** Whether the user can only read it (shared or subscribed calendars). */
   readOnly: boolean;
+  /** RFC 6578 sync token: changes whenever anything in the collection changes. */
+  syncToken: string | null;
 }
+
+/** The signed-in user's principal, as iCloud describes it. */
+export interface PrincipalInfo {
+  displayName: string | null;
+  /** Addresses from `calendar-user-address-set`, `mailto:` stripped, preferred one first. */
+  emails: string[];
+}
+
+/** What changed in a collection since a sync token (RFC 6578 sync-collection). */
+export type SyncResult =
+  { expired: false; token: string; changed: string[]; removed: string[] } | { expired: true };
 
 /** One `.ics` resource from a calendar. */
 export interface CalendarObject {
@@ -97,10 +110,24 @@ interface DavResponse {
   href: string;
   /** Properties from the `200 OK` propstat only. */
   props: XmlNode;
+  /** Response-level status code (sync-collection uses 404 for removed members), if any. */
+  status: number | null;
 }
+
+const statusCode = (value: unknown): number | null => {
+  const match = /^HTTP\/\d(?:\.\d)?\s+(\d{3})/.exec(text(value) ?? '');
+  return match ? Number(match[1]) : null;
+};
 
 /** Parse a `207 Multi-Status` body into responses with their successful properties. */
 export function parseMultistatus(body: string): DavResponse[] {
+  return parseMultistatusRoot(body).responses;
+}
+
+function parseMultistatusRoot(body: string): {
+  responses: DavResponse[];
+  syncToken: string | null;
+} {
   const document = asNode(xml.parse(body));
   if (!document || !('multistatus' in document)) {
     throw new CalDavError('iCloud returned an unexpected CalDAV response');
@@ -118,9 +145,9 @@ export function parseMultistatus(body: string): DavResponse[] {
       if (!propstat || !/\s200\s/.test(` ${text(propstat.status) ?? ''} `)) continue;
       Object.assign(props, asNode(propstat.prop) ?? {});
     }
-    responses.push({ href, props });
+    responses.push({ href, props, status: statusCode(response.status) });
   }
-  return responses;
+  return { responses, syncToken: text(root['sync-token']) };
 }
 
 /** Pull `X-WR-TIMEZONE` or the first `TZID` out of a `calendar-timezone` VCALENDAR. */
@@ -158,6 +185,7 @@ function toCollection(url: string, props: XmlNode): CalendarCollection | null {
     timeZone: timeZoneFromVtimezone(text(props['calendar-timezone'])),
     components,
     readOnly: privileges.length > 0 && !canWrite,
+    syncToken: text(props['sync-token']),
   };
 }
 
@@ -177,6 +205,7 @@ export class CalDavClient {
   readonly #baseUrl: string;
   readonly #timeoutMs: number;
   #home: string | undefined;
+  #principal: string | undefined;
 
   constructor(credentials: AppleCredentials, options: CalDavClientOptions = {}) {
     this.#credentials = credentials;
@@ -185,31 +214,55 @@ export class CalDavClient {
     this.#timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   }
 
-  /** The user's calendar home URL, discovered through the principal (RFC 6764 / 4791). */
-  async calendarHome(): Promise<string> {
-    if (this.#home !== undefined) return this.#home;
-
+  /** The signed-in user's principal URL (RFC 5397 `current-user-principal`). */
+  async principalUrl(): Promise<string> {
+    if (this.#principal !== undefined) return this.#principal;
     const root = await this.#propfind(
       this.#baseUrl,
       0,
       `<d:propfind ${NS}><d:prop><d:current-user-principal/></d:prop></d:propfind>`,
     );
     const principalHref = firstHref(root.responses[0]?.props['current-user-principal']);
-    if (principalHref === null) throw new CalDavError('iCloud did not return a CalDAV principal');
-    const principalUrl = new URL(principalHref, root.url).href;
+    if (principalHref === null) throw new CalDavError('iCloud did not return a DAV principal');
+    this.#principal = new URL(principalHref, root.url).href;
+    return this.#principal;
+  }
 
-    const principal = await this.#propfind(
+  /** The user's calendar home URL, discovered through the principal (RFC 6764 / 4791). */
+  async calendarHome(): Promise<string> {
+    this.#home ??= await this.#homeSet(
+      `<d:propfind ${NS}><d:prop><c:calendar-home-set/></d:prop></d:propfind>`,
+      'calendar-home-set',
+      'iCloud did not return a calendar home',
+    );
+    return this.#home;
+  }
+
+  /** Display name and email addresses of the signed-in user, from the CalDAV principal. */
+  async principalInfo(): Promise<PrincipalInfo> {
+    const principalUrl = await this.principalUrl();
+    const result = await this.#propfind(
       principalUrl,
       0,
-      `<d:propfind ${NS}><d:prop><c:calendar-home-set/></d:prop></d:propfind>`,
+      `<d:propfind ${NS}><d:prop><d:displayname/><c:calendar-user-address-set/></d:prop></d:propfind>`,
     );
-    const homeHref = firstHref(principal.responses[0]?.props['calendar-home-set']);
-    if (homeHref === null) throw new CalDavError('iCloud did not return a calendar home');
+    const props = result.responses[0]?.props ?? {};
+    const hrefs = asArray(asNode(props['calendar-user-address-set'])?.href);
+    const preferred = (h: unknown) => asNode(h)?.['@_preferred'] === '1';
+    const emails = [...hrefs.filter(preferred), ...hrefs.filter((h) => !preferred(h))]
+      .map(text)
+      .filter((h): h is string => h !== null && /^mailto:/i.test(h))
+      .map((h) => h.replace(/^mailto:/i, ''));
+    return { displayName: text(props.displayname), emails: [...new Set(emails)] };
+  }
 
+  async #homeSet(body: string, prop: string, missing: string): Promise<string> {
+    const principal = await this.#propfind(await this.principalUrl(), 0, body);
+    const homeHref = firstHref(principal.responses[0]?.props[prop]);
+    if (homeHref === null) throw new CalDavError(missing);
     const home = new URL(homeHref, principal.url);
     if (!home.pathname.endsWith('/')) home.pathname += '/';
-    this.#home = home.href;
-    return this.#home;
+    return home.href;
   }
 
   /** Every calendar collection in the home (not the inbox, outbox or notification collections). */
@@ -227,6 +280,7 @@ export class CalDavClient {
     <c:calendar-timezone/>
     <c:supported-calendar-component-set/>
     <a:calendar-color/>
+    <d:sync-token/>
   </d:prop>
 </d:propfind>`,
     );
@@ -262,13 +316,55 @@ export class CalDavClient {
   /** One calendar object, or `null` if it doesn't exist. */
   async getObject(objectUrl: string): Promise<CalendarObject | null> {
     const parent = objectUrl.slice(0, objectUrl.lastIndexOf('/') + 1);
+    const [object] = await this.multiget(parent, [objectUrl]);
+    return object ?? null;
+  }
+
+  /** Several objects from one calendar in a single calendar-multiget REPORT. */
+  async multiget(calendarUrl: string, objectUrls: string[]): Promise<CalendarObject[]> {
+    if (objectUrls.length === 0) return [];
+    const hrefs = objectUrls
+      .map((url) => `<d:href>${escapeXml(new URL(url).pathname)}</d:href>`)
+      .join('\n  ');
     const body = `<c:calendar-multiget ${NS}>
   <d:prop><d:getetag/><c:calendar-data/></d:prop>
-  <d:href>${escapeXml(new URL(objectUrl).pathname)}</d:href>
+  ${hrefs}
 </c:calendar-multiget>`;
-    const result = await this.#send('REPORT', parent, body, 1);
-    const [object] = this.#objects(result.url, parseMultistatus(result.body));
-    return object ?? null;
+    const result = await this.#send('REPORT', calendarUrl, body, 1);
+    return this.#objects(result.url, parseMultistatus(result.body));
+  }
+
+  /**
+   * Members of `collectionUrl` added, changed or removed since `token` (RFC 6578). Returns
+   * `{ expired: true }` when iCloud no longer accepts the token, so the caller can start over.
+   */
+  async syncCollection(collectionUrl: string, token: string): Promise<SyncResult> {
+    const body = `<d:sync-collection ${NS}>
+  <d:sync-token>${escapeXml(token)}</d:sync-token>
+  <d:sync-level>1</d:sync-level>
+  <d:prop><d:getetag/></d:prop>
+</d:sync-collection>`;
+    let result: { url: string; body: string };
+    try {
+      result = await this.#send('REPORT', collectionUrl, body, 1);
+    } catch (error) {
+      // RFC 6578 3.2: an invalid or expired token is a 403 or 409 (DAV:valid-sync-token).
+      if (error instanceof CalDavError && (error.status === 403 || error.status === 409)) {
+        return { expired: true };
+      }
+      throw error;
+    }
+    const { responses, syncToken } = parseMultistatusRoot(result.body);
+    if (syncToken === null) throw new CalDavError('iCloud did not return a new sync token');
+    const changed: string[] = [];
+    const removed: string[] = [];
+    const collection = new URL(collectionUrl).href;
+    for (const response of responses) {
+      const url = new URL(response.href, result.url).href;
+      if (url === collection) continue;
+      (response.status === 404 ? removed : changed).push(url);
+    }
+    return { expired: false, token: syncToken, changed, removed };
   }
 
   #objects(baseUrl: string, responses: DavResponse[]): CalendarObject[] {

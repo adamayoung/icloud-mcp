@@ -54,8 +54,9 @@ every PR. Run `npm run check` locally before pushing anyway, and say in the PR t
    failed-auth rate limiter, which is the only brute-force protection the server has (OAuth
    sign-in failures feed it too). For bearer requests it only logs: those credentials were
    verified at sign-in, and Claude.ai's traffic all shares Anthropic's IPs.
-5. **One upstream connection per tool call.** Open it with the request's credentials and close it
-   before returning (`withImapSession` does logout/close in `finally`). Nothing pooled or shared.
+5. **One upstream connection per service per tool call.** Open it with the request's credentials
+   and close it before returning (`withImapSession` does logout/close in `finally`). Nothing
+   pooled or shared.
 
 ## Layout
 
@@ -83,6 +84,8 @@ src/tools/calendar/          index.ts (tools), caldav.ts (CalDavClient), events.
                              parsing + recurrence expansion), time.ts (zones, ISO parsing)
 src/tools/contacts/          index.ts (tools), carddav.ts (CardDavClient: PROPFIND/REPORT only),
                              vcard.ts (ical.js vCard parsing + local search matching)
+src/tools/account/           tools spanning mail + DAV: changes feed (cursor.ts holds the
+                             stateless cursor), identity, diagnose.ts (connection checks)
 test/                        mirrors src; test/mail/fakeSession.ts, test/calendar/fakeICloud.ts and
                              test/contacts/fakeICloud.ts are the fakes for IMAP, CalDAV, CardDAV
 scripts/smoke.ts             manual smoke test against real iCloud (not part of `check`)
