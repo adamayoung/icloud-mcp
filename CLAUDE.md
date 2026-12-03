@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Read-only MCP server for iCloud Mail (IMAP), Calendar (CalDAV) and Contacts (CardDAV), served over the MCP
+MCP server for iCloud Mail (IMAP), Calendar (CalDAV) and Contacts (CardDAV), served over the MCP
 Streamable HTTP transport. TypeScript, ESM, Node >= 22, official `@modelcontextprotocol/sdk`,
 Express 5, zod 4, vitest. `README.md` has the user-facing docs (endpoints, config, tool tables).
 
@@ -21,13 +21,31 @@ every PR. Run `npm run check` locally before pushing anyway, and say in the PR t
 
 ## Non-negotiable rules
 
-1. **v1 is read-only.** No tool may send, move, delete, flag, mark as read, create or edit
-   anything. Register every tool with `readOnlyHint: true` and `destructiveHint: false`.
-   - IMAP: open mailboxes only through `withReadOnlyMailbox` (EXAMINE, `readOnly: true`); bodies
-     are fetched with BODY.PEEK. Never set `\Seen`. `ImapSession` in `src/tools/mail/session.ts`
-     is a `Pick` of read-only `ImapFlow` methods on purpose: don't widen it with write methods.
-   - CalDAV/CardDAV: `CalDavClient` and `CardDavClient` only send `PROPFIND` and `REPORT`. Don't
-     add PUT/DELETE/POST/MKCALENDAR.
+1. **Reads never change anything; writes only happen after a confirmed preview.**
+   - Read tools register with `READ_ONLY` (`readOnlyHint: true`, `destructiveHint: false`).
+     IMAP reads open mailboxes only through `withReadOnlyMailbox` (EXAMINE, `readOnly: true`);
+     bodies are fetched with BODY.PEEK. Never set `\Seen` from a read. `ImapSession` in
+     `src/tools/mail/session.ts` is a `Pick` of read-only `ImapFlow` methods on purpose: don't
+     widen it with write methods (writes get their own, separately named type).
+   - Write tools (v2, approved by Adam 2026-12-03) go through `confirmWrite` in
+     `src/tools/write.ts`, nothing else. Called without `confirmToken` they return a preview and
+     change nothing; the write happens only on a second call with the same arguments and the
+     token. The token is sealed (`WriteConfirmer`, `src/write/confirm.ts`), bound to the Apple ID,
+     the tool, a hash of the arguments and the preview, lasts 10 minutes and works once. If the
+     arguments or the item changed, the commit returns a new preview instead of writing. Register
+     writes with `WRITE` or, when they remove or replace something, `DESTRUCTIVE_WRITE`.
+   - **Mail is never sent.** No SMTP, no submission, anywhere. Compose and reply only save to
+     Drafts.
+   - **Mail is never permanently deleted.** "Delete" means move to Trash. No EXPUNGE, no
+     `\Deleted` outside Drafts, nothing that empties or deletes from Trash or deletes a
+     mailbox. The one exception is deleting a draft (a `\Draft` message in the Drafts folder).
+   - Approved writes: mail read/unread, flag, move, archive, move to Trash, drafts (compose,
+     reply, delete draft); calendar create/update/delete own events and RSVP (subscribed
+     calendars stay read-only); contacts create/update. Anything else (bulk actions, sending,
+     emptying Trash) needs Adam's say-so first.
+   - CalDAV/CardDAV: reads send only `PROPFIND` and `REPORT`. Writes may send `PUT`/`DELETE` on
+     a single resource inside the caller's own home, with `If-Match`/`If-None-Match`, and only
+     from a `confirmWrite` commit. No MKCALENDAR or collection deletes.
 2. **Credentials are per request and never stored or logged.** Callers send HTTP Basic
    `appleId:appPassword` (an app-specific password) on every `POST /mcp`, or a bearer token from
    our OAuth server (`src/oauth/`). The server is stateless: a new `McpServer` and transport per
@@ -80,11 +98,13 @@ src/oauth/                   OAuth 2.1 server for Claude.ai/Desktop/mobile, on w
                              OAUTH_TOKEN_KEY are set: sealer.ts (AES-GCM tokens), provider.ts
                              (SDK OAuthServerProvider), router.ts (SDK mcpAuthRouter + POST
                              /login), loginPage.ts, verify.ts (IMAP login check), replay.ts
-src/mcp/context.ts           ToolContext { credentials, logger, reportAuthFailure }
+src/mcp/context.ts           ToolContext { credentials, logger, reportAuthFailure, confirmations }
 src/mcp/server.ts            createMcpServer(context, modules) + SERVER_INSTRUCTIONS
 src/tools/index.ts           defaultToolModules: the list of ToolModules the server exposes
 src/tools/types.ts           ToolModule { name, register(server, context) }
 src/tools/result.ts          jsonResult(data) / errorResult(message)
+src/tools/write.ts           confirmWrite (preview -> commit), confirmToken field, WRITE annotations
+src/write/confirm.ts         WriteConfirmer: sealed single-use confirm tokens (HKDF of the OAuth key)
 src/tools/mail/              index.ts (tool registration + error mapping), operations.ts (IMAP
                              logic), session.ts (connect, read-only session), mime.ts, text.ts
 src/tools/calendar/          index.ts (tools), caldav.ts (CalDavClient), events.ts (ical.js
@@ -123,7 +143,14 @@ infra/                       Bicep for Azure App Service (app.bicep) + one-time 
   `calendarId/resource.ics` + optional `recurrenceId` for calendar). Validate id segments so
   they can't escape the caller's own calendar home.
 - Mail and calendar annotate slightly differently today; prefer mail's `READ_ONLY` constant
-  (`readOnlyHint: true, destructiveHint: false, openWorldHint: true`) for new tools.
+  (`readOnlyHint: true, destructiveHint: false, openWorldHint: true`) for new read tools, and
+  `WRITE` / `DESTRUCTIVE_WRITE` from `src/tools/write.ts` for write tools.
+- A write tool takes the shared `confirmToken` field and wraps its work in
+  `confirmWrite(context, { tool, args, confirmToken, preview, commit })`. `preview` reads the
+  current state and must be deterministic (no timestamps): it runs again on the commit call and
+  the token is bound to its output. Map refused tokens with `writeErrorResult(error)` first in the
+  area's error mapping. Tests must show the first call changes nothing, the token commits once,
+  and a token for other arguments, another tool or another Apple ID doesn't.
 
 To add a tool end to end, use the `add-mcp-tool` skill in `.claude/skills/`.
 
@@ -149,5 +176,6 @@ To add a tool end to end, use the `add-mcp-tool` skill in `.claude/skills/`.
 
 Deployment is Azure App Service (see `docs/deploy.md`). Keep deployment changes out of feature
 PRs, and keep the deployed app free of credentials: no secrets in app settings or the workflow
-(the OAuth key is a Key Vault reference). Write tools, attachment downloads and any server-side
-credential storage (token stores, databases of grants) are out of scope for v1.
+(the OAuth key is a Key Vault reference). Sending mail, permanently deleting mail, bulk writes,
+attachment downloads and any server-side credential storage (token stores, databases of grants)
+are out of scope.

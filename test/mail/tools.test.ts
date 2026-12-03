@@ -9,6 +9,7 @@ import { createMailTools } from '../../src/tools/mail/index.js';
 import type { ImapConnector, ImapSession } from '../../src/tools/mail/session.js';
 import { createLogger } from '../../src/util/logger.js';
 import { createFakeSession, message } from './fakeSession.js';
+import { WriteConfirmer } from '../../src/write/confirm.js';
 
 const PASSWORD = 'abcd-efgh-ijkl-mnop';
 
@@ -19,6 +20,7 @@ async function connectClient(connect: ImapConnector) {
     credentials: new AppleCredentials('me@icloud.com', PASSWORD),
     logger: createLogger({ level: 'debug', sink: (line) => lines.push(line) }),
     reportAuthFailure,
+    confirmations: new WriteConfirmer().forAccount('me@icloud.com'),
   };
   const server = createMcpServer(context, [createMailTools(connect)]);
   const client = new Client({ name: 'test', version: '0.0.0' });

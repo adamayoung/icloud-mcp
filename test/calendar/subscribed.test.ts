@@ -18,6 +18,7 @@ import {
   type Route,
 } from './fakeICloud.js';
 import { googleFeed, singleEvent } from './fixtures.js';
+import { WriteConfirmer } from '../../src/write/confirm.js';
 
 const PASSWORD = 'abcd-efgh-ijkl-mnop';
 const STANDUP_ID = `sub-1234/${feedResourceName('standup@google.com')}`;
@@ -44,6 +45,7 @@ async function connect(fetchFeed: FeedFetcher, source: string | null = FEED_URL)
       credentials: new AppleCredentials('me@icloud.com', PASSWORD),
       logger: createLogger({ level: 'debug', sink: (l) => lines.push(l) }),
       reportAuthFailure,
+      confirmations: new WriteConfirmer().forAccount('me@icloud.com'),
     },
     [createCalendarTools({ fetch, fetchFeed })],
   );
@@ -259,6 +261,7 @@ describe('subscribed calendars', () => {
         credentials: new AppleCredentials('me@icloud.com', PASSWORD),
         logger: createLogger({ level: 'debug', sink: () => undefined }),
         reportAuthFailure,
+        confirmations: new WriteConfirmer().forAccount('me@icloud.com'),
       },
       [createCalendarTools({ fetch, fetchFeed })],
     );

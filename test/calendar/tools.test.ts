@@ -14,6 +14,7 @@ import {
   singleEvent,
   weeklyEvent,
 } from './fixtures.js';
+import { WriteConfirmer } from '../../src/write/confirm.js';
 
 const CAL = 'https://p42-caldav.icloud.com/123456/calendars/';
 const PASSWORD = 'abcd-efgh-ijkl-mnop';
@@ -44,6 +45,7 @@ async function connect(routes: Route[] = []) {
       credentials: new AppleCredentials('me@icloud.com', PASSWORD),
       logger: createLogger({ level: 'debug', sink: (l) => lines.push(l) }),
       reportAuthFailure,
+      confirmations: new WriteConfirmer().forAccount('me@icloud.com'),
     },
     [createCalendarTools({ fetch })],
   );

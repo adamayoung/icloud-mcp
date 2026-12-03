@@ -7,6 +7,7 @@ import { createContactsTools } from '../../src/tools/contacts/index.js';
 import { createLogger } from '../../src/util/logger.js';
 import { fakeICloud, type Route } from './fakeICloud.js';
 import { acme, bob, group, jane } from './fixtures.js';
+import { WriteConfirmer } from '../../src/write/confirm.js';
 
 const PASSWORD = 'abcd-efgh-ijkl-mnop';
 const cards = { 'jane.vcf': jane, 'acme.vcf': acme, 'bob.vcf': bob, 'group.vcf': group };
@@ -20,6 +21,7 @@ async function connect(routes: Route[] = []) {
       credentials: new AppleCredentials('me@icloud.com', PASSWORD),
       logger: createLogger({ level: 'debug', sink: (l) => lines.push(l) }),
       reportAuthFailure,
+      confirmations: new WriteConfirmer().forAccount('me@icloud.com'),
     },
     [createContactsTools({ fetch })],
   );

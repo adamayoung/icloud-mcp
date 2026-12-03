@@ -1,5 +1,6 @@
 import type { AppleCredentials } from '../auth/credentials.js';
 import type { Logger } from '../util/logger.js';
+import type { WriteConfirmations } from '../write/confirm.js';
 
 /**
  * Everything a tool handler needs about the current request. A new context (and a new MCP server)
@@ -15,4 +16,9 @@ export interface ToolContext {
    * towards the caller's failed-auth rate limit, since only iCloud can tell a wrong password.
    */
   reportAuthFailure(): void;
+  /**
+   * Confirm tokens bound to this request's Apple ID. Write tools use them only through
+   * `confirmWrite` in `src/tools/write.ts`.
+   */
+  readonly confirmations: WriteConfirmations;
 }

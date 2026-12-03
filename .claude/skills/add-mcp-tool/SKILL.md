@@ -8,10 +8,12 @@ description: Add a new read-only MCP tool (or a new tool area) to icloud-mcp end
 Use this when adding a tool to `src/tools/mail` or `src/tools/calendar`, or a new tool area.
 Read `CLAUDE.md` first: the read-only and credential rules there are not optional.
 
-## 0. Check it fits v1
+## 0. Check it fits
 
-The tool must only read. If it would send, move, delete, flag, mark as read, create or edit
-anything (or download attachment contents), stop and ask: that's out of scope for v1.
+A read tool must only read. A write tool must be on the approved list in `CLAUDE.md` rule 1 and
+go through `confirmWrite` (`src/tools/write.ts`): take the shared `confirmToken` input, compute a
+deterministic `preview` from current state, and do the change only in `commit`. Never send mail
+or permanently delete mail. Anything not on the list (or attachment downloads): stop and ask.
 
 ## 1. Upstream logic (plain functions, no MCP)
 

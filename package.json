@@ -1,7 +1,7 @@
 {
   "name": "icloud-mcp",
   "version": "0.1.0",
-  "description": "Read-only MCP server for iCloud Mail (IMAP) and Calendar (CalDAV) over Streamable HTTP. No credentials stored server-side.",
+  "description": "MCP server for iCloud Mail (IMAP), Calendar (CalDAV) and Contacts (CardDAV) over Streamable HTTP. Writes need a confirmed preview. No credentials stored server-side.",
   "private": true,
   "type": "module",
   "license": "UNLICENSED",
