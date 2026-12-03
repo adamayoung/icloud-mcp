@@ -282,13 +282,16 @@ returns a preview and changes nothing, the second (with the `confirmToken`) writ
 
 ## Contacts tools
 
-Read-only, over CardDAV at `contacts.icloud.com`. The address book home is discovered on each call
-through the principal, like calendar.
+Over CardDAV at `contacts.icloud.com`. The address book home is discovered on each call through
+the principal, like calendar. Reads send only `PROPFIND` and `REPORT`; the two write tools work in
+[two steps](#write-tools-preview-then-commit) and end in one conditional `PUT`.
 
-| Tool                       | What it returns                                                                                                              |
-| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `contacts_search_contacts` | Contacts matching every word of `query` (name, nickname, org, title, email, phone): `id`, name, organization, emails, phones |
-| `contacts_get_contact`     | One contact in full: names, org, emails, phones, postal addresses, URLs, birthday and other dates, related names, note       |
+| Tool                       | What it returns                                                                                                                  |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `contacts_search_contacts` | Contacts matching every word of `query` (name, nickname, org, title, email, phone): `id`, name, organization, emails, phones     |
+| `contacts_get_contact`     | One contact in full: names, org, emails, phones, postal addresses, URLs, birthday and other dates, related names, note           |
+| `contacts_create_contact`  | Write. Previews the new contact plus `possibleDuplicates` (same name, email or phone), then saves it and returns its `contactId` |
+| `contacts_update_contact`  | Write (destructive). Previews each changed field as `{ from, to }`, then saves it                                                |
 
 - **Search runs on the server, not in iCloud.** iCloud ignores parts of CardDAV filters, so each
   search lists the address book with a `Depth: 1` `PROPFIND`, fetches the cards in batches of 100
@@ -301,6 +304,19 @@ through the principal, like calendar.
   resolved inside the caller's own address book home and nowhere else.
 - **Credentials only go to `*.icloud.com` over HTTPS**, with the same hand-checked redirects as
   calendar, and a CardDAV `401` counts towards the failed-auth rate limit.
+- **Writing contacts.** Both write tools take names, nickname, organization, department, job
+  title, emails, phones, postal addresses, URLs, birthday (`YYYY-MM-DD`, or `--MM-DD` without a
+  year) and note. On update a field left out stays as it is, `null` clears it, and a list
+  (`emails`, `phones`, `addresses`, `urls`) replaces the whole list. Labels such as `home`,
+  `work` and `mobile` become vCard types; `other`, `homepage` and custom labels become Apple's
+  `X-ABLabel`. Updates edit the stored card line by line, so the photo, other dates, related
+  names, social profiles and anything else the server doesn't manage are kept exactly, as are
+  entries you send back unchanged.
+- **Writes are conditional.** A new card is `PUT` with `If-None-Match: *` under a fresh UUID; an
+  update with `If-Match` on the ETag the preview read (the preview's `version`), so an edit made
+  elsewhere in between means a new preview rather than a lost change. A write never follows a
+  redirect and only ever goes to a single `.vcf` inside the caller's own address book. There is no
+  delete, and contact groups can't be changed.
 
 ## Write tools: preview, then commit
 
@@ -332,8 +348,8 @@ Hard limits, whatever the arguments: **mail is never sent** (there is no SMTP co
 ## Mail tools
 
 All mail tools open a fresh IMAP connection to `imap.mail.me.com:993` with the request's
-credentials and log out before returning. Every folder is opened with `EXAMINE` and bodies are
-fetched with `BODY.PEEK`, so nothing is ever marked as read, moved or changed.
+credentials and log out before returning. Read tools open every folder with `EXAMINE` and fetch
+bodies with `BODY.PEEK`, so reading never marks anything as read, moves or changes it.
 
 | Tool                      | What it does                                                                                                                                                                                                                                                                                                                                                                                   |
 | ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -345,6 +361,29 @@ fetched with `BODY.PEEK`, so nothing is ever marked as read, moved or changed.
 | `mail_get_attachments`    | Attachment metadata only (filename, MIME type, size, part number). Contents are never downloaded.                                                                                                                                                                                                                                                                                              |
 
 Messages are addressed by `folder` + `uid` as returned by `mail_search_messages`, `mail_search_all_folders` and `mail_list_unread`.
+
+### Mail write tools
+
+All of these [preview first and only write on a confirmed second call](#write-tools-preview-then-commit).
+Previews only `EXAMINE`; the commit `SELECT`s the folder.
+
+| Tool                      | What it does                                                                                                                                                   |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `mail_mark_read`          | Mark one message read (`read: true`, default) or unread (`\Seen`).                                                                                             |
+| `mail_flag_message`       | Flag (`flagged: true`, default) or unflag one message (`\Flagged`).                                                                                            |
+| `mail_move_message`       | Move one message to another folder (`to`). Returns its new `folder` + `uid`.                                                                                   |
+| `mail_archive_message`    | Move one message to the Archive folder.                                                                                                                        |
+| `mail_trash_message`      | Move one message to Trash (`Deleted Messages`). Refuses mail already in Trash. Destructive hint.                                                               |
+| `mail_create_draft`       | Save a new plain-text email (`to`, `cc`, `bcc`, `subject`, `body`, optional `from`, default the Apple ID) to Drafts with `\Draft`. Never sent.                 |
+| `mail_create_reply_draft` | Save a reply to `folder` + `uid` to Drafts: `Re:` subject, `In-Reply-To` and `References`, original quoted below (`quoteOriginal`), `replyAll` to Cc the rest. |
+| `mail_delete_draft`       | Delete one draft (a `\Draft` message in Drafts) by moving it to Trash. Refuses anything else. Destructive hint.                                                |
+
+**Mail is never sent and never permanently deleted.** There is no SMTP code or dependency. No
+tool can set `\Deleted`, empty or delete from Trash, or delete a folder. iCloud has no IMAP `MOVE`,
+so a move is `UID COPY` and, only once iCloud confirms the copy with `COPYUID`, a `UID EXPUNGE` of
+that one UID (`UIDPLUS`). A plain `EXPUNGE`, which would also purge other mail marked `\Deleted`,
+is never sent: without `MOVE` or `UIDPLUS` the move is refused. `test/mail/writes.test.ts` checks
+the source for any other path to a permanent delete. iCloud itself empties Trash after 30 days.
 
 iCloud IMAP has no cross-folder search (no `MULTISEARCH`), so `mail_search_all_folders` opens
 each folder with `EXAMINE`, runs `SEARCH`, and fetches only the received date of the matches.

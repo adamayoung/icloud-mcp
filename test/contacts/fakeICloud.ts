@@ -37,12 +37,12 @@ export const addressBooksResponse = multistatus(`
 const escape = (s: string) =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\r/g, '&#13;');
 
-export const cardsResponse = (cards: Record<string, string>) =>
+export const cardsResponse = (cards: Record<string, string>, etags: Record<string, string> = {}) =>
   multistatus(
     Object.entries(cards)
       .map(
         ([href, vcf]) =>
-          `<response><href>${href}</href>${ok(`<getetag>"etag-1"</getetag><card:address-data>${escape(vcf)}</card:address-data>`)}</response>`,
+          `<response><href>${href}</href>${ok(`<getetag>${escape(etags[href] ?? '"etag-1"')}</getetag><card:address-data>${escape(vcf)}</card:address-data>`)}</response>`,
       )
       .join(''),
   );
@@ -73,10 +73,17 @@ export const xmlResponse = (body: string, status = 207) =>
 
 /**
  * A fetch that answers iCloud's CardDAV discovery and serves `cards` (resource name -> vCard)
- * from the `card` address book to addressbook-query and addressbook-multiget REPORTs.
+ * from the `card` address book to addressbook-query and addressbook-multiget REPORTs. A PUT
+ * honours If-Match / If-None-Match like iCloud, stores the card in `cards` and bumps its ETag.
  */
-export function fakeICloud(cards: Record<string, string> = {}, routes: Route[] = []) {
+export function fakeICloud(initial: Record<string, string> = {}, routes: Route[] = []) {
   const requests: FakeRequest[] = [];
+  const cards: Record<string, string> = { ...initial };
+  /** Resource name -> current ETag (quoted). */
+  const etags: Record<string, string> = Object.fromEntries(
+    Object.keys(cards).map((name) => [name, '"etag-1"']),
+  );
+  let version = 1;
   const fetch = vi.fn<FetchFn>((input, init) => {
     const req: FakeRequest = {
       method: init?.method ?? 'GET',
@@ -101,6 +108,23 @@ export function fakeICloud(cards: Record<string, string> = {}, routes: Route[] =
     if (req.method === 'PROPFIND' && req.url === BOOK) {
       return Promise.resolve(xmlResponse(membersResponse(Object.keys(cards))));
     }
+    if (req.method === 'PUT' && req.url.startsWith(BOOK)) {
+      const name = decodeURIComponent(req.url.slice(BOOK.length));
+      const exists = name in cards;
+      const ifMatch = req.headers['if-match'];
+      const ifNoneMatch = req.headers['if-none-match'];
+      if (
+        (ifMatch !== undefined && (!exists || etags[name] !== ifMatch)) ||
+        (ifNoneMatch === '*' && exists)
+      ) {
+        return Promise.resolve(new Response('', { status: 412 }));
+      }
+      cards[name] = req.body;
+      etags[name] = `"etag-${++version}"`;
+      return Promise.resolve(
+        new Response(null, { status: exists ? 204 : 201, headers: { ETag: etags[name] } }),
+      );
+    }
     if (req.method === 'REPORT' && req.url === BOOK) {
       // Like iCloud, only multiget returns cards here; an unfiltered addressbook-query gets none.
       if (!req.body.includes('addressbook-multiget')) {
@@ -110,9 +134,12 @@ export function fakeICloud(cards: Record<string, string> = {}, routes: Route[] =
         ([name, vcf]) => [`/123456/carddav/card/${name}`, vcf] as const,
       );
       const wanted = entries.filter(([href]) => req.body.includes(`<d:href>${href}</d:href>`));
-      return Promise.resolve(xmlResponse(cardsResponse(Object.fromEntries(wanted))));
+      const hrefEtags = Object.fromEntries(
+        Object.entries(etags).map(([name, etag]) => [`/123456/carddav/card/${name}`, etag]),
+      );
+      return Promise.resolve(xmlResponse(cardsResponse(Object.fromEntries(wanted), hrefEtags)));
     }
     return Promise.resolve(new Response('not found', { status: 404 }));
   });
-  return { fetch, requests };
+  return { fetch, requests, cards, etags };
 }

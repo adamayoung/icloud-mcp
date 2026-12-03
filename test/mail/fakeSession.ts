@@ -1,7 +1,7 @@
 import { Readable } from 'node:stream';
 import type { FetchMessageObject, ListResponse, SearchObject } from 'imapflow';
 import { vi } from 'vitest';
-import type { ImapSession } from '../../src/tools/mail/session.js';
+import type { ImapWriteSession } from '../../src/tools/mail/writeSession.js';
 
 export interface FakeMailbox {
   messages: FetchMessageObject[];
@@ -25,6 +25,38 @@ export function createFakeSession(
 ) {
   let current: string | undefined;
   const opens: { path: string; readOnly: boolean | undefined; released: boolean }[] = [];
+  /** Every write command, in order, as `COMMAND mailbox args`. */
+  const writes: string[] = [];
+  /** Raw messages passed to APPEND. */
+  const appended: string[] = [];
+  const caps = new Map<string, boolean | number>([
+    ['IMAP4rev1', true],
+    ['IDLE', true],
+    ['UIDPLUS', true],
+  ]);
+
+  const writable = () => {
+    const open = opens.at(-1);
+    if (open === undefined || open.released || open.readOnly !== false) {
+      throw new Error('write outside a SELECTed (read-write) mailbox');
+    }
+    return box();
+  };
+  const nextUid = (b: FakeMailbox) => b.uidNext ?? Math.max(0, ...b.messages.map((m) => m.uid)) + 1;
+  const copyTo = (uid: number, destination: string) => {
+    const source = writable().messages.find((m) => m.uid === uid);
+    const target = mailboxes[destination];
+    if (source === undefined || target === undefined) return false as const;
+    const newUid = nextUid(target);
+    target.messages.push({ ...source, uid: newUid, seq: newUid, flags: new Set(source.flags) });
+    target.uidNext = newUid + 1;
+    return {
+      path: current ?? '',
+      destination,
+      uidValidity: target.uidValidity ?? 1n,
+      uidMap: new Map([[uid, newUid]]),
+    };
+  };
 
   const box = () => {
     if (current === undefined) throw new Error('no mailbox selected');
@@ -49,10 +81,7 @@ export function createFakeSession(
         uidNext: found.uidNext ?? Math.max(0, ...found.messages.map((m) => m.uid)) + 1,
       });
     }),
-    capabilities: new Map<string, boolean | number>([
-      ['IMAP4rev1', true],
-      ['IDLE', true],
-    ]),
+    capabilities: caps,
     serverInfo: { name: 'Fake IMAP', vendor: 'Example', version: '1.0' },
     getMailboxLock: vi.fn((path: string, options?: { readOnly?: boolean }) => {
       if (mailboxes[path] === undefined) {
@@ -102,11 +131,60 @@ export function createFakeSession(
         text === undefined ? {} : { meta: {}, content: Readable.from([Buffer.from(text)]) },
       );
     }),
+    messageFlagsAdd: vi.fn((uid: string, flags: string[]) => {
+      const m = writable().messages.find((x) => x.uid === Number(uid));
+      writes.push(`STORE ${current} ${uid} +${flags.join(' ')}`);
+      if (m === undefined) return Promise.resolve(false);
+      for (const f of flags) m.flags?.add(f);
+      return Promise.resolve(true);
+    }),
+    messageFlagsRemove: vi.fn((uid: string, flags: string[]) => {
+      const m = writable().messages.find((x) => x.uid === Number(uid));
+      writes.push(`STORE ${current} ${uid} -${flags.join(' ')}`);
+      if (m === undefined) return Promise.resolve(false);
+      for (const f of flags) m.flags?.delete(f);
+      return Promise.resolve(true);
+    }),
+    messageMove: vi.fn((uid: string, destination: string) => {
+      writes.push(`MOVE ${current} ${uid} ${destination}`);
+      const copied = copyTo(Number(uid), destination);
+      if (copied !== false) {
+        const b = writable();
+        b.messages = b.messages.filter((m) => m.uid !== Number(uid));
+      }
+      return Promise.resolve(copied);
+    }),
+    messageCopy: vi.fn((uid: string, destination: string) => {
+      writes.push(`COPY ${current} ${uid} ${destination}`);
+      return Promise.resolve(copyTo(Number(uid), destination));
+    }),
+    messageDelete: vi.fn((uid: string, options?: { uid?: boolean }) => {
+      writes.push(`EXPUNGE ${current} ${uid} uid=${String(options?.uid === true)}`);
+      const b = writable();
+      b.messages = b.messages.filter((m) => m.uid !== Number(uid));
+      return Promise.resolve(true);
+    }),
+    append: vi.fn((path: string, content: string, flags: string[]) => {
+      writes.push(`APPEND ${path} ${flags.join(' ')}`);
+      const target = mailboxes[path];
+      if (target === undefined) return Promise.resolve(false);
+      const uid = nextUid(target);
+      target.messages.push(message(uid, { flags: new Set(flags) }));
+      target.uidNext = uid + 1;
+      appended.push(content);
+      return Promise.resolve({ destination: path, uid, uidValidity: target.uidValidity ?? 1n });
+    }),
     logout: vi.fn(() => Promise.resolve()),
     close: vi.fn(),
   };
 
-  return { session: session as unknown as ImapSession & typeof session, opens };
+  return {
+    session: session as unknown as ImapWriteSession & typeof session,
+    opens,
+    writes,
+    appended,
+    capabilities: caps,
+  };
 }
 
 export function message(

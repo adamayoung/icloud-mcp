@@ -44,8 +44,9 @@ const namesOf = (result: { structuredContent?: Record<string, unknown> }) =>
 
 describe('contacts tools', () => {
   it('registers two read-only tools', async () => {
+    // Plus contacts_create_contact and contacts_update_contact, tested in write.test.ts.
     const { client } = await connect();
-    const { tools } = await client.listTools();
+    const tools = (await client.listTools()).tools.filter((t) => t.annotations?.readOnlyHint);
     expect(tools.map((t) => t.name).sort()).toEqual([
       'contacts_get_contact',
       'contacts_search_contacts',
