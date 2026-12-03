@@ -1,5 +1,5 @@
 import type { ListResponse } from 'imapflow';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   MAX_MATCHES_PER_FOLDER,
   searchAllFolders,
@@ -8,6 +8,7 @@ import {
   type SearchAllCriteria,
 } from '../../src/tools/mail/searchAll.js';
 import type { Folder } from '../../src/tools/mail/operations.js';
+import type { ImapSession } from '../../src/tools/mail/session.js';
 import { createFakeSession, message } from './fakeSession.js';
 
 const entry = (
@@ -94,12 +95,41 @@ describe('selectFolders', () => {
     expect(scope.map((f) => f.path)).toEqual(['INBOX', 'Projects Old']);
   });
 
-  it('limits to named folders, allows Trash when named, and reports unknown ones', () => {
+  it('limits to named folders and their subfolders, allows Trash and reports unknown ones', () => {
     const { scope, unknownFolders } = selectFolders(all, {
-      folders: ['Deleted Messages', 'Nope', 'Projects', 'INBOX', 'INBOX'],
+      folders: ['Deleted Messages', 'Nope', 'Projects', 'INBOX', 'INBOX', 'Projects/Beta'],
     });
-    expect(scope.map((f) => f.path)).toEqual(['INBOX', 'Deleted Messages']);
-    expect(unknownFolders).toEqual(['Nope', 'Projects']);
+    expect(scope.map((f) => f.path)).toEqual([
+      'INBOX',
+      'Deleted Messages',
+      'Projects/Alpha',
+      'Projects/Beta',
+    ]);
+    expect(unknownFolders).toEqual(['Nope']);
+  });
+
+  it('orders Inbox, Sent and Archive first, then the largest folders', () => {
+    const { scope } = selectFolders(
+      [
+        folder('A small', { messages: 3 }),
+        folder('Sent Messages', { specialUse: '\\Sent', messages: 1 }),
+        folder('Z big', { messages: 900 }),
+        folder('Archive', { specialUse: '\\Archive', messages: 2 }),
+        folder('INBOX', { specialUse: '\\Inbox', messages: 1 }),
+        folder('M medium', { messages: 50 }),
+        folder('B small', { messages: 3 }),
+      ],
+      {},
+    );
+    expect(scope.map((f) => f.path)).toEqual([
+      'INBOX',
+      'Sent Messages',
+      'Archive',
+      'Z big',
+      'M medium',
+      'A small',
+      'B small',
+    ]);
   });
 });
 
@@ -141,7 +171,7 @@ describe('searchAllFolders', () => {
       complete: true,
       foldersSearched: 3,
       foldersSkippedEmpty: 1,
-      foldersNotSearched: [],
+      foldersNotSearched: { count: 0, topLevel: [] },
       failedFolders: [],
       cappedFolders: [],
     });
@@ -179,10 +209,15 @@ describe('searchAllFolders', () => {
       return Promise.resolve([1, 3]);
     });
 
-    const result = await searchAllFolders(session, criteria({ timeBudgetMs: 15_000 }), () => clock);
+    const result = await searchAllFolders(session, criteria({ timeBudgetMs: 15_000 }), {
+      now: () => clock,
+    });
 
     expect(result.foldersSearched).toBe(2);
-    expect(result.foldersNotSearched).toEqual(['Old/2019']);
+    expect(result.foldersNotSearched).toEqual({
+      count: 1,
+      topLevel: [{ folder: 'Old', count: 1 }],
+    });
     expect(result.complete).toBe(false);
     expect(result.note).toMatch(/1 folder\(s\) not searched/);
     expect(result.messages.length).toBeGreaterThan(0);
@@ -222,5 +257,151 @@ describe('searchAllFolders', () => {
       { uid: true, internalDate: true },
       { uid: true },
     );
+  });
+});
+
+describe('searchAllFolders in parallel', () => {
+  const many = (n: number) => {
+    const boxes: Record<string, { messages: ReturnType<typeof on>[] }> = {};
+    const list: ListResponse[] = [];
+    for (let i = 1; i <= n; i += 1) {
+      const path = `Work/F${String(i).padStart(2, '0')}`;
+      boxes[path] = { messages: [on(i, (i % 28) + 1)] };
+      list.push(entry(path, 1));
+    }
+    return { boxes, list };
+  };
+  /** Makes every search wait a tick so sessions really interleave. */
+  const slow = (session: ReturnType<typeof createFakeSession>['session']) => {
+    const original = session.search.getMockImplementation();
+    session.search.mockImplementation(
+      (...args: Parameters<NonNullable<typeof original>>) =>
+        new Promise((resolve) => setTimeout(() => resolve(original!(...args)), 1)),
+    );
+    return session;
+  };
+
+  it('spreads folders over extra connections and logs every one out', async () => {
+    const { boxes, list } = many(40);
+    const primary = createFakeSession(boxes, list);
+    slow(primary.session);
+    const extras = Array.from({ length: 4 }, () => createFakeSession(boxes, list));
+    extras.forEach((e) => slow(e.session));
+    let next = 0;
+    const openSession = vi.fn(() => {
+      const e = extras[next];
+      next += 1;
+      return e === undefined ? Promise.reject(new Error('no more')) : Promise.resolve(e.session);
+    });
+
+    const result = await searchAllFolders(primary.session, criteria({ limit: 50 }), {
+      openSession,
+    });
+
+    expect(openSession).toHaveBeenCalledTimes(4);
+    expect(result).toMatchObject({ complete: true, foldersSearched: 40, total: 40 });
+    expect(result.connections).toBe(5);
+    expect(result.messages).toHaveLength(40);
+    for (const e of extras) {
+      expect(e.opens.length).toBeGreaterThan(0);
+      expect(e.opens.every((o) => o.readOnly === true && o.released)).toBe(true);
+      // imapflow LISTs a folder before selecting it unless the session has listed already.
+      expect(e.session.list).toHaveBeenCalledTimes(1);
+    }
+    await vi.waitFor(() => extras.forEach((e) => expect(e.session.logout).toHaveBeenCalled()));
+    // The caller closes the primary session itself.
+    expect(primary.session.logout).not.toHaveBeenCalled();
+    const searched = [primary, ...extras].flatMap((e) => e.opens.map((o) => o.path));
+    expect(new Set(searched).size).toBe(40);
+  });
+
+  it('opens no extra connections for a handful of folders', async () => {
+    const { boxes, list } = many(5);
+    const { session } = createFakeSession(boxes, list);
+    const openSession = vi.fn<() => Promise<ImapSession>>();
+    const result = await searchAllFolders(session, criteria(), { openSession });
+    expect(openSession).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ complete: true, connections: 1, foldersSearched: 5 });
+  });
+
+  it('carries on with fewer connections when extras cannot connect', async () => {
+    const { boxes, list } = many(40);
+    const { session } = createFakeSession(boxes, list);
+    const openSession = vi.fn(() => Promise.reject(new Error('too many connections')));
+    const result = await searchAllFolders(session, criteria(), { openSession });
+    expect(openSession).toHaveBeenCalledTimes(4);
+    expect(result).toMatchObject({ complete: true, connections: 1, foldersSearched: 40 });
+  });
+
+  it('does not wait for a connection that is still connecting once the work is done', async () => {
+    const { boxes, list } = many(40);
+    const { session } = createFakeSession(boxes, list);
+    const late = createFakeSession(boxes, list);
+    let connected: (s: ImapSession) => void = () => undefined;
+    const openSession = () => new Promise<ImapSession>((resolve) => (connected = resolve));
+    const result = await searchAllFolders(session, criteria(), { openSession, maxConnections: 2 });
+    expect(result).toMatchObject({ complete: true, connections: 1, foldersSearched: 40 });
+    connected(late.session);
+    await vi.waitFor(() => expect(late.session.logout).toHaveBeenCalled());
+    expect(late.opens).toEqual([]);
+  });
+
+  it('leaves the folders to other connections when one connection dies', async () => {
+    const { boxes, list } = many(40);
+    const primary = createFakeSession(boxes, list);
+    slow(primary.session);
+    const dead = createFakeSession(boxes, list);
+    dead.session.search.mockRejectedValue(new Error('socket closed'));
+    const result = await searchAllFolders(primary.session, criteria({ limit: 50 }), {
+      openSession: () => Promise.resolve(dead.session),
+      maxConnections: 2,
+    });
+    expect(result.failedFolders).toHaveLength(3);
+    expect(result.foldersSearched).toBe(37);
+    expect(result.foldersNotSearched.count).toBe(0);
+    expect(result.complete).toBe(false);
+  });
+
+  it('stops every connection on an auth failure', async () => {
+    const { boxes, list } = many(40);
+    const primary = createFakeSession(boxes, list);
+    slow(primary.session);
+    const extra = createFakeSession(boxes, list);
+    extra.session.search.mockRejectedValue(
+      Object.assign(new Error('auth'), { authenticationFailed: true }),
+    );
+    await expect(
+      searchAllFolders(primary.session, criteria(), {
+        openSession: () => Promise.resolve(extra.session),
+        maxConnections: 2,
+      }),
+    ).rejects.toThrow('auth');
+    expect(primary.opens.length).toBeLessThan(40);
+  });
+
+  it('groups folders not reached by top-level folder', async () => {
+    const { session } = createFakeSession(
+      {
+        INBOX: { messages: [on(1, 1)] },
+        'Work/A': { messages: [on(2, 1)] },
+        'Work/B': { messages: [on(3, 1)] },
+        Receipts: { messages: [on(4, 1)] },
+      },
+      [entry('INBOX', 9), entry('Work/A', 3), entry('Work/B', 2), entry('Receipts', 1)],
+    );
+    let clock = 0;
+    session.search.mockImplementation(() => {
+      clock += 30_000;
+      return Promise.resolve([]);
+    });
+    const result = await searchAllFolders(session, criteria(), { now: () => clock });
+    expect(result.foldersSearched).toBe(1);
+    expect(result.foldersNotSearched).toEqual({
+      count: 3,
+      topLevel: [
+        { folder: 'Work', count: 2 },
+        { folder: 'Receipts', count: 1 },
+      ],
+    });
   });
 });

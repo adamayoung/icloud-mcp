@@ -193,6 +193,43 @@ describe('mail tools', () => {
     expect(session.logout).toHaveBeenCalledTimes(1);
   });
 
+  it('opens extra connections with the same credentials for a big search, and closes them', async () => {
+    const boxes: Record<string, { messages: ReturnType<typeof message>[] }> = {};
+    const list: ListResponse[] = [];
+    for (let i = 1; i <= 30; i += 1) {
+      boxes[`F${i}`] = { messages: [message(i)] };
+      list.push({ ...listEntry(`F${i}`), status: { path: `F${i}`, messages: 1 } });
+    }
+    const sessions: ReturnType<typeof createFakeSession>[] = [];
+    const connect = vi.fn<ImapConnector>((credentials) => {
+      expect(credentials.appPassword).toBe(PASSWORD);
+      // The second extra connection is refused (connection limit): the search carries on.
+      if (sessions.length === 2) {
+        sessions.push(createFakeSession({}));
+        return Promise.reject(new Error('Too many simultaneous connections'));
+      }
+      const fake = createFakeSession(boxes, list);
+      sessions.push(fake);
+      return Promise.resolve(fake.session);
+    });
+    const { client, lines, reportAuthFailure } = await connectClient(connect);
+
+    const result = await client.callTool({ name: 'mail_search_all_folders', arguments: {} });
+
+    expect(result.isError).toBeFalsy();
+    expect(connect).toHaveBeenCalledTimes(4);
+    expect(result.structuredContent).toMatchObject({ complete: true, foldersSearched: 30 });
+    await vi.waitFor(() => {
+      for (const [i, fake] of sessions.entries()) {
+        if (i !== 2) expect(fake.session.logout).toHaveBeenCalledTimes(1);
+      }
+    });
+    expect(reportAuthFailure).not.toHaveBeenCalled();
+    expect(lines.join('\n') + textOf(result)).not.toContain(PASSWORD);
+    // The fixture mail is addressed to me@icloud.com, so only the logs are checked for it.
+    expect(lines.join('\n')).not.toContain('me@icloud.com');
+  });
+
   it.each([
     { limit: 51 },
     { offset: 1001 },
