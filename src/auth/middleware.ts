@@ -20,7 +20,18 @@ export interface BasicAuthOptions {
 
 /** Key used for rate limiting. `trust proxy` decides whether X-Forwarded-For is honoured. */
 export function clientKey(req: Request): string {
-  return req.ip ?? req.socket.remoteAddress ?? 'unknown';
+  return stripPort(req.ip ?? req.socket.remoteAddress ?? 'unknown');
+}
+
+/**
+ * Azure App Service's front end writes X-Forwarded-For as `ip:port`, and the port changes per
+ * connection. Drop it so every request from one client shares a rate-limit bucket.
+ */
+export function stripPort(address: string): string {
+  const ipv4 = /^(\d{1,3}(?:\.\d{1,3}){3}):\d+$/.exec(address)?.[1];
+  if (ipv4 !== undefined) return ipv4;
+  const ipv6 = /^\[([^\]]+)\](?::\d+)?$/.exec(address)?.[1];
+  return ipv6 ?? address;
 }
 
 /**
