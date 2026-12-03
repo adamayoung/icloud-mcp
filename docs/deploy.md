@@ -246,4 +246,15 @@ ROTATE=1 ./infra/oauth-setup.sh
 az webapp restart -g rg-icloud-mcp -n <app>
 ```
 
+**Other OAuth clients** (ChatGPT, other assistants) need their callback URL allowlisted. Set
+`OAUTH_REDIRECT_URIS` to a comma-separated list of exact https URLs and redeploy:
+
+```bash
+gh variable set OAUTH_REDIRECT_URIS --body "https://chatgpt.com/connector_platform_oauth_redirect"
+```
+
+ChatGPT uses that stable URL for servers that send RFC 9207 `iss` (this one does). If its
+connector page shows a `https://chatgpt.com/connector/oauth/<id>` URL instead, add that too.
+Clients register by DCR; CIMD isn't advertised.
+
 To turn OAuth off, delete the two variables and redeploy. Basic auth works either way.
