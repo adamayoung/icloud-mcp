@@ -47,15 +47,26 @@ export interface SearchAllResult {
   foldersSearched: number;
   /** Folders in scope that LIST-STATUS showed had nothing that could match, so weren't opened. */
   foldersSkippedEmpty: number;
-  /** In scope but not reached before the time budget ran out. */
-  foldersNotSearched: string[];
+  /**
+   * In scope but not reached before the time budget ran out: how many, grouped by top-level
+   * folder (a top-level path passed in `folders` searches everything under it).
+   */
+  foldersNotSearched: NotSearched;
   /** Folders whose search failed. */
   failedFolders: string[];
   /** Paths given in `folders` that don't exist or can't hold messages. */
   unknownFolders: string[];
   /** Folders with more matches than were merged; only their newest matches are included. */
   cappedFolders: { folder: string; matches: number }[];
+  /** IMAP connections that searched folders. */
+  connections: number;
+  elapsedMs: number;
   note?: string;
+}
+
+export interface NotSearched {
+  count: number;
+  topLevel: { folder: string; count: number }[];
 }
 
 interface Hit {
@@ -65,8 +76,36 @@ interface Hit {
 }
 
 /**
- * Search every folder in scope on one connection, one folder at a time (IMAP has no
- * cross-folder search on iCloud: no MULTISEARCH), then merge newest first by received date.
+ * Most IMAP connections one search uses, the caller's own included. iCloud searches one folder at
+ * a time per connection and each folder costs a few round trips, so a handful of connections in
+ * parallel cuts a ~170-folder search from about a minute to seconds. Kept small because iCloud
+ * caps connections per account, and the user's own Mail apps hold some of them.
+ */
+export const MAX_CONNECTIONS = 5;
+
+/** Only open another connection for every this many folders still to search. */
+const FOLDERS_PER_EXTRA_CONNECTION = 8;
+
+export interface SearchAllOptions {
+  /**
+   * Opens another session with the same credentials, for searching folders in parallel. Extra
+   * sessions that fail to open are ignored: the search carries on with fewer connections.
+   */
+  openSession?: () => Promise<ImapSession>;
+  maxConnections?: number;
+  now?: () => number;
+}
+
+interface Worker {
+  session: ImapSession;
+  consecutiveFailures: number;
+  retired: boolean;
+}
+
+/**
+ * Search every folder in scope and merge newest first by received date. IMAP has no
+ * cross-folder search on iCloud (no MULTISEARCH), so each folder is opened and searched on its
+ * own; up to `maxConnections` sessions take folders from a shared queue in parallel.
  *
  * Pass 1 opens each folder read-only, runs SEARCH and fetches only UID + INTERNALDATE for the
  * matches. Pass 2 fetches full summaries for just the requested page.
@@ -74,72 +113,135 @@ interface Hit {
 export async function searchAllFolders(
   session: ImapSession,
   criteria: SearchAllCriteria,
-  now: () => number = Date.now,
+  options: SearchAllOptions = {},
 ): Promise<SearchAllResult> {
+  const now = options.now ?? Date.now;
   const started = now();
   const all = await listFolders(session);
   const { scope, unknownFolders } = selectFolders(all, criteria);
+
+  let foldersSkippedEmpty = 0;
+  const queue: Folder[] = [];
+  for (const folder of scope) {
+    if (couldNotMatch(folder, criteria)) foldersSkippedEmpty += 1;
+    else queue.push(folder);
+  }
 
   const query = toSearchQuery({ ...criteria, folder: '' });
   const hits: Hit[] = [];
   const failedFolders: string[] = [];
   const cappedFolders: SearchAllResult['cappedFolders'] = [];
-  const foldersNotSearched: string[] = [];
+  const notSearched: Folder[] = [];
   let foldersSearched = 0;
   let totalMatches = 0;
-  let foldersSkippedEmpty = 0;
-  let consecutiveFailures = 0;
+  let fatal: { error: unknown } | undefined;
 
-  for (const folder of scope) {
-    if (couldNotMatch(folder, criteria)) {
-      foldersSkippedEmpty += 1;
-      continue;
+  const searchOne = async (worker: Worker, folder: Folder) => {
+    const s = worker.session;
+    const found = await withReadOnlyMailbox(s, folder.path, async () => {
+      const uids = ((await s.search(query, { uid: true })) || []).slice().sort((a, b) => b - a);
+      const kept = uids.slice(0, MAX_MATCHES_PER_FOLDER);
+      if (kept.length === 0) return { matches: 0, dated: [] as Hit[] };
+      const fetched = await s.fetchAll(
+        toSequenceSet(kept),
+        { uid: true, internalDate: true },
+        { uid: true },
+      );
+      const dated = fetched.map((m) => ({
+        folder: folder.path,
+        uid: m.uid,
+        received: timeOf(m.internalDate),
+      }));
+      return { matches: uids.length, dated };
+    });
+    foldersSearched += 1;
+    totalMatches += found.matches;
+    hits.push(...found.dated);
+    if (found.matches > found.dated.length) {
+      cappedFolders.push({ folder: folder.path, matches: found.matches });
     }
-    if (now() - started >= criteria.timeBudgetMs) {
-      foldersNotSearched.push(folder.path);
-      continue;
-    }
-    try {
-      const found = await withReadOnlyMailbox(session, folder.path, async () => {
-        const uids = ((await session.search(query, { uid: true })) || [])
-          .slice()
-          .sort((a, b) => b - a);
-        const kept = uids.slice(0, MAX_MATCHES_PER_FOLDER);
-        if (kept.length === 0) return { matches: 0, dated: [] as Hit[] };
-        const fetched = await session.fetchAll(
-          toSequenceSet(kept),
-          { uid: true, internalDate: true },
-          { uid: true },
-        );
-        const dated = fetched.map((m) => ({
-          folder: folder.path,
-          uid: m.uid,
-          received: timeOf(m.internalDate),
-        }));
-        return { matches: uids.length, dated };
-      });
-      consecutiveFailures = 0;
-      foldersSearched += 1;
-      totalMatches += found.matches;
-      hits.push(...found.dated);
-      if (found.matches > found.dated.length) {
-        cappedFolders.push({ folder: folder.path, matches: found.matches });
+  };
+
+  const workers: Worker[] = [];
+  const run = async (worker: Worker) => {
+    workers.push(worker);
+    for (;;) {
+      if (fatal !== undefined || worker.retired) return;
+      const folder = queue.shift();
+      if (folder === undefined) return;
+      if (now() - started >= criteria.timeBudgetMs) {
+        notSearched.push(folder, ...queue.splice(0));
+        return;
       }
-    } catch (error) {
-      if (isAuthFailure(error)) throw error;
-      failedFolders.push(folder.path);
-      consecutiveFailures += 1;
-      if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) throw error;
+      try {
+        await searchOne(worker, folder);
+        worker.consecutiveFailures = 0;
+      } catch (error) {
+        if (isAuthFailure(error)) {
+          fatal ??= { error };
+          return;
+        }
+        failedFolders.push(folder.path);
+        worker.consecutiveFailures += 1;
+        // Several failures in a row: this connection is likely gone. Leave the rest to others.
+        if (worker.consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
+          worker.retired = true;
+          if (workers.every((w) => w.retired)) fatal ??= { error };
+          return;
+        }
+      }
     }
-  }
+  };
 
-  hits.sort((a, b) => b.received - a.received || a.folder.localeCompare(b.folder) || b.uid - a.uid);
-  const page = hits.slice(criteria.offset, criteria.offset + criteria.limit);
-  const messages = await fetchSummaries(session, page);
+  const active = new Set<Promise<void>>();
+  const extras = openExtraSessions(options, queue.length);
+  const primary = run({ session, consecutiveFailures: 0, retired: false });
+  const helpers = extras.map(async (opening) => {
+    const extra = await opening;
+    // A connection that came up after the work ran out has nothing to do.
+    if (extra === undefined || queue.length === 0 || fatal !== undefined) return;
+    // Selecting a folder imapflow hasn't LISTed costs an extra LIST round trip each time, so
+    // list once up front.
+    try {
+      await extra.list();
+    } catch {
+      return;
+    }
+    const running = run({ session: extra, consecutiveFailures: 0, retired: false });
+    active.add(running);
+    await running;
+    active.delete(running);
+  });
+
+  let messages: FolderMessage[];
+  let page: Hit[];
+  try {
+    await primary;
+    while (active.size > 0) await Promise.all([...active]);
+    // Only wait for connections still being opened if there is work left for them (every
+    // connection so far gave up). Otherwise a slow connect would hold up the result.
+    if (queue.length > 0 && fatal === undefined) await Promise.all(helpers);
+    // Anything left means every connection gave up before reaching it.
+    notSearched.push(...queue.splice(0));
+    if (fatal !== undefined) throw fatal.error;
+
+    hits.sort(
+      (a, b) => b.received - a.received || a.folder.localeCompare(b.folder) || b.uid - a.uid,
+    );
+    page = hits.slice(criteria.offset, criteria.offset + criteria.limit);
+    // Any connection can fetch the page; use one that hasn't been failing.
+    const live = workers.find((w) => !w.retired)?.session ?? session;
+    messages = await fetchSummaries(live, page);
+  } finally {
+    closeSessions(extras);
+  }
 
   const end = criteria.offset + page.length;
   const complete =
-    foldersNotSearched.length === 0 && failedFolders.length === 0 && cappedFolders.length === 0;
+    notSearched.length === 0 && failedFolders.length === 0 && cappedFolders.length === 0;
+  const order = new Map(scope.map((f, i) => [f.path, i]));
+  const inScopeOrder = (paths: string[]) =>
+    paths.sort((a, b) => (order.get(a) ?? 0) - (order.get(b) ?? 0));
 
   return {
     total: totalMatches,
@@ -150,12 +252,45 @@ export async function searchAllFolders(
     complete,
     foldersSearched,
     foldersSkippedEmpty,
-    foldersNotSearched,
-    failedFolders,
+    foldersNotSearched: summarizeNotSearched(notSearched),
+    failedFolders: inScopeOrder(failedFolders),
     unknownFolders,
-    cappedFolders,
-    ...(complete ? {} : { note: noteFor(foldersNotSearched, failedFolders, cappedFolders) }),
+    cappedFolders: cappedFolders.sort(
+      (a, b) => (order.get(a.folder) ?? 0) - (order.get(b.folder) ?? 0),
+    ),
+    connections: workers.length,
+    elapsedMs: now() - started,
+    ...(complete ? {} : { note: noteFor(notSearched.length, failedFolders, cappedFolders) }),
   };
+}
+
+/** Start opening extra sessions for the parallel search; failures resolve to undefined. */
+function openExtraSessions(
+  options: SearchAllOptions,
+  folders: number,
+): Promise<ImapSession | undefined>[] {
+  if (options.openSession === undefined) return [];
+  const max = Math.max(1, options.maxConnections ?? MAX_CONNECTIONS);
+  const count = Math.min(max - 1, Math.floor((folders - 1) / FOLDERS_PER_EXTRA_CONNECTION));
+  const open = options.openSession;
+  return Array.from({ length: Math.max(0, count) }, () => open().catch(() => undefined));
+}
+
+/**
+ * Log out of every extra session. Ones still connecting are closed when they finish, without
+ * holding up the result.
+ */
+function closeSessions(extras: Promise<ImapSession | undefined>[]): void {
+  for (const opening of extras) {
+    void opening.then(async (extra) => {
+      if (extra === undefined) return;
+      try {
+        await extra.logout();
+      } catch {
+        extra.close();
+      }
+    });
+  }
 }
 
 /** Which folders to search, Inbox first and then by path. */
@@ -168,13 +303,13 @@ export function selectFolders(
   const unknownFolders: string[] = [];
 
   if (criteria.folders !== undefined && criteria.folders.length > 0) {
-    const byPath = new Map(selectable.map((f) => [f.path, f]));
-    scope = [];
+    const chosen = new Set<Folder>();
     for (const path of new Set(criteria.folders)) {
-      const found = byPath.get(path);
-      if (found === undefined) unknownFolders.push(path);
-      else scope.push(found);
+      const found = all.filter((f) => isAtOrUnder(f, path));
+      if (!found.some((f) => f.selectable)) unknownFolders.push(path);
+      for (const f of found) if (f.selectable) chosen.add(f);
     }
+    scope = [...chosen];
   } else {
     scope = selectable.filter(
       (f) =>
@@ -184,13 +319,48 @@ export function selectFolders(
   }
 
   const excluded = criteria.excludeFolders ?? [];
-  scope = scope.filter(
-    (f) => !excluded.some((x) => f.path === x || f.path.startsWith(`${x}${f.delimiter}`)),
-  );
+  scope = scope.filter((f) => !excluded.some((x) => isAtOrUnder(f, x)));
 
-  const isInbox = (f: Folder) => f.path.toUpperCase() === 'INBOX';
-  scope.sort((a, b) => Number(isInbox(b)) - Number(isInbox(a)) || a.path.localeCompare(b.path));
+  scope.sort(
+    (a, b) =>
+      priorityOf(a) - priorityOf(b) ||
+      (b.messages ?? 0) - (a.messages ?? 0) ||
+      a.path.localeCompare(b.path),
+  );
   return { scope, unknownFolders: unknownFolders.sort() };
+}
+
+/**
+ * Search order, so that running out of time loses the least likely folders: Inbox, Sent and
+ * Archive first, then the rest largest first. Large folders going early also keeps one big
+ * folder from finishing last on its own connection.
+ */
+function priorityOf(folder: Folder): number {
+  if (folder.path.toUpperCase() === 'INBOX') return 0;
+  const use = (folder.specialUse ?? '').toLowerCase();
+  if (use === '\\sent') return 1;
+  if (use === '\\archive') return 2;
+  return 3;
+}
+
+function isAtOrUnder(folder: Folder, path: string): boolean {
+  if (folder.path === path) return true;
+  return folder.delimiter !== '' && folder.path.startsWith(`${path}${folder.delimiter}`);
+}
+
+/** Count of folders not reached, grouped by their top-level folder, biggest group first. */
+function summarizeNotSearched(folders: Folder[]): NotSearched {
+  const groups = new Map<string, number>();
+  for (const f of folders) {
+    const top = f.delimiter ? (f.path.split(f.delimiter)[0] ?? f.path) : f.path;
+    groups.set(top, (groups.get(top) ?? 0) + 1);
+  }
+  return {
+    count: folders.length,
+    topLevel: [...groups]
+      .map(([folder, count]) => ({ folder, count }))
+      .sort((a, b) => b.count - a.count || a.folder.localeCompare(b.folder)),
+  };
 }
 
 /** LIST-STATUS counts that rule a folder out without opening it. */
@@ -252,15 +422,16 @@ function isAuthFailure(error: unknown): boolean {
 }
 
 function noteFor(
-  notSearched: string[],
+  notSearched: number,
   failed: string[],
   capped: SearchAllResult['cappedFolders'],
 ): string {
   const parts: string[] = [];
-  if (notSearched.length > 0) {
+  if (notSearched > 0) {
     parts.push(
-      `Ran out of time with ${notSearched.length} folder(s) not searched (listed in ` +
-        'foldersNotSearched). Search those with `folders`, or narrow the filters.',
+      `Ran out of time with ${notSearched} folder(s) not searched (grouped by top-level ` +
+        'folder in foldersNotSearched). Search those with `folders` (a top-level folder ' +
+        'includes its subfolders), raise timeBudgetSeconds, or narrow the filters.',
     );
   }
   if (failed.length > 0) parts.push(`${failed.length} folder(s) could not be searched.`);

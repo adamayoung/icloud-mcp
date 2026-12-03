@@ -102,17 +102,21 @@ export function createMailTools(connect: ImapConnector = connectToICloud): ToolM
             'Search every mail folder at once and merge the matches newest first (by received ' +
             'date), each with its `folder` and `uid` for mail_read_message. Same filters as ' +
             'mail_search_messages. Trash and Junk are skipped unless `includeTrashAndJunk` is ' +
-            'set or they are named in `folders`. iCloud searches one folder at a time, so this ' +
-            'can take several seconds; it stops starting new folders after `timeBudgetSeconds` ' +
-            'and returns what it found with `complete: false`, the folders it did not reach in ' +
-            '`foldersNotSearched`, and a `note`. Page with `offset` and `nextOffset`.',
+            'set or they are named in `folders`. Folders are searched a few at a time, Inbox, ' +
+            'Sent and Archive first, then largest first. It stops starting new folders after ' +
+            '`timeBudgetSeconds` and returns what it found with `complete: false`, a count of ' +
+            'the folders it did not reach grouped by top-level folder in `foldersNotSearched`, ' +
+            'and a `note`. Page with `offset` and `nextOffset`.',
           inputSchema: {
             ...filters,
             folders: z
               .array(folder)
               .max(200)
               .optional()
-              .describe('Only search these folders (paths from mail_list_folders).'),
+              .describe(
+                'Only search these folders and any folders inside them (paths from ' +
+                  'mail_list_folders).',
+              ),
             excludeFolders: z
               .array(folder)
               .max(200)
@@ -133,7 +137,12 @@ export function createMailTools(connect: ImapConnector = connectToICloud): ToolM
         },
         ({ timeBudgetSeconds, ...args }) =>
           run('mail_search_all_folders', async (s) => ({
-            ...(await searchAllFolders(s, { ...args, timeBudgetMs: timeBudgetSeconds * 1000 })),
+            ...(await searchAllFolders(
+              s,
+              { ...args, timeBudgetMs: timeBudgetSeconds * 1000 },
+              // Extra connections for searching folders in parallel, with the same credentials.
+              { openSession: () => connect(context.credentials) },
+            )),
           })),
       );
 

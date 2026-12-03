@@ -56,7 +56,9 @@ every PR. Run `npm run check` locally before pushing anyway, and say in the PR t
    verified at sign-in, and Claude.ai's traffic all shares Anthropic's IPs.
 5. **One upstream connection per service per tool call.** Open it with the request's credentials
    and close it before returning (`withImapSession` does logout/close in `finally`). Nothing
-   pooled or shared.
+   pooled or shared. The one exception is `mail_search_all_folders`, which opens at most
+   `MAX_CONNECTIONS` (5) IMAP connections in all for the same call, to search folders in
+   parallel, and logs them all out when it finishes; never across calls.
 
 ## Layout
 
