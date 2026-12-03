@@ -24,6 +24,19 @@ const probeTools: ToolModule = {
       () => jsonResult({ appleId: context.credentials.appleId }),
     );
     server.registerTool(
+      'stamp',
+      {
+        description: 'Issue or check a confirm token',
+        inputSchema: { token: z.string().optional() },
+      },
+      ({ token }) =>
+        jsonResult(
+          token === undefined
+            ? { ...context.confirmations.issue('stamp', 'h') }
+            : { check: context.confirmations.check('stamp', token) },
+        ),
+    );
+    server.registerTool(
       'reject',
       { description: 'Simulate iCloud rejecting the password', inputSchema: { n: z.number() } },
       () => {
@@ -100,6 +113,7 @@ describe('HTTP app', () => {
       .send(rpc('tools/list'));
     expect(list.body.result.tools.map((t: { name: string }) => t.name)).toEqual([
       'whoami',
+      'stamp',
       'reject',
     ]);
   });
@@ -115,6 +129,26 @@ describe('HTTP app', () => {
     const [a, b] = await Promise.all([call('a@icloud.com'), call('b@icloud.com')]);
     expect(a.body.result.structuredContent).toEqual({ appleId: 'a@icloud.com' });
     expect(b.body.result.structuredContent).toEqual({ appleId: 'b@icloud.com' });
+  });
+
+  it("binds write confirm tokens to the caller's Apple ID, across requests", async () => {
+    const { app } = setup();
+    const stamp = (auth: string, token?: string) =>
+      request(app)
+        .post('/mcp')
+        .set(MCP_HEADERS)
+        .set('Authorization', auth)
+        .send(
+          rpc('tools/call', { name: 'stamp', arguments: token === undefined ? {} : { token } }),
+        );
+    const issued = await stamp(AUTH);
+    const { confirmToken } = (
+      issued.body as { result: { structuredContent: { confirmToken: string } } }
+    ).result.structuredContent;
+    const mine = await stamp(AUTH, confirmToken);
+    expect(mine.body).toMatchObject({ result: { structuredContent: { check: { binding: 'h' } } } });
+    const theirs = await stamp(basic('other@icloud.com', PASSWORD), confirmToken);
+    expect(theirs.body).toMatchObject({ result: { structuredContent: { check: 'invalid' } } });
   });
 
   it('never writes the password or Authorization header to the log', async () => {

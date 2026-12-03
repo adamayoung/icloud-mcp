@@ -17,6 +17,7 @@ import { imapCredentialVerifier, type CredentialVerifier } from '../oauth/verify
 import { defaultToolModules, type ToolModule } from '../tools/index.js';
 import type { Logger } from '../util/logger.js';
 import { SERVER_VERSION } from '../version.js';
+import { WriteConfirmer } from '../write/confirm.js';
 
 export interface AppDependencies {
   logger: Logger;
@@ -26,6 +27,8 @@ export interface AppDependencies {
   verifier?: CredentialVerifier;
   /** Clock for OAuth token expiry, injectable for tests. */
   now?: () => number;
+  /** Issues and checks write tools' confirm tokens. Defaults to one keyed from OAUTH_TOKEN_KEY. */
+  confirmer?: WriteConfirmer;
 }
 
 export function createApp(config: Config, deps: AppDependencies): Express {
@@ -34,6 +37,11 @@ export function createApp(config: Config, deps: AppDependencies): Express {
   const limiter =
     deps.limiter ??
     new FailedAuthLimiter({ limit: config.authFailureLimit, windowMs: config.authFailureWindowMs });
+
+  // Keyed from the OAuth key when there is one, so confirm tokens survive a restart; otherwise
+  // random per process.
+  const confirmer =
+    deps.confirmer ?? new WriteConfirmer({ rootKey: config.oauth?.tokenKey, now: deps.now });
 
   const app = express();
   app.disable('x-powered-by');
@@ -106,6 +114,7 @@ export function createApp(config: Config, deps: AppDependencies): Express {
           // next token refresh re-checks the password and fails with invalid_grant.
           if (scheme === 'basic') limiter.recordFailure(clientKey);
         },
+        confirmations: confirmer.forAccount(credentials.appleId),
       };
 
       // Stateless: a fresh server + transport per request, so credentials never outlive it.

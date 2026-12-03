@@ -1,7 +1,9 @@
 # icloud-mcp
 
-A read-only [Model Context Protocol](https://modelcontextprotocol.io) server for **iCloud Mail**
+A [Model Context Protocol](https://modelcontextprotocol.io) server for **iCloud Mail**
 (IMAP), **iCloud Calendar** (CalDAV) and **iCloud Contacts** (CardDAV), served over the Streamable HTTP transport.
+Reads change nothing. Writes (filing mail, drafts, calendar events, contacts) only happen after a
+preview the user has confirmed, mail is never sent, and mail is never permanently deleted.
 
 The server stores **no credentials**. Callers authenticate with their Apple ID and an
 [app-specific password](https://support.apple.com/en-us/102654), either as HTTP Basic on every
@@ -255,6 +257,33 @@ through the principal, like calendar.
 - **Credentials only go to `*.icloud.com` over HTTPS**, with the same hand-checked redirects as
   calendar, and a CardDAV `401` counts towards the failed-auth rate limit.
 
+## Write tools: preview, then commit
+
+Every tool that changes anything works in two calls, so nothing changes until the user has seen
+exactly what will happen:
+
+1. Called **without** `confirmToken`, it changes nothing and returns
+   `{ status: "preview", preview, confirmToken, expiresAt, next }`. `preview` is what would change,
+   worked out from iCloud's current state.
+2. Called again with **the same arguments plus `confirmToken`**, it re-checks the preview and, if
+   nothing moved, does the write and returns `{ status: "done", … }`.
+
+The confirm token is an AES-256-GCM envelope under a key derived (HKDF) from `OAUTH_TOKEN_KEY`, or a
+random per-process key when OAuth is off. It holds no arguments or mail, only:
+
+- the tool name and a fingerprint of the Apple ID, so it can't be used for another action or by
+  another account;
+- a hash of the arguments and the preview, so swapping arguments or a change in iCloud (say the
+  message was moved meanwhile) returns `status: "changed"` with a fresh preview instead of writing;
+- a 10-minute expiry and a random id that's remembered once used, so it works once.
+
+The server stays stateless: like OAuth codes, only used token ids are kept, in memory. Write tools
+are annotated `readOnlyHint: false`, plus `destructiveHint: true` when they remove or replace
+something.
+
+Hard limits, whatever the arguments: **mail is never sent** (there is no SMTP code at all) and
+**mail is never permanently deleted** (deleting moves to Trash; the only delete is of a draft).
+
 ## Mail tools
 
 All mail tools open a fresh IMAP connection to `imap.mail.me.com:993` with the request's
@@ -361,6 +390,6 @@ export const mailTools: ToolModule = {
 };
 ```
 
-Rules for v1: tools are **read-only** (`readOnlyHint: true`, nothing that sends, moves, deletes
-or edits), open and close their upstream connection within the call, never return or log the
+Rules: read tools are **read-only** (`readOnlyHint: true`); tools that change anything go through
+`confirmWrite` (see [Write tools](#write-tools-preview-then-commit)). All tools open and close their upstream connection within the call, never return or log the
 credentials, and call `context.reportAuthFailure()` when iCloud rejects them.

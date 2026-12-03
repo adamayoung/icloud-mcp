@@ -4,7 +4,7 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:
  * What a sealed token is for. It's bound into the AES-GCM additional data, so a token of one kind
  * can never be opened as another (a refresh token can't be replayed as an access token, etc.).
  */
-export type TokenKind = 'client' | 'request' | 'code' | 'access' | 'refresh';
+export type TokenKind = 'client' | 'request' | 'code' | 'access' | 'refresh' | 'confirm';
 
 const VERSION = 1;
 const IV_BYTES = 12;

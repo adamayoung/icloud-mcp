@@ -18,6 +18,7 @@ import {
 } from '../calendar/fakeICloud.js';
 import { singleEvent } from '../calendar/fixtures.js';
 import { createFakeSession, message, type FakeMailbox } from '../mail/fakeSession.js';
+import { WriteConfirmer } from '../../src/write/confirm.js';
 
 const PASSWORD = 'abcd-efgh-ijkl-mnop';
 const APPLE_ID = 'me@icloud.com';
@@ -80,6 +81,7 @@ async function connect(options: {
       credentials: new AppleCredentials(APPLE_ID, PASSWORD),
       logger: createLogger({ level: 'debug', sink: (l) => lines.push(l) }),
       reportAuthFailure,
+      confirmations: new WriteConfirmer().forAccount('me@icloud.com'),
     },
     [createAccountTools({ connect: imap, fetch })],
   );
