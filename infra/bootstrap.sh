@@ -10,7 +10,7 @@
 #     no secrets), trusted only for workflows running on this repo's main branch
 #   - Contributor for that identity, scoped to the resource group, which is
 #     all the workflow needs to create and update the App Service plan and app
-# Then prints the GitHub repository variables to set.
+# Then prints the GitHub repository secrets and variables to set.
 #
 # Safe to re-run.
 set -euo pipefail
@@ -69,14 +69,15 @@ done
 
 cat <<EOT
 
-Done. Set these GitHub repository variables (Settings > Secrets and variables >
-Actions > Variables), or run the gh commands below. None of them are secrets.
+Done. Set these in GitHub (Settings > Secrets and variables > Actions), or run
+the gh commands below. The IDs and your Apple ID are secrets so they stay masked
+in workflow logs if the repo is public.
 
-gh variable set AZURE_CLIENT_ID       --repo $REPO --body "$CLIENT_ID"
-gh variable set AZURE_TENANT_ID       --repo $REPO --body "$TENANT_ID"
-gh variable set AZURE_SUBSCRIPTION_ID --repo $REPO --body "$SUBSCRIPTION_ID"
+gh secret set AZURE_CLIENT_ID         --repo $REPO --body "$CLIENT_ID"
+gh secret set AZURE_TENANT_ID         --repo $REPO --body "$TENANT_ID"
+gh secret set AZURE_SUBSCRIPTION_ID   --repo $REPO --body "$SUBSCRIPTION_ID"
+gh secret set ALLOWED_APPLE_IDS       --repo $REPO --body "you@icloud.com"
 gh variable set AZURE_RESOURCE_GROUP  --repo $REPO --body "$RESOURCE_GROUP"
-gh variable set ALLOWED_APPLE_IDS     --repo $REPO --body "you@icloud.com"
 # Optional:
 # gh variable set AZURE_APP_NAME      --repo $REPO --body "icloud-mcp-<something-unique>"
 # gh variable set CUSTOM_DOMAIN       --repo $REPO --body "icloud-mcp.example.com"

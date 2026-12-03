@@ -29,6 +29,7 @@ param appName string = 'icloud-mcp-${uniqueString(resourceGroup().id)}'
 param planSku string = 'B1'
 
 @description('Comma-separated Apple IDs allowed to use the server. Empty allows any (not recommended).')
+@secure() // keeps the Apple ID out of the deployment history and logs
 param allowedAppleIds string = ''
 
 @description('Custom domain clients use, e.g. icloud-mcp.example.com. Empty for none.')
