@@ -117,3 +117,22 @@ DTSTART:20261204T160000Z
 DTEND:20261204T170000Z
 SUMMARY:Quarterly sync
 END:VEVENT`);
+
+/** A cancelled meeting: never busy. */
+export const cancelledEvent = wrap(`BEGIN:VEVENT
+UID:cancelled-1
+DTSTAMP:20261101T120000Z
+DTSTART:20261201T100000Z
+DTEND:20261201T120000Z
+SUMMARY:Cancelled offsite
+STATUS:CANCELLED
+END:VEVENT`);
+
+/** An all-day event left as busy (no TRANSP), e.g. a day off. */
+export const busyAllDayEvent = wrap(`BEGIN:VEVENT
+UID:dayoff-1
+DTSTAMP:20261101T120000Z
+DTSTART;VALUE=DATE:20261202
+DTEND;VALUE=DATE:20261203
+SUMMARY:Day off
+END:VEVENT`);

@@ -30,12 +30,13 @@ const textOf = (result: Awaited<ReturnType<Client['callTool']>>) =>
   (result.content as { type: string; text: string }[])[0]?.text ?? '';
 
 describe('mail tools', () => {
-  it('registers four read-only tools', async () => {
+  it('registers five read-only tools', async () => {
     const { client } = await connectClient(vi.fn());
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([
       'mail_get_attachments',
       'mail_list_folders',
+      'mail_list_unread',
       'mail_read_message',
       'mail_search_messages',
     ]);
@@ -83,6 +84,64 @@ describe('mail tools', () => {
       arguments: { folder: 'INBOX', uid: 9 },
     });
     expect(result.structuredContent).toEqual({ folder: 'INBOX', uid: 9, attachments: [] });
+  });
+
+  it('lists unread messages read-only, newest first', async () => {
+    const { session, opens } = createFakeSession({
+      Work: { messages: [message(1), message(2), message(3)], searchResult: [1, 3] },
+    });
+    const { client } = await connectClient(() => Promise.resolve(session));
+
+    const result = await client.callTool({
+      name: 'mail_list_unread',
+      arguments: { folder: 'Work', since: '2026-11-01', limit: 1 },
+    });
+
+    expect(result.isError).toBeFalsy();
+    expect(session.search).toHaveBeenCalledWith(
+      { since: '2026-11-01', seen: false },
+      { uid: true },
+    );
+    expect(result.structuredContent).toMatchObject({
+      folder: 'Work',
+      total: 2,
+      nextOffset: 1,
+      messages: [{ uid: 3, seen: false }],
+    });
+    expect(opens).toEqual([{ path: 'Work', readOnly: true, released: true }]);
+  });
+
+  it('lists unread in the inbox by default', async () => {
+    const { session } = createFakeSession({ INBOX: { messages: [], searchResult: [] } });
+    const { client } = await connectClient(() => Promise.resolve(session));
+    const result = await client.callTool({ name: 'mail_list_unread', arguments: {} });
+    expect(result.structuredContent).toMatchObject({ folder: 'INBOX', total: 0, messages: [] });
+    expect(session.search).toHaveBeenCalledWith({ seen: false }, { uid: true });
+  });
+
+  it.each([{ limit: 0 }, { limit: 101 }, { offset: -1 }, { since: '2026-13-01' }, { folder: '' }])(
+    'rejects bad unread arguments %j before touching iCloud',
+    async (args) => {
+      const connect = vi.fn<ImapConnector>();
+      const { client } = await connectClient(connect);
+      const result = await client.callTool({ name: 'mail_list_unread', arguments: args });
+      expect(result.isError).toBe(true);
+      expect(connect).not.toHaveBeenCalled();
+    },
+  );
+
+  it('reports rejected credentials from mail_list_unread without leaking them', async () => {
+    const connect: ImapConnector = () =>
+      Promise.reject(
+        Object.assign(new Error('Authentication failed'), { authenticationFailed: true }),
+      );
+    const { client, lines, reportAuthFailure } = await connectClient(connect);
+    const result = await client.callTool({ name: 'mail_list_unread', arguments: {} });
+    expect(result.isError).toBe(true);
+    expect(reportAuthFailure).toHaveBeenCalledTimes(1);
+    const output = lines.join('\n') + textOf(result);
+    expect(output).not.toContain(PASSWORD);
+    expect(output).not.toContain('me@icloud.com');
   });
 
   it('rejects bad dates before touching iCloud', async () => {
