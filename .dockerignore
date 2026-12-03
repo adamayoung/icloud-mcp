@@ -14,3 +14,10 @@ test
 npm-debug.log*
 Dockerfile
 .dockerignore
+
+# Never send local secrets into the build context.
+*.pem
+*.key
+*.p12
+.npmrc
+secrets/
