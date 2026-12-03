@@ -57,7 +57,7 @@ export function renderLoginPage(options: LoginPageOptions): string {
   return page(
     'Sign in to iCloud MCP',
     `<h1>Sign in to iCloud MCP</h1>
-<p>Give read-only access to your iCloud Mail and Calendar. Use an
+<p>Give read-only access to your iCloud Mail, Calendar and Contacts. Use an
 <a href="https://support.apple.com/en-us/102654" rel="noreferrer">app-specific password</a>,
 never your Apple Account password. You can revoke it any time at account.apple.com.</p>
 ${destination}
