@@ -9,9 +9,12 @@ Claude / MCP client ──HTTPS──▶ App Service front end ──HTTP──�
                                https://mcp.example.com/mcp
 ```
 
-Nothing secret is stored anywhere:
+Nothing secret is stored in the repo, the workflow or app settings:
 
-- **Apple credentials** stay with the caller, sent as HTTP Basic on every request.
+- **Apple credentials** stay with the caller: sent as HTTP Basic on every request, or (OAuth)
+  sealed inside tokens that only the client holds.
+- **The OAuth token key**, the server's one secret, lives in Key Vault. The app setting is a
+  Key Vault reference that App Service resolves with the app's own managed identity.
 - **GitHub → Azure** uses OpenID Connect. GitHub Actions gets a short-lived token
   for an identity that only trusts workflows on this repo's `main` branch, and
   only has Contributor on the one resource group.
@@ -30,6 +33,7 @@ All in one resource group (`rg-icloud-mcp` by default; set `LOCATION` for the re
 | Container image `ghcr.io/<owner>/icloud-mcp`                        | the Deploy workflow                           | Free for public images                                                |
 | App Service plan (**Linux** B1) + web app                           | `infra/app.bicep` (each deploy)               | Paid. B1 is the cheapest tier with Always On and managed certificates |
 | Custom domain + managed certificate                                 | `infra/custom-domain.sh` (once, by you)       | Free                                                                  |
+| Key Vault + `oauth-token-key`, app identity (optional, for OAuth)   | `infra/oauth-setup.sh` (once, by you)         | Pennies: a few secret reads a day                                     |
 
 Web app settings: HTTPS only, TLS 1.2+, HTTP/2, health check on `/healthz`,
 FTP and SCM basic-auth publishing off, `ALLOWED_HOSTS` set to the app's hostnames,
@@ -198,3 +202,48 @@ curl localhost:3000/healthz
 - **429**: too many failed logins from your IP; wait 15 minutes.
 - **Long requests cut off at about 4 minutes**: App Service's front end has a
   230-second request timeout. The tools are normally far quicker than that.
+
+### 5. OAuth for Claude.ai, Desktop and mobile (optional)
+
+Claude's apps only support OAuth for custom connectors, so the server can act as its own OAuth
+server (see the README's auth design). It needs one secret, the key that encrypts tokens. Create it
+in Key Vault once, as an Owner of the resource group (Cloud Shell or your own `az login`):
+
+```bash
+./infra/oauth-setup.sh
+```
+
+It creates a Key Vault in RBAC mode, writes a random 32-byte `oauth-token-key` straight into it
+(never printed, never in GitHub), creates a user-assigned identity `id-icloud-mcp-app` with
+**Key Vault Secrets User** on that vault only, and gives you **Key Vault Secrets Officer** so you
+can rotate it. Then set the two variables it prints and run **Deploy**:
+
+```bash
+gh variable set KEY_VAULT_NAME    --body kv-icloud-mcp-xxxxxxxx
+gh variable set APP_IDENTITY_NAME --body id-icloud-mcp-app
+```
+
+The deploy attaches the identity to the web app and adds two settings: `PUBLIC_URL`
+(`https://<custom domain or default host>`) and `OAUTH_TOKEN_KEY` as a Key Vault reference,
+`@Microsoft.KeyVault(VaultName=…;SecretName=oauth-token-key)`. Set `CUSTOM_DOMAIN` first if you
+use one: Claude requires the OAuth `resource` to match the URL you add exactly.
+
+Check it, then add the connector in Claude (**Settings → Connectors → Add custom connector**,
+URL `https://mcp.example.com/mcp`, no client ID or secret):
+
+```bash
+curl https://mcp.example.com/.well-known/oauth-protected-resource/mcp
+curl -si -X POST https://mcp.example.com/mcp | grep -i www-authenticate   # Bearer resource_metadata=…
+```
+
+If the app won't start and its log says `OAUTH_TOKEN_KEY is an unresolved Key Vault reference`,
+the identity can't read the vault yet (role assignments take a few minutes): restart the app.
+
+**Rotating the key** signs everyone out (they sign in again in Claude):
+
+```bash
+ROTATE=1 ./infra/oauth-setup.sh
+az webapp restart -g rg-icloud-mcp -n <app>
+```
+
+To turn OAuth off, delete the two variables and redeploy. Basic auth works either way.

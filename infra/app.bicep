@@ -35,6 +35,17 @@ param allowedAppleIds string = ''
 @description('Custom domain clients use, e.g. icloud-mcp.example.com. Empty for none.')
 param customDomain string = ''
 
+@description('Key Vault holding the OAuth token key (secret "oauth-token-key"), created by infra/oauth-setup.sh. Empty leaves OAuth off (Basic auth only).')
+param keyVaultName string = ''
+
+@description('User-assigned identity the app reads that Key Vault with, created by infra/oauth-setup.sh.')
+param appIdentityName string = ''
+
+// OAuth lets Claude.ai, Desktop and mobile connect. Its only secret, the token
+// encryption key, stays in Key Vault: the app setting is just a reference to it.
+var oauthEnabled = !empty(keyVaultName) && !empty(appIdentityName)
+var appIdentityId = resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', appIdentityName)
+
 resource plan 'Microsoft.Web/serverfarms@2024-04-01' = {
   name: '${appName}-plan'
   location: location
@@ -51,8 +62,19 @@ resource app 'Microsoft.Web/sites@2024-04-01' = {
   name: appName
   location: location
   kind: 'app,linux,container'
+  identity: oauthEnabled
+    ? {
+        type: 'UserAssigned'
+        userAssignedIdentities: {
+          '${appIdentityId}': {}
+        }
+      }
+    : {
+        type: 'None'
+      }
   properties: {
     serverFarmId: plan.id
+    keyVaultReferenceIdentity: oauthEnabled ? appIdentityId : 'SystemAssigned'
     httpsOnly: true
     clientAffinityEnabled: false
     siteConfig: {
@@ -73,23 +95,33 @@ resource app 'Microsoft.Web/sites@2024-04-01' = {
 resource appSettings 'Microsoft.Web/sites/config@2024-04-01' = {
   parent: app
   name: 'appsettings'
-  properties: {
-    WEBSITES_PORT: '3000'
-    WEBSITES_ENABLE_APP_SERVICE_STORAGE: 'false'
-    DOCKER_REGISTRY_SERVER_URL: 'https://ghcr.io'
-    NODE_ENV: 'production'
-    HOST: '0.0.0.0'
-    PORT: '3000'
-    LOG_LEVEL: 'info'
-    // One trusted hop: App Service's front end, which appends the client IP to X-Forwarded-For.
-    TRUST_PROXY: '1'
-    ALLOWED_HOSTS: empty(customDomain)
-      ? app.properties.defaultHostName
-      : '${app.properties.defaultHostName},${customDomain}'
-    ALLOWED_APPLE_IDS: allowedAppleIds
-    AUTH_FAILURE_LIMIT: '10'
-    AUTH_FAILURE_WINDOW_SECONDS: '900'
-  }
+  properties: union(baseSettings, oauthEnabled ? oauthSettings : {})
+}
+
+var publicHost = empty(customDomain) ? app.properties.defaultHostName : customDomain
+
+var baseSettings = {
+  WEBSITES_PORT: '3000'
+  WEBSITES_ENABLE_APP_SERVICE_STORAGE: 'false'
+  DOCKER_REGISTRY_SERVER_URL: 'https://ghcr.io'
+  NODE_ENV: 'production'
+  HOST: '0.0.0.0'
+  PORT: '3000'
+  LOG_LEVEL: 'info'
+  // One trusted hop: App Service's front end, which appends the client IP to X-Forwarded-For.
+  TRUST_PROXY: '1'
+  ALLOWED_HOSTS: empty(customDomain)
+    ? app.properties.defaultHostName
+    : '${app.properties.defaultHostName},${customDomain}'
+  ALLOWED_APPLE_IDS: allowedAppleIds
+  AUTH_FAILURE_LIMIT: '10'
+  AUTH_FAILURE_WINDOW_SECONDS: '900'
+}
+
+var oauthSettings = {
+  // The issuer and MCP URL Claude sees, so the custom domain when there is one.
+  PUBLIC_URL: 'https://${publicHost}'
+  OAUTH_TOKEN_KEY: '@Microsoft.KeyVault(VaultName=${keyVaultName};SecretName=oauth-token-key)'
 }
 
 // Turn off basic-auth publishing (FTP and Kudu/SCM passwords).
@@ -113,4 +145,5 @@ output appName string = app.name
 output defaultHostName string = app.properties.defaultHostName
 // Value for the asuid.<subdomain> TXT record that proves you own the custom domain.
 output customDomainVerificationId string = app.properties.customDomainVerificationId
-output mcpUrl string = 'https://${empty(customDomain) ? app.properties.defaultHostName : customDomain}/mcp'
+output mcpUrl string = 'https://${publicHost}/mcp'
+output oauthEnabled bool = oauthEnabled

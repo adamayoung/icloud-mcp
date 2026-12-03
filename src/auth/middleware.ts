@@ -5,17 +5,28 @@ import type { FailedAuthLimiter } from './rateLimiter.js';
 
 export const AUTH_REALM = 'icloud-mcp';
 
-/** Per-request values set by `basicAuth` on `res.locals`. */
+/** Per-request values set by `mcpAuth` on `res.locals`. */
 export interface AuthLocals {
   credentials: AppleCredentials;
   clientKey: string;
+  /** `bearer` when the credentials came from an OAuth access token we issued. */
+  scheme: 'basic' | 'bearer';
 }
 
-export interface BasicAuthOptions {
+/** OAuth bearer support for /mcp, present when the OAuth server is on. */
+export interface BearerAuth {
+  /** Credentials sealed in a valid access token, or undefined. */
+  credentialsFor(token: string): AppleCredentials | undefined;
+  /** RFC 9728 metadata URL that `WWW-Authenticate` points clients at. */
+  resourceMetadataUrl: string;
+}
+
+export interface McpAuthOptions {
   limiter: FailedAuthLimiter;
   /** Lower-cased Apple IDs allowed. Empty allows any. */
   allowedAppleIds: readonly string[];
   logger: Logger;
+  bearer?: BearerAuth;
 }
 
 /** Key used for rate limiting. `trust proxy` decides whether X-Forwarded-For is honoured. */
@@ -35,15 +46,55 @@ export function stripPort(address: string): string {
 }
 
 /**
- * Express middleware that extracts the caller's Apple credentials from HTTP Basic auth and puts
- * them on `res.locals` for this request only. Runs before the body is parsed, so unauthenticated
- * requests cost almost nothing.
+ * Express middleware that puts the caller's Apple credentials on `res.locals` for this request
+ * only. They come from HTTP Basic (Claude Code and other clients that send headers) or, when OAuth
+ * is on, from a bearer access token this server issued (Claude.ai, Desktop, mobile). Runs before
+ * the body is parsed, so unauthenticated requests cost almost nothing.
  */
-export function basicAuth(options: BasicAuthOptions): RequestHandler {
-  const { limiter, allowedAppleIds, logger } = options;
+export function mcpAuth(options: McpAuthOptions): RequestHandler {
+  const { limiter, allowedAppleIds, logger, bearer } = options;
+
+  const challenge = (res: Response, error?: string) => {
+    if (bearer === undefined) {
+      res.setHeader('WWW-Authenticate', `Basic realm="${AUTH_REALM}", charset="UTF-8"`);
+    } else {
+      const detail = error === undefined ? '' : `error="${error}", `;
+      res.setHeader(
+        'WWW-Authenticate',
+        `Bearer ${detail}resource_metadata="${bearer.resourceMetadataUrl}"`,
+      );
+    }
+    sendJsonRpcError(res, 401, -32001, 'Authentication required');
+  };
+
+  const allowed = (credentials: AppleCredentials) =>
+    allowedAppleIds.length === 0 || allowedAppleIds.includes(credentials.appleId.toLowerCase());
 
   return (req: Request, res: Response, next: NextFunction) => {
     const key = clientKey(req);
+    const header = req.headers.authorization;
+
+    // Bearer tokens are sealed with the server key and only ever hold credentials iCloud already
+    // accepted, so there's nothing to guess and no rate limit to apply (all Claude.ai traffic
+    // shares Anthropic's IPs, which a password limiter would only lock out).
+    const bearerToken = bearer === undefined ? undefined : parseBearer(header);
+    if (bearer !== undefined && bearerToken !== undefined) {
+      const credentials = bearer.credentialsFor(bearerToken);
+      if (credentials === undefined) {
+        logger.info('auth rejected', { ip: key, reason: 'invalid_token' });
+        challenge(res, 'invalid_token');
+        return;
+      }
+      if (!allowed(credentials)) {
+        logger.warn('auth rejected', { ip: key, reason: 'apple_id_not_allowed' });
+        sendJsonRpcError(res, 403, -32003, 'This Apple ID is not allowed on this server');
+        return;
+      }
+      const locals: AuthLocals = { credentials, clientKey: key, scheme: 'bearer' };
+      Object.assign(res.locals, locals);
+      next();
+      return;
+    }
 
     const retryAfterMs = limiter.retryAfterMs(key);
     if (retryAfterMs > 0) {
@@ -53,32 +104,32 @@ export function basicAuth(options: BasicAuthOptions): RequestHandler {
       return;
     }
 
-    const parsed = parseBasicAuthorization(req.headers.authorization);
+    const parsed = parseBasicAuthorization(header);
     if (!parsed.ok) {
       // A missing header is what well-behaved clients send before they know auth is needed, so
       // only count malformed attempts as failures.
       if (parsed.reason === 'malformed') limiter.recordFailure(key);
       logger.info('auth rejected', { ip: key, reason: parsed.reason });
-      res.setHeader('WWW-Authenticate', `Basic realm="${AUTH_REALM}", charset="UTF-8"`);
-      sendJsonRpcError(res, 401, -32001, 'Authentication required');
+      challenge(res);
       return;
     }
 
     const { credentials } = parsed;
-    if (
-      allowedAppleIds.length > 0 &&
-      !allowedAppleIds.includes(credentials.appleId.toLowerCase())
-    ) {
+    if (!allowed(credentials)) {
       limiter.recordFailure(key);
       logger.warn('auth rejected', { ip: key, reason: 'apple_id_not_allowed' });
       sendJsonRpcError(res, 403, -32003, 'This Apple ID is not allowed on this server');
       return;
     }
 
-    const locals: AuthLocals = { credentials, clientKey: key };
+    const locals: AuthLocals = { credentials, clientKey: key, scheme: 'basic' };
     Object.assign(res.locals, locals);
     next();
   };
+}
+
+function parseBearer(header: string | undefined): string | undefined {
+  return /^Bearer[ \t]+([A-Za-z0-9._~+/-]+=*)[ \t]*$/i.exec(header?.trim() ?? '')?.[1];
 }
 
 export function sendJsonRpcError(res: Response, status: number, code: number, message: string) {

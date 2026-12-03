@@ -3,8 +3,11 @@
 A read-only [Model Context Protocol](https://modelcontextprotocol.io) server for **iCloud Mail**
 (IMAP) and **iCloud Calendar** (CalDAV), served over the Streamable HTTP transport.
 
-The server stores **no credentials**. Every request carries the caller's Apple ID and an
-[app-specific password](https://support.apple.com/en-us/102654), which live only for that request.
+The server stores **no credentials**. Callers authenticate with their Apple ID and an
+[app-specific password](https://support.apple.com/en-us/102654), either as HTTP Basic on every
+request (Claude Code and other clients that send headers) or through the server's own OAuth
+sign-in (Claude.ai, Claude Desktop and mobile), where they travel inside encrypted tokens that only
+the client holds.
 
 > Status: scaffold. The HTTP transport, auth and tool plumbing are in place; mail and calendar
 > tools are being added in `src/tools/mail` and `src/tools/calendar`.
@@ -24,30 +27,92 @@ iCloud account (see `.claude/skills/icloud-smoke-test`).
 
 ## Endpoints
 
-| Method & path     | Auth  | Purpose                                                       |
-| ----------------- | ----- | ------------------------------------------------------------- |
-| `POST /mcp`       | Basic | MCP Streamable HTTP endpoint (stateless, JSON responses)      |
-| `GET/DELETE /mcp` | n/a   | `405`: no standalone SSE stream or sessions in stateless mode |
-| `GET /healthz`    | none  | Liveness: `{"status":"ok","version":"…"}`                     |
+| Method & path     | Auth            | Purpose                                                       |
+| ----------------- | --------------- | ------------------------------------------------------------- |
+| `POST /mcp`       | Basic or Bearer | MCP Streamable HTTP endpoint (stateless, JSON responses)      |
+| `GET/DELETE /mcp` | n/a             | `405`: no standalone SSE stream or sessions in stateless mode |
+| `GET /healthz`    | none            | Liveness: `{"status":"ok","version":"…"}`                     |
+
+With OAuth on (`PUBLIC_URL` and `OAUTH_TOKEN_KEY` set), the server is also its own OAuth 2.1
+authorization server:
+
+| Method & path                                     | Purpose                                                      |
+| ------------------------------------------------- | ------------------------------------------------------------ |
+| `GET /.well-known/oauth-protected-resource[/mcp]` | RFC 9728 protected resource metadata                         |
+| `GET /.well-known/oauth-authorization-server`     | RFC 8414 authorization server metadata                       |
+| `POST /register`                                  | RFC 7591 dynamic client registration (public clients)        |
+| `GET /authorize`                                  | Sign-in page: Apple ID + app-specific password               |
+| `POST /login`                                     | Sign-in form target; checks with iCloud, redirects with code |
+| `POST /token`                                     | Authorization code (S256 PKCE) and refresh token grants      |
 
 ## Configuration
 
-All settings are environment variables; none are secrets. See [`.env.example`](.env.example).
+All settings are environment variables. The only secret is `OAUTH_TOKEN_KEY`, and only when OAuth
+is on. See [`.env.example`](.env.example).
 
-| Variable                      | Default    | Meaning                                                                        |
-| ----------------------------- | ---------- | ------------------------------------------------------------------------------ |
-| `HOST`                        | `0.0.0.0`  | Interface to listen on                                                         |
-| `PORT`                        | `3000`     | Port to listen on                                                              |
-| `LOG_LEVEL`                   | `info`     | `debug`, `info`, `warn`, `error` or `silent`                                   |
-| `ALLOWED_HOSTS`               | (empty)    | Comma-separated `Host` values accepted on `/mcp` (DNS rebinding guard)         |
-| `ALLOWED_APPLE_IDS`           | (empty)    | Comma-separated Apple IDs allowed to use the server; empty allows any          |
-| `AUTH_FAILURE_LIMIT`          | `10`       | Failed auth attempts per client IP per window before `429`                     |
-| `AUTH_FAILURE_WINDOW_SECONDS` | `900`      | Length of that window                                                          |
-| `TRUST_PROXY`                 | `loopback` | Who may set `X-Forwarded-For`: `loopback`, or a hop count (`1` on App Service) |
+| Variable                          | Default    | Meaning                                                                        |
+| --------------------------------- | ---------- | ------------------------------------------------------------------------------ |
+| `HOST`                            | `0.0.0.0`  | Interface to listen on                                                         |
+| `PORT`                            | `3000`     | Port to listen on                                                              |
+| `LOG_LEVEL`                       | `info`     | `debug`, `info`, `warn`, `error` or `silent`                                   |
+| `ALLOWED_HOSTS`                   | (empty)    | Comma-separated `Host` values accepted on `/mcp` (DNS rebinding guard)         |
+| `ALLOWED_APPLE_IDS`               | (empty)    | Comma-separated Apple IDs allowed to use the server; empty allows any          |
+| `AUTH_FAILURE_LIMIT`              | `10`       | Failed auth attempts per client IP per window before `429`                     |
+| `AUTH_FAILURE_WINDOW_SECONDS`     | `900`      | Length of that window                                                          |
+| `TRUST_PROXY`                     | `loopback` | Who may set `X-Forwarded-For`: `loopback`, or a hop count (`1` on App Service) |
+| `PUBLIC_URL`                      | (empty)    | Public origin, e.g. `https://mcp.example.com`. With the key, turns OAuth on    |
+| `OAUTH_TOKEN_KEY`                 | (empty)    | **Secret.** 32 random bytes, base64 (`openssl rand -base64 32`)                |
+| `OAUTH_ACCESS_TOKEN_TTL_SECONDS`  | `3600`     | Access token lifetime                                                          |
+| `OAUTH_REFRESH_TOKEN_TTL_SECONDS` | `2592000`  | How long a sign-in lasts (30 days), however often it's refreshed               |
+| `OAUTH_REDIRECT_URIS`             | (empty)    | Extra exact redirect URIs clients may register, besides Claude's and loopback  |
 
 ## Auth design
 
 ### What the caller sends
+
+There are two ways in. Both end up as the same per-request `AppleCredentials`, so the tools don't
+know or care which one was used.
+
+#### Claude.ai, Claude Desktop and mobile: OAuth
+
+Those apps only support OAuth for custom connectors, so with `PUBLIC_URL` and `OAUTH_TOKEN_KEY` set
+the server acts as its own OAuth 2.1 authorization server. Add it in Claude under **Settings →
+Connectors → Add custom connector** with the URL `https://<your host>/mcp` and no client ID. Claude
+then:
+
+1. Calls `/mcp`, gets `401` with `WWW-Authenticate: Bearer resource_metadata="…"`, and reads the
+   protected resource and authorization server metadata.
+2. Registers itself (`POST /register`). The `client_id` it gets back is the client's own metadata,
+   sealed with the server key, so nothing is stored.
+3. Opens `/authorize` in your browser. You enter your Apple ID and an app-specific password. The
+   server checks them against `ALLOWED_APPLE_IDS` and then with iCloud (an IMAP login), and
+   redirects back to Claude with a 60-second, single-use authorization code.
+4. Exchanges the code with its PKCE verifier at `/token` for an access token (1 hour) and a refresh
+   token. Refreshing re-checks the password with iCloud and rotates the refresh token.
+
+**No credentials are stored on the server.** Codes and tokens are AES-256-GCM envelopes holding the
+Apple ID, the app-specific password and an expiry, sealed with `OAUTH_TOKEN_KEY`. Only Claude holds
+them; the server decrypts the access token on each request, exactly as it decodes a Basic header.
+The one thing the server remembers, in memory only, is the random ids of codes and refresh tokens
+already used, so each can be redeemed once.
+
+The trade-offs, and how they're bounded:
+
+- **A stolen refresh token carries the app-specific password** (encrypted). Without the server key
+  it's opaque, and it stops working when the sign-in reaches `OAUTH_REFRESH_TOKEN_TTL_SECONDS`
+  (30 days), when it's used once, or as soon as you revoke the app-specific password at
+  [account.apple.com](https://account.apple.com) (the next refresh fails with `invalid_grant`).
+- **`OAUTH_TOKEN_KEY` is the crown jewel.** Anyone with it and a token can read the password inside.
+  Keep it in a secret store (the App Service deploy keeps it in Key Vault), never in the repo or
+  workflow. Rotating it signs everyone out.
+- **Redirects are allowlisted.** Clients can only register `https://claude.ai/api/mcp/auth_callback`,
+  loopback `http://localhost|127.0.0.1:<any port>/…` (Claude Code), and anything in
+  `OAUTH_REDIRECT_URIS`, so a phishing client can't have your sign-in sent to its own site. The
+  sign-in page names where you're going and warns for loopback redirects.
+- **Restarts forget used ids**, so a code or refresh token spent just before a restart could be
+  redeemed once more within its lifetime. That's the price of having no database.
+
+#### Claude Code and other header-capable clients: HTTP Basic
 
 Standard HTTP Basic auth on every `POST /mcp`:
 
@@ -75,16 +140,17 @@ Use an **app-specific password**, never your Apple ID password. You can revoke i
 - **Standard semantics.** Missing credentials get `401` with `WWW-Authenticate: Basic`, so
   generic HTTP tooling behaves correctly.
 
-The alternatives were weighed and rejected for v1: custom `X-Apple-Id` / `X-Apple-Password`
-headers (same security, less standard), and OAuth (needs a token store and an authorization
-server, i.e. credentials on the server, which is the thing we are avoiding).
+Custom `X-Apple-Id` / `X-Apple-Password` headers were rejected (same security, less standard).
+OAuth was added later for the Claude apps that can't send headers, without a token store: see
+above. Claude Code can use either; with OAuth on, `claude mcp add` without `--header` signs in
+through the browser.
 
 ### Credentials never persist
 
 - **Stateless transport.** Each `POST /mcp` builds a fresh MCP server and transport, runs the
   request, and drops both. There are no MCP sessions, so there is nowhere for credentials to linger
   between requests.
-- **Request-scoped context.** The auth middleware parses the header into an `AppleCredentials`
+- **Request-scoped context.** The auth middleware parses the header (or opens the bearer token) into an `AppleCredentials`
   object on `res.locals`. Tool modules receive it through a `ToolContext` that exists only for that
   request (`src/mcp/context.ts`).
 - **Redacted by construction.** `AppleCredentials` keeps the password in a private field and
@@ -110,10 +176,12 @@ The server can't check an app-specific password itself; only iCloud can. So:
 
 - **Apple ID allowlist.** Set `ALLOWED_APPLE_IDS` to your own Apple ID and every other one gets
   `403` before any iCloud connection is made. Strongly recommended if the endpoint is public.
-- **Failed-auth rate limit.** Malformed credentials, allowlist rejections, and iCloud rejections
-  (reported by tools via `context.reportAuthFailure()`) count against the client IP. Past
-  `AUTH_FAILURE_LIMIT` in a window, the IP gets `429` with `Retry-After` until the window ends.
-  This also stops the server being used to brute-force Apple IDs.
+- **Failed-auth rate limit.** Malformed credentials, allowlist rejections, iCloud rejections
+  (reported by tools via `context.reportAuthFailure()`) and failed OAuth sign-ins count against
+  the client IP. Past `AUTH_FAILURE_LIMIT` in a window, the IP gets `429` with `Retry-After` until
+  the window ends. This also stops the server being used to brute-force Apple IDs. Bearer
+  requests skip it: a token can't be guessed, and all Claude.ai traffic shares Anthropic's IPs.
+  The OAuth endpoints also have the MCP SDK's per-IP request limits.
 - **Host check.** Set `ALLOWED_HOSTS` to the public hostname(s) to reject requests with any other
   `Host` header on `/mcp`. The App Service deploy sets this for you.
 - **Small bodies.** JSON bodies over 1 MB are refused, and only after auth succeeds.
@@ -164,8 +232,9 @@ src/
   config.ts             env parsing and validation (zod)
   http/app.ts           Express app: /healthz, /mcp, logging, error handling
   auth/credentials.ts   AppleCredentials (redacting) + Basic header parser
-  auth/middleware.ts    Basic auth, allowlist, rate-limit check
+  auth/middleware.ts    Basic + bearer auth on /mcp, allowlist, rate-limit check
   auth/rateLimiter.ts   per-IP failed-auth limiter
+  oauth/                OAuth 2.1 server: sealed tokens, provider, sign-in page, router
   mcp/context.ts        ToolContext handed to every tool module
   mcp/server.ts         builds a per-request McpServer and registers tool modules
   tools/index.ts        list of tool modules
