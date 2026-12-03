@@ -56,8 +56,8 @@ image tag in the portal (**Deployment Center**). Every commit's image stays on g
 
 ### 1. Azure: identity and permissions
 
-Skip this if the GitHub identity already exists (federated subject
-`repo:<owner>/icloud-mcp:ref:refs/heads/main`, Contributor on `rg-icloud-mcp`).
+Skip this if the GitHub identity already exists (federated credentials for the
+`main` branch, Contributor on `rg-icloud-mcp`).
 
 Otherwise, in [Azure Cloud Shell](https://shell.azure.com) (Bash) or locally after
 `az login` as an Owner of the subscription:
@@ -69,10 +69,16 @@ git clone https://github.com/<owner>/icloud-mcp.git && cd icloud-mcp
 # REPO (owner/name) is read from the origin remote; set it to override.
 ```
 
-It creates the resource group and a user-assigned managed identity with a
-federated credential for `repo:<owner>/icloud-mcp:ref:refs/heads/main`, gives
+It creates the resource group and a user-assigned managed identity with
+federated credentials for the `main` branch (see the note below), gives
 that identity **Contributor** on the resource group only, and prints
 `gh secret set` / `gh variable set` commands.
+
+**OIDC subject format.** GitHub sends Azure a subject naming the repo and branch.
+Depending on the repo, it's either `repo:<owner>/icloud-mcp:ref:refs/heads/main` or
+the immutable-ID form `repo:<owner>@<owner id>/icloud-mcp@<repo id>:ref:refs/heads/main`.
+The bootstrap trusts both. If `azure/login` fails with `AADSTS700213`, the error
+shows the exact subject GitHub sent; add a federated credential with that subject.
 
 ### 2. GitHub: secrets and variables
 
@@ -180,9 +186,10 @@ curl localhost:3000/healthz
 
 ## Troubleshooting
 
-- **Deploy fails at `azure/login`**: the federated credential subject must be
-  exactly `repo:<owner>/icloud-mcp:ref:refs/heads/main` (manual runs must be
-  from `main` too), and the three `AZURE_*_ID` secrets must match the identity.
+- **Deploy fails at `azure/login`** with `AADSTS700213`: no federated credential
+  matches the subject GitHub sent. The error quotes it; add a credential with
+  exactly that subject (see the OIDC note in setup step 1). Manual runs must be
+  from `main`, and the three `AZURE_*_ID` secrets must match the identity.
 - **"is not public yet"**: make the ghcr.io package public (setup step 3).
 - **App never becomes healthy**: check **Log stream**. An image pull error means
   the package isn't public or the tag doesn't exist.

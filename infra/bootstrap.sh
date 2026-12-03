@@ -40,19 +40,35 @@ az identity create --name "$IDENTITY_NAME" --resource-group "$RESOURCE_GROUP" -o
 CLIENT_ID="$(az identity show -n "$IDENTITY_NAME" -g "$RESOURCE_GROUP" --query clientId -o tsv)"
 PRINCIPAL_ID="$(az identity show -n "$IDENTITY_NAME" -g "$RESOURCE_GROUP" --query principalId -o tsv)"
 
-SUBJECT="repo:$REPO:ref:refs/heads/main"
-echo "==> Federated credential for $SUBJECT"
-if [[ -z "$(az identity federated-credential list --identity-name "$IDENTITY_NAME" -g "$RESOURCE_GROUP" \
-     --query "[?subject=='$SUBJECT'].name" -o tsv)" ]]; then
-  az identity federated-credential create \
-    --name github-main \
-    --identity-name "$IDENTITY_NAME" \
-    --resource-group "$RESOURCE_GROUP" \
-    --issuer https://token.actions.githubusercontent.com \
-    --subject "$SUBJECT" \
-    --audiences api://AzureADTokenExchange \
-    -o none
+# GitHub may send the OIDC subject with names (repo:owner/name:...) or with
+# immutable numeric IDs (repo:owner@123/name@456:...), depending on when the
+# repo was created. Trust both forms for the main branch.
+SUBJECTS=("repo:$REPO:ref:refs/heads/main")
+IDS="$(curl -fsS "https://api.github.com/repos/$REPO" 2>/dev/null \
+  | python3 -c 'import json,sys; r=json.load(sys.stdin); print(r["owner"]["id"], r["id"])' 2>/dev/null || true)"
+if [[ -n "$IDS" ]]; then
+  read -r OWNER_ID REPO_ID <<<"$IDS"
+  SUBJECTS+=("repo:${REPO%%/*}@$OWNER_ID/${REPO#*/}@$REPO_ID:ref:refs/heads/main")
+else
+  echo "warning: couldn't read the repo's IDs from the GitHub API (private repo?); only trusting $REPO by name" >&2
 fi
+
+n=0
+for SUBJECT in "${SUBJECTS[@]}"; do
+  n=$((n + 1))
+  echo "==> Federated credential for $SUBJECT"
+  if [[ -z "$(az identity federated-credential list --identity-name "$IDENTITY_NAME" -g "$RESOURCE_GROUP" \
+       --query "[?subject=='$SUBJECT'].name" -o tsv)" ]]; then
+    az identity federated-credential create \
+      --name "github-main-$n" \
+      --identity-name "$IDENTITY_NAME" \
+      --resource-group "$RESOURCE_GROUP" \
+      --issuer https://token.actions.githubusercontent.com \
+      --subject "$SUBJECT" \
+      --audiences api://AzureADTokenExchange \
+      -o none
+  fi
+done
 
 echo "==> Contributor on $RESOURCE_GROUP"
 # A new identity can take a moment to become visible to Azure RBAC.
