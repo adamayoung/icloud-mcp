@@ -113,6 +113,7 @@ async function main() {
     await checkReadDoesNotMarkSeen(client);
     await call(client, 'calendar_list_calendars');
     await call(client, 'calendar_list_events', { start: isoDay(0), end: isoDay(7), limit: 10 });
+    await call(client, 'contacts_search_contacts', { query: 'a', limit: 3 });
   } finally {
     await client.close();
   }
