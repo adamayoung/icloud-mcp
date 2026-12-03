@@ -1,0 +1,181 @@
+# Deploying to Azure App Service
+
+The server runs as a Linux container on Azure App Service. App Service does the
+public HTTPS (including a free managed certificate for a custom domain), restarts
+the container if `/healthz` fails, and keeps it warm with Always On.
+
+```
+Claude / MCP client ──HTTPS──▶ App Service front end ──HTTP──▶ container :3000
+                               https://icloud.adam-young.co.uk/mcp
+```
+
+Nothing secret is stored anywhere:
+
+- **Apple credentials** stay with the caller, sent as HTTP Basic on every request.
+- **GitHub → Azure** uses OpenID Connect. GitHub Actions gets a short-lived token
+  for an identity that only trusts workflows on this repo's `main` branch, and
+  only has Contributor on the one resource group.
+- **GitHub → ghcr.io** pushes with the workflow's built-in `GITHUB_TOKEN`.
+- **App Service → ghcr.io** pulls a **public** image, so it needs no registry
+  credentials. The image holds the compiled server only: no config, no secrets.
+  Anyone can pull it, which exposes the server's compiled code even though the
+  repo is private.
+
+## What gets created
+
+All in one resource group (`rg-icloud-mcp`, UK South by default):
+
+| Resource                                                            | Created by                                    | Notes                                                                       |
+| ------------------------------------------------------------------- | --------------------------------------------- | --------------------------------------------------------------------------- |
+| Resource group, GitHub identity + federated credential, Contributor | `infra/bootstrap.sh` (once, by you, as Owner) |                                                                             |
+| Container image `ghcr.io/adamayoung/icloud-mcp`                     | the Deploy workflow                           | Free for public images                                                      |
+| App Service plan (**Linux** B1) + web app                           | `infra/app.bicep` (each deploy)               | ~£10/month. B1 is the cheapest tier with Always On and managed certificates |
+| Custom domain + managed certificate                                 | `infra/custom-domain.sh` (once, by you)       | Free                                                                        |
+
+Web app settings: HTTPS only, TLS 1.2+, HTTP/2, health check on `/healthz`,
+FTP and SCM basic-auth publishing off, `ALLOWED_HOSTS` set to the app's hostnames,
+`TRUST_PROXY=1` so rate limiting sees the real client IP.
+
+## Deploys
+
+`.github/workflows/deploy.yml` runs after **CI passes on `main`**, or by hand from
+the Actions tab (**Deploy → Run workflow**). It:
+
+1. Builds the Docker image and pushes `ghcr.io/adamayoung/icloud-mcp:<commit sha>`
+   (and `:latest`).
+2. Checks the image can be pulled anonymously (fails with a link if the package
+   isn't public yet).
+3. Signs in to Azure with OIDC and deploys `infra/app.bicep`, which creates or
+   updates the plan and web app and points it at that tag. Contributor on the
+   resource group is enough for this; no Owner step is needed.
+4. Waits for `https://<app>/healthz` to answer.
+
+Rolling back means re-running the workflow on an older commit, or setting the
+image tag in the portal (**Deployment Center**). Every commit's image stays on ghcr.io.
+
+## One-time setup (you)
+
+### 1. Azure: identity and permissions
+
+Skip this if the GitHub identity already exists (federated subject
+`repo:adamayoung/icloud-mcp:ref:refs/heads/main`, Contributor on `rg-icloud-mcp`).
+
+Otherwise, in [Azure Cloud Shell](https://shell.azure.com) (Bash) or locally after
+`az login` as an Owner of the subscription:
+
+```bash
+git clone https://github.com/adamayoung/icloud-mcp.git && cd icloud-mcp
+./infra/bootstrap.sh
+# Defaults: RESOURCE_GROUP=rg-icloud-mcp LOCATION=uksouth IDENTITY_NAME=id-icloud-mcp-github
+```
+
+It creates the resource group and a user-assigned managed identity with a
+federated credential for `repo:adamayoung/icloud-mcp:ref:refs/heads/main`, gives
+that identity **Contributor** on the resource group only, and prints
+`gh variable set ...` commands.
+
+### 2. GitHub: variables
+
+Run the printed commands, or add them under **Settings → Secrets and variables →
+Actions → Variables**. None are secrets.
+
+| Variable                | Value                                                                     |
+| ----------------------- | ------------------------------------------------------------------------- |
+| `AZURE_CLIENT_ID`       | the managed identity's client ID (printed)                                |
+| `AZURE_TENANT_ID`       | printed                                                                   |
+| `AZURE_SUBSCRIPTION_ID` | printed                                                                   |
+| `AZURE_RESOURCE_GROUP`  | `rg-icloud-mcp`                                                           |
+| `ALLOWED_APPLE_IDS`     | your Apple ID. Strongly recommended: the server refuses any other account |
+| `AZURE_APP_NAME`        | optional; default `icloud-mcp-<hash>`                                     |
+| `CUSTOM_DOMAIN`         | set in step 4                                                             |
+
+### 3. First deploy and making the image public
+
+Merge to `main` (or run **Deploy** by hand). The first run pushes the image and
+then stops at **Check the image is public**, because new ghcr.io packages from a
+private repo start private. One time only:
+
+1. Open <https://github.com/users/adamayoung/packages/container/icloud-mcp/settings>.
+2. **Danger Zone → Change visibility → Public**.
+3. Re-run the failed workflow.
+
+When it finishes, the job summary shows the endpoint,
+`https://<app>.azurewebsites.net/mcp`. Check it:
+
+```bash
+curl https://<app>.azurewebsites.net/healthz
+```
+
+### 4. Custom domain: `icloud.adam-young.co.uk`
+
+Get the two DNS values (the script prints them, then stops at the hostname step
+if DNS isn't live yet):
+
+```bash
+RESOURCE_GROUP=rg-icloud-mcp ./infra/custom-domain.sh icloud.adam-young.co.uk
+```
+
+In **Cloudflare → adam-young.co.uk → DNS**, add:
+
+| Type  | Name           | Content                                | Proxy status              |
+| ----- | -------------- | -------------------------------------- | ------------------------- |
+| CNAME | `icloud`       | `<app>.azurewebsites.net`              | **DNS only** (grey cloud) |
+| TXT   | `asuid.icloud` | the app's `customDomainVerificationId` | n/a                       |
+
+Keep the CNAME **DNS only**. App Service's managed certificate is issued and
+renewed by validating that CNAME, which fails if Cloudflare proxies it.
+
+Once the records resolve (usually a minute on Cloudflare), run the script again.
+It adds the hostname, creates the free managed certificate and binds it. Then:
+
+```bash
+gh variable set CUSTOM_DOMAIN --repo adamayoung/icloud-mcp --body icloud.adam-young.co.uk
+gh workflow run deploy.yml --repo adamayoung/icloud-mcp
+```
+
+That redeploy adds the domain to `ALLOWED_HOSTS`; until then the server rejects
+`/mcp` requests sent to the custom domain with 403.
+
+The binding and certificate are deliberately not in Bicep: declaring them there
+makes every deploy briefly drop the certificate. Deploys leave them alone.
+
+## Connecting Claude
+
+- URL: `https://icloud.adam-young.co.uk/mcp`
+- Auth: HTTP Basic on every request, username = Apple ID, password = an
+  [app-specific password](https://support.apple.com/en-us/102654). See the README
+  for client setup.
+
+## Day-to-day
+
+- **Logs**: portal → web app → **Log stream**, or
+  `az webapp log tail -g rg-icloud-mcp -n <app>`. Logs are JSON lines and never
+  contain credentials or Apple IDs.
+- **Restart**: `az webapp restart -g rg-icloud-mcp -n <app>`.
+- **Take it offline**: `az webapp stop -g rg-icloud-mcp -n <app>`.
+- **Revoke access**: delete the app-specific password at
+  [account.apple.com](https://account.apple.com).
+- **Changing `AZURE_APP_NAME` later** creates a new web app; redo the custom domain step for it.
+- **Remove everything**: `az group delete -n rg-icloud-mcp`.
+
+## Running the container locally
+
+```bash
+docker build -t icloud-mcp .
+docker run --rm --init -p 3000:3000 -e ALLOWED_APPLE_IDS=you@icloud.com icloud-mcp
+curl localhost:3000/healthz
+```
+
+## Troubleshooting
+
+- **Deploy fails at `azure/login`**: the federated credential subject must be
+  exactly `repo:adamayoung/icloud-mcp:ref:refs/heads/main` (manual runs must be
+  from `main` too), and the three `AZURE_*_ID` variables must match the identity.
+- **"is not public yet"**: make the ghcr.io package public (setup step 3).
+- **App never becomes healthy**: check **Log stream**. An image pull error means
+  the package isn't public or the tag doesn't exist.
+- **403 on `/mcp`**: the Host isn't in `ALLOWED_HOSTS` (set `CUSTOM_DOMAIN` and
+  redeploy), or the Apple ID isn't in `ALLOWED_APPLE_IDS`.
+- **429**: too many failed logins from your IP; wait 15 minutes.
+- **Long requests cut off at about 4 minutes**: App Service's front end has a
+  230-second request timeout. The tools are normally far quicker than that.

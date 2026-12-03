@@ -1,0 +1,104 @@
+name: Deploy
+
+# Deploys to Azure App Service after CI passes on main (or by hand).
+# Auth is OpenID Connect: no Azure secrets are stored in GitHub.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write # push the image to ghcr.io with GITHUB_TOKEN
+  id-token: write # for azure/login OIDC; the federated credential trusts refs/heads/main
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    env:
+      RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+      SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+      IMAGE_REPO: ghcr.io/${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.SHA }}
+
+      - name: Build and push image to ghcr.io
+        env:
+          GH_ACTOR: ${{ github.actor }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          IMAGE_REPO="${IMAGE_REPO,,}" # registry paths must be lowercase
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GH_ACTOR" --password-stdin
+          docker build --pull \
+            --label "org.opencontainers.image.source=https://github.com/${{ github.repository }}" \
+            --label "org.opencontainers.image.revision=$SHA" \
+            -t "$IMAGE_REPO:$SHA" -t "$IMAGE_REPO:latest" .
+          docker push "$IMAGE_REPO:$SHA"
+          docker push "$IMAGE_REPO:latest"
+          echo "IMAGE=$IMAGE_REPO:$SHA" >> "$GITHUB_ENV"
+
+      - name: Check the image is public
+        run: |
+          # App Service pulls without credentials, so the package must be public.
+          repo="${IMAGE_REPO#ghcr.io/}"; repo="${repo,,}"
+          token=$(curl -sS "https://ghcr.io/token?scope=repository:$repo:pull" | jq -r '.token // empty' || true)
+          if ! curl -fsS -o /dev/null -H "Authorization: Bearer $token" \
+               -H "Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.v2+json, application/vnd.oci.image.manifest.v1+json" \
+               "https://ghcr.io/v2/$repo/manifests/$SHA"; then
+            echo "::error::ghcr.io/$repo is not public yet. One-time fix: open https://github.com/users/${repo%%/*}/packages/container/${repo#*/}/settings, Change visibility > Public, then re-run this workflow."
+            exit 1
+          fi
+
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Deploy App Service
+        id: app
+        env:
+          APP_NAME: ${{ vars.AZURE_APP_NAME }}
+          ALLOWED_APPLE_IDS: ${{ vars.ALLOWED_APPLE_IDS }}
+          CUSTOM_DOMAIN: ${{ vars.CUSTOM_DOMAIN }}
+        run: |
+          params=(
+            "image=$IMAGE"
+            "allowedAppleIds=$ALLOWED_APPLE_IDS"
+            "customDomain=$CUSTOM_DOMAIN"
+          )
+          if [ -n "$APP_NAME" ]; then params+=("appName=$APP_NAME"); fi
+          out=$(az deployment group create \
+            --resource-group "$RESOURCE_GROUP" \
+            --name "app-${SHA:0:7}" \
+            --template-file infra/app.bicep \
+            --parameters "${params[@]}" \
+            --query properties.outputs -o json)
+          echo "host=$(jq -r .defaultHostName.value <<<"$out")" >> "$GITHUB_OUTPUT"
+          echo "url=$(jq -r .mcpUrl.value <<<"$out")" >> "$GITHUB_OUTPUT"
+          echo "MCP endpoint: $(jq -r .mcpUrl.value <<<"$out")" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Wait for the new container
+        env:
+          HOST: ${{ steps.app.outputs.host }}
+        run: |
+          # The plan pulls the new image and swaps containers; give it a few minutes.
+          for i in $(seq 1 40); do
+            if curl -fsS --max-time 10 "https://$HOST/healthz"; then
+              echo
+              echo "Healthy after $((i * 15))s"
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "::error::App did not become healthy within 10 minutes. Check Log stream in the Azure portal."
+          exit 1

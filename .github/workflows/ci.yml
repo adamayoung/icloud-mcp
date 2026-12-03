@@ -30,3 +30,14 @@ jobs:
       - run: npm run format:check
       - run: npm test
       - run: npm run build
+
+  infra:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Lint and build Bicep
+        run: |
+          az bicep install
+          az bicep build --file infra/app.bicep --stdout >/dev/null
+      - name: Build container image
+        run: docker build -t icloud-mcp:ci .
