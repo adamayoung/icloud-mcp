@@ -140,3 +140,60 @@ describe('CardDavClient', () => {
     expect(() => assertICloudUrl(url)).toThrow(CardDavError);
   });
 });
+
+describe('CardDavClient.putCard', () => {
+  it('sends one conditional PUT and returns the new ETag', async () => {
+    const { fetch, requests } = fakeICloud({ 'jane.vcf': jane });
+    const client = new CardDavClient(credentials, { fetch });
+    expect(await client.putCard(`${BOOK}jane.vcf`, jane, { etag: '"etag-1"' })).toBe('"etag-2"');
+    const put = requests.find((r) => r.method === 'PUT');
+    expect(put).toMatchObject({ url: `${BOOK}jane.vcf`, body: jane });
+    expect(put?.headers).toMatchObject({ 'if-match': '"etag-1"', authorization: expectedAuth });
+    expect(put?.headers['if-none-match']).toBeUndefined();
+  });
+
+  it.each([
+    `${HOME}`,
+    `${BOOK}`,
+    'https://p42-contacts.icloud.com/999/carddav/card/x.vcf',
+    `${BOOK}x.vcf?y=1`,
+  ])('refuses to write to %s', async (url) => {
+    const { fetch, requests } = fakeICloud();
+    const client = new CardDavClient(credentials, { fetch });
+    await expect(client.putCard(url, jane, { create: true })).rejects.toThrow(
+      /outside your own address book/,
+    );
+    expect(requests.some((r) => r.method === 'PUT')).toBe(false);
+  });
+
+  it('refuses non-iCloud hosts before discovery', async () => {
+    const { fetch, requests } = fakeICloud();
+    const client = new CardDavClient(credentials, { fetch });
+    await expect(
+      client.putCard('https://evil.example/card/x.vcf', jane, { create: true }),
+    ).rejects.toThrow(CardDavError);
+    expect(requests).toHaveLength(0);
+  });
+
+  it('does not follow a redirect on a write', async () => {
+    const { fetch, requests } = fakeICloud({}, [
+      (req) =>
+        req.method === 'PUT'
+          ? new Response(null, { status: 307, headers: { location: `${BOOK}other.vcf` } })
+          : undefined,
+    ]);
+    const client = new CardDavClient(credentials, { fetch });
+    await expect(client.putCard(`${BOOK}x.vcf`, jane, { create: true })).rejects.toThrow(
+      /redirected/,
+    );
+    expect(requests.filter((r) => r.method === 'PUT')).toHaveLength(1);
+  });
+
+  it('refuses to overwrite an existing card when creating', async () => {
+    const { fetch } = fakeICloud({ 'jane.vcf': jane });
+    const client = new CardDavClient(credentials, { fetch });
+    await expect(client.putCard(`${BOOK}jane.vcf`, acme, { create: true })).rejects.toThrow(
+      /already exists/,
+    );
+  });
+});

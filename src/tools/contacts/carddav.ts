@@ -118,8 +118,13 @@ function escapeXml(value: string): string {
   return value.replace(/[<>&'"]/g, (c) => `&#${c.charCodeAt(0)};`);
 }
 
+/** How a PUT must find the resource: still at the previewed version, or not there yet. */
+export type PutCondition = { etag: string } | { create: true };
+
 /**
- * A minimal, read-only CardDAV client for iCloud Contacts. Only PROPFIND and REPORT are ever sent.
+ * A minimal CardDAV client for iCloud Contacts. Reads send only PROPFIND and REPORT; `putCard` is
+ * the one write, a conditional PUT of a single vCard inside the caller's own address book home,
+ * and only the commit step of a confirmed write calls it.
  *
  * Credentials go only to `*.icloud.com` over HTTPS; redirects are followed by hand so that holds
  * for every hop.
@@ -236,6 +241,60 @@ ${paths.map((p) => `  <d:href>${escapeXml(p)}</d:href>`).join('\n')}
     const parent = cardUrl.slice(0, cardUrl.lastIndexOf('/') + 1);
     const [object] = await this.#multiget(parent, [new URL(cardUrl).pathname]);
     return object ?? null;
+  }
+
+  /**
+   * Store one vCard. `If-Match` makes sure it's still the version that was previewed, and
+   * `If-None-Match: *` that a new card doesn't overwrite one. Returns the new ETag if iCloud sends
+   * one. Redirects are refused rather than followed, so a write only ever goes to `cardUrl`.
+   */
+  async putCard(cardUrl: string, data: string, condition: PutCondition): Promise<string | null> {
+    assertICloudUrl(cardUrl);
+    const home = await this.addressBookHome();
+    const target = new URL(cardUrl);
+    if (!target.href.startsWith(home) || target.pathname.endsWith('/') || target.search !== '') {
+      throw new CardDavError('Refusing to write outside your own address book');
+    }
+    let response: Response;
+    try {
+      response = await this.#fetch(target.href, {
+        method: 'PUT',
+        redirect: 'manual',
+        signal: AbortSignal.timeout(this.#timeoutMs),
+        headers: {
+          Authorization: this.#authorization(),
+          'Content-Type': 'text/vcard; charset=utf-8',
+          ...('etag' in condition ? { 'If-Match': condition.etag } : { 'If-None-Match': '*' }),
+          'User-Agent': `${SERVER_NAME}/${SERVER_VERSION}`,
+        },
+        body: data,
+      });
+    } catch (error) {
+      const reason =
+        error instanceof Error && error.name === 'TimeoutError' ? 'timed out' : 'failed';
+      throw new CardDavError(`Saving to iCloud Contacts ${reason}; it may or may not have saved`);
+    }
+    await response.body?.cancel();
+    if (response.status === 401) {
+      throw new CardDavError('iCloud rejected the Apple ID or app-specific password', 401);
+    }
+    if (response.status === 412) {
+      throw new CardDavError(
+        'etag' in condition
+          ? 'The contact changed in iCloud after the preview, so nothing was saved. Call again ' +
+              'without confirmToken for a new preview.'
+          : 'A contact with that id already exists, so nothing was saved.',
+        412,
+      );
+    }
+    if (response.status === 404) throw new CardDavError('Not found in iCloud Contacts', 404);
+    if (response.status >= 300 && response.status < 400) {
+      throw new CardDavError('iCloud redirected the change, so nothing was saved', response.status);
+    }
+    if (response.status < 200 || response.status >= 300) {
+      throw new CardDavError(`iCloud Contacts returned HTTP ${response.status}`, response.status);
+    }
+    return response.headers.get('etag');
   }
 
   #objects(baseUrl: string, responses: DavResponse[]): VCardObject[] {
