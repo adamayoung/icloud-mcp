@@ -2,7 +2,18 @@
 
 MCP server for iCloud Mail (IMAP), Calendar (CalDAV) and Contacts (CardDAV), served over the MCP
 Streamable HTTP transport. TypeScript, ESM, Node >= 22, official `@modelcontextprotocol/sdk`,
-Express 5, zod 4, vitest. `README.md` has the user-facing docs (endpoints, config, tool tables).
+Express 5, zod 4, vitest.
+
+- `README.md`: user-facing docs (endpoints, config, auth design, tool tables).
+- `docs/architecture.md`: request flow, auth/OAuth, the preview -> commit write flow, limits,
+  testing, and which file enforces each rule below. Read it before changing auth or writes.
+- `docs/deploy.md`: Azure App Service, OIDC, ghcr image, Key Vault, custom domain.
+- Skills in `.claude/skills/`: `add-mcp-tool` (read tools, new areas), `add-write-tool`
+  (anything that changes iCloud), `icloud-smoke-test` (real iCloud, `npm run smoke`), `ship-pr`
+  (check, PR, CI, merge, verify the deploy).
+
+The repo is public: no real domains, Apple IDs, emails, Azure ids or local paths in files,
+commits or PRs. Use placeholders (`mcp.example.com`, `<owner>`, `you@icloud.com`).
 
 ## Commands
 
@@ -113,6 +124,8 @@ src/index.ts                 entry: loadConfig, logger, listen, graceful shutdow
 src/config.ts                env vars, validated with zod (HOST, PORT, LOG_LEVEL, ALLOWED_HOSTS,
                              ALLOWED_APPLE_IDS, AUTH_FAILURE_LIMIT, AUTH_FAILURE_WINDOW_SECONDS,
                              TRUST_PROXY, PUBLIC_URL, OAUTH_*)
+src/version.ts               SERVER_NAME / SERVER_VERSION (shown by /healthz)
+src/util/logger.ts           JSON line logger (the only way to log; no-console is a lint error)
 src/http/app.ts              Express: /healthz, POST /mcp (stateless), request log, error handler
 src/auth/                    credentials.ts (AppleCredentials + Basic parser), middleware.ts
                              (mcpAuth: Basic or bearer, 401/403/429), rateLimiter.ts
@@ -133,11 +146,13 @@ src/tools/result.ts          jsonResult(data) / errorResult(message)
 src/tools/write.ts           confirmWrite (preview -> commit), confirmToken field, WRITE annotations
 src/write/confirm.ts         WriteConfirmer: sealed single-use confirm tokens (HKDF of the OAuth key)
 src/tools/mail/              index.ts (tool registration + error mapping), operations.ts (IMAP
-                             logic), session.ts (connect, read-only session), mime.ts, text.ts,
+                             logic), session.ts (connect, read-only session), searchAll.ts
+                             (parallel all-folders search, <= 5 connections), mime.ts, text.ts,
                              writes.ts (flags, move, drafts), writeSession.ts (ImapWriteSession,
                              withWritableMailbox), compose.ts (draft MIME, reply threading)
 src/tools/calendar/          index.ts (read tools), writeTools.ts (create/update/delete/RSVP),
                              common.ts (ids, `run` error mapping), caldav.ts (CalDavClient),
+                             feed.ts (subscribed-calendar ICS feeds), freeSlots.ts,
                              events.ts (ical.js parsing + recurrence expansion), edit.ts (builds
                              and edits .ics for writes), vtimezone.ts (VTIMEZONE from Intl data),
                              time.ts (zones, ISO parsing)
@@ -150,7 +165,10 @@ src/tools/account/           tools spanning mail + DAV: changes feed (cursor.ts 
                              stateless cursor), identity, diagnose.ts (connection checks)
 test/                        mirrors src; test/mail/fakeSession.ts, test/calendar/fakeICloud.ts and
                              test/contacts/fakeICloud.ts are the fakes for IMAP, CalDAV, CardDAV
-scripts/smoke.ts             manual smoke test against real iCloud (not part of `check`)
+scripts/smoke.ts             manual smoke test against real iCloud (not part of `check`); never
+                             sends a confirmToken, so it changes nothing
+docs/                        architecture.md (how it fits together), deploy.md
+.claude/skills/              repeatable dev workflows (see the list at the top)
 Dockerfile                   production image (node:22-alpine, non-root)
 infra/                       Bicep for Azure App Service (app.bicep, incl. Log Analytics, App
                              Insights availability test, email alert) + one-time setup scripts
@@ -178,9 +196,10 @@ infra/                       Bicep for Azure App Service (app.bicep, incl. Log A
 - Ids returned by list tools are what get/read tools accept (`folder` + `uid` for mail,
   `calendarId/resource.ics` + optional `recurrenceId` for calendar). Validate id segments so
   they can't escape the caller's own calendar home.
-- Mail and calendar annotate slightly differently today; prefer mail's `READ_ONLY` constant
-  (`readOnlyHint: true, destructiveHint: false, openWorldHint: true`) for new read tools, and
-  `WRITE` / `DESTRUCTIVE_WRITE` from `src/tools/write.ts` for write tools.
+- Annotate read tools with the area's `READ_ONLY` constant (`readOnlyHint: true,
+destructiveHint: false, openWorldHint: true`) and write tools with `WRITE` /
+  `DESTRUCTIVE_WRITE` from `src/tools/write.ts`. The tool call limiter counts anything not
+  `readOnlyHint: true` as a write.
 - A write tool takes the shared `confirmToken` field and wraps its work in
   `confirmWrite(context, { tool, args, confirmToken, preview, commit })`. `preview` reads the
   current state and must be deterministic (no timestamps): it runs again on the commit call and
@@ -188,7 +207,8 @@ infra/                       Bicep for Azure App Service (app.bicep, incl. Log A
   area's error mapping. Tests must show the first call changes nothing, the token commits once,
   and a token for other arguments, another tool or another Apple ID doesn't.
 
-To add a tool end to end, use the `add-mcp-tool` skill in `.claude/skills/`.
+To add a tool end to end, use the `add-mcp-tool` skill (reads) or `add-write-tool` skill (writes)
+in `.claude/skills/`, then `ship-pr`.
 
 ## Tests
 
@@ -198,6 +218,11 @@ To add a tool end to end, use the `add-mcp-tool` skill in `.claude/skills/`.
 - Every tool needs: a registration/annotation check, a happy path through the fake, the auth
   failure path (asserts `reportAuthFailure` was called and the password isn't in the logs), and
   input validation edge cases.
+- Write tools also need: first call writes nothing, the token commits exactly once, a token for
+  other arguments gets a new preview, a token for another tool or Apple ID is refused, an item
+  changed after the preview isn't written, and the audit line holds labels but no content.
+- Some tests scan source files to hold invariants (`test/mail/writes.test.ts`: no SMTP, no stray
+  expunge or `\Deleted`). Keep the invariant when they fail; don't loosen the pattern to pass.
 
 ## Style
 
@@ -207,6 +232,11 @@ To add a tool end to end, use the `add-mcp-tool` skill in `.claude/skills/`.
 - Private class state uses `#fields`. Short doc comments explain why, not what.
 - TypeScript is pinned to `~6.0` because typescript-eslint doesn't support 7 yet. Don't bump it.
 - Update the tool tables in `README.md` when you add or change a tool.
+
+## Shipping
+
+Merging to `main` deploys to production (CI on `main` -> `deploy.yml`). Only merge with the
+owner's go-ahead. Steps and post-deploy checks are in the `ship-pr` skill.
 
 ## Out of scope for now
 

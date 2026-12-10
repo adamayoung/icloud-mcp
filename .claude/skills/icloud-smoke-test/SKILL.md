@@ -35,10 +35,31 @@ npm run smoke -- mail_read_message '{"folder":"INBOX","uid":123,"maxBodyChars":5
 MCP_URL=https://host.example/mcp npm run smoke   # a deployed server instead of localhost
 ```
 
-The default suite lists the tools (fails if any isn't `readOnlyHint: true`), then calls
-`mail_list_folders`, `mail_search_messages`, reads the newest unread INBOX message and checks it
-is **still unread** afterwards, then `calendar_list_calendars` and `calendar_list_events` for the
-next 7 days. It exits non-zero if any call returns `isError` or a check fails.
+The default suite changes nothing in the account. It:
+
+1. Lists the tools and checks their annotations: every tool must be either read-only
+   (`readOnlyHint: true`) or a write tool with a `confirmToken` input. Anything else fails.
+2. Calls the mail read tools, reads the newest unread INBOX message and checks it is **still
+   unread** afterwards.
+3. Calls `mail_mark_read` on that message **without** a confirmToken and checks the result is a
+   `preview` and the message is still unread (the preview step must never write).
+4. Calls the calendar read tools (calendars, next 7 days of events, search, free slots) and
+   `contacts_search_contacts`.
+
+It exits non-zero if any call returns `isError` or a check fails.
+
+### Testing a write for real
+
+Only with the account owner's go-ahead, and on a harmless item (a test event, your own draft):
+
+```sh
+npm run smoke -- calendar_create_event '{"calendarId":"…","title":"smoke test",…}'
+# check the preview, then repeat with the same JSON plus "confirmToken":"<token from preview>"
+```
+
+Undo it afterwards with the matching write tool (delete the test event, delete the draft), again
+through preview then commit. Never smoke-test sending, bulk changes or anything irreversible:
+the server can't do them, and a test that tries is a bug report.
 
 ## Reading the results
 
@@ -46,6 +67,8 @@ next 7 days. It exits non-zero if any call returns `isError` or a check fails.
   failures trip the per-IP rate limit (`429`), so restart the dev server to reset it rather than
   retrying in a loop.
 - `403 This Apple ID is not allowed`: `ALLOWED_APPLE_IDS` is set and doesn't include it.
+- `preview check FAILED`: a write tool changed something without a confirmToken. Blocker, same
+  as below.
 - `read-only check FAILED`: a regression in the read-only guarantee. Treat as a blocker; the
   message has been marked read in the real mailbox, so tell the person which UID.
 - Also check the server log: it must not contain the password, the Authorization header or the
