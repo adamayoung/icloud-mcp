@@ -238,6 +238,16 @@ in `.claude/skills/`, then `ship-pr`.
 Merging to `main` deploys to production (CI on `main` -> `deploy.yml`). Only merge with the
 owner's go-ahead. Steps and post-deploy checks are in the `ship-pr` skill.
 
+## Hosting
+
+- The app runs on an App Service plan shared with the other MCP servers (`asp-mcp-uksouth` in
+  `rg-mcp-shared`). The plan belongs to the `adamayoung/mcp-platform` repo: change its size or
+  settings there, never here. Everything else this app uses is in its own resource group.
+- Every deploy applies `infra/app.bicep`, which puts the app on the plan named by the repo variables
+  `APP_SERVICE_PLAN` and `APP_SERVICE_PLAN_RESOURCE_GROUP` and never creates or changes the plan.
+  Don't point them at a plan made in another resource group without reading "Changing plan" in
+  `docs/deploy.md`: the web app has to be recreated.
+
 ## Out of scope for now
 
 Deployment is Azure App Service (see `docs/deploy.md`). Keep deployment changes out of feature
