@@ -562,6 +562,20 @@ export function updatedEventIcs(
     fields.timeZone !== undefined;
   if (timesChange) {
     const current = options.current;
+    // A zone named only by its own VTIMEZONE (e.g. "Tokyo Standard Time") reads as a wall clock
+    // with no zone, so a kept start or end would be re-read in the default zone and move.
+    const ownTzid = tzidOf(component, 'dtstart');
+    if (
+      !current.allDay &&
+      current.timeZone === null &&
+      ownTzid !== null &&
+      (fields.start === undefined || fields.end === undefined)
+    ) {
+      throw new CalendarEditError(
+        `This event’s time zone (${ownTzid}) isn’t one this server can convert, so change its ` +
+          'times by giving both start and end.',
+      );
+    }
     // Read and write the times the caller keeps in the same zone, so they don't move.
     const currentZone = current.timeZone ?? options.defaultZone;
     const times = resolveTimes(

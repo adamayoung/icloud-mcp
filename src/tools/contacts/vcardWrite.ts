@@ -364,7 +364,13 @@ export function applyFields(data: string, fields: ContactFields): string {
     if (display === null) {
       throw new ContactInputError('A contact needs at least a name or an organization.');
     }
-    if (display !== before.name || !card.lines.some((l) => l.name === 'FN')) {
+    // An org-only change keeps a display name the user chose (FN:Mum); only one that was built
+    // from the old name or organization follows the new values.
+    const oldDisplay =
+      formatName([n.prefix, n.given, n.middle, n.family, n.suffix]) ?? before.organization;
+    const hasFn = card.lines.some((l) => l.name === 'FN');
+    const follows = nameChanged || before.name === oldDisplay;
+    if (!hasFn || (follows && display !== before.name)) {
       card.replace('FN', [line('FN', [], escapeText(display))]);
     }
   }

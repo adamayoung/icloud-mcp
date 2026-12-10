@@ -135,6 +135,7 @@ export async function searchAllFolders(
   let foldersSearched = 0;
   let totalMatches = 0;
   let fatal: { error: unknown } | undefined;
+  let lastFailure: { error: unknown } | undefined;
 
   const searchOne = async (worker: Worker, folder: Folder) => {
     const s = worker.session;
@@ -182,11 +183,12 @@ export async function searchAllFolders(
           return;
         }
         failedFolders.push(folder.path);
+        lastFailure = { error };
         worker.consecutiveFailures += 1;
-        // Several failures in a row: this connection is likely gone. Leave the rest to others.
+        // Several failures in a row: this connection is likely gone. Leave the rest to others,
+        // including connections still being opened.
         if (worker.consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
           worker.retired = true;
-          if (workers.every((w) => w.retired)) fatal ??= { error };
           return;
         }
       }
@@ -224,6 +226,10 @@ export async function searchAllFolders(
     // Anything left means every connection gave up before reaching it.
     notSearched.push(...queue.splice(0));
     if (fatal !== undefined) throw fatal.error;
+    // Every connection gave up without searching anything: report why rather than an empty result.
+    if (foldersSearched === 0 && lastFailure !== undefined && workers.every((w) => w.retired)) {
+      throw lastFailure.error;
+    }
 
     hits.sort(
       (a, b) => b.received - a.received || a.folder.localeCompare(b.folder) || b.uid - a.uid,

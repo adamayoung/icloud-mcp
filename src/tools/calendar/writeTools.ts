@@ -176,9 +176,19 @@ function invitationRefusal(detail: EventDetail, what: string) {
   const from = detail.organizer?.email ?? detail.organizer?.name ?? 'someone else';
   return new CalendarEditError(
     `This is an invitation from ${from}, so only they can ${what} it. Use ` +
-      'calendar_respond_to_invitation to accept, decline or reply maybe.',
+      'calendar_respond_to_invitation to accept, decline or reply maybe. If that address is ' +
+      'yours but not on your iCloud account, pass it in myEmails.',
   );
 }
+
+const organizerEmailsArg = z
+  .array(z.email().max(254))
+  .max(20)
+  .optional()
+  .describe(
+    'Other addresses that are you, if you organized the event under one that isn’t on your ' +
+      'iCloud account (e.g. a custom domain).',
+  );
 
 function viewAfter(load: LoadedEvent, ics: string, recurrenceId: string | undefined): EventView {
   const after = findEvent(ics, load.source, recurrenceId, load.format);
@@ -329,13 +339,14 @@ export function registerCalendarWriteTools(
             'New repeat rule for the whole series (e.g. FREQ=WEEKLY;BYDAY=TU), or null to stop ' +
               'it repeating, which also drops its changed and cancelled occurrences.',
           ),
+        myEmails: organizerEmailsArg,
         confirmToken,
       },
       annotations: DESTRUCTIVE_WRITE,
     },
     ({ confirmToken: token, ...args }) =>
       run(context, 'calendar_update_event', async () => {
-        const { eventId, recurrenceId, listedTimeZone, ...rest } = args;
+        const { eventId, recurrenceId, listedTimeZone, myEmails, ...rest } = args;
         const fields: EventFields = rest;
         if (Object.values(fields).every((v) => v === undefined)) {
           return errorResult('Nothing to change: pass at least one field to update.');
@@ -349,7 +360,7 @@ export function registerCalendarWriteTools(
           confirmToken: token,
           preview: async () => {
             const load = await loadEvent(caldav, eventId, recurrenceId, floatingZone);
-            const role = await roleOf(caldav, load.detail);
+            const role = await roleOf(caldav, load.detail, myEmails);
             if (role.kind === 'invited') throw invitationRefusal(load.detail, 'change');
             const { ics, keptOccurrences } = updatedEventIcs(load.ics, fields, {
               recurrenceId,
@@ -422,6 +433,7 @@ export function registerCalendarWriteTools(
         eventId: eventIdArg,
         recurrenceId: recurrenceIdArg,
         timeZone: timeZoneArg.describe(listedTimeZoneDescription),
+        myEmails: organizerEmailsArg,
         confirmToken,
       },
       annotations: DESTRUCTIVE_WRITE,
@@ -437,7 +449,7 @@ export function registerCalendarWriteTools(
           confirmToken: token,
           preview: async () => {
             const load = await loadEvent(caldav, args.eventId, args.recurrenceId, floatingZone);
-            const role = await roleOf(caldav, load.detail);
+            const role = await roleOf(caldav, load.detail, args.myEmails);
             if (role.kind === 'invited') throw invitationRefusal(load.detail, 'delete');
             const ics =
               args.recurrenceId === undefined

@@ -362,6 +362,30 @@ describe('searchAllFolders in parallel', () => {
     expect(result.complete).toBe(false);
   });
 
+  it('reports what it found when its only connection gives up part way', async () => {
+    const { boxes, list } = many(6);
+    const { session } = createFakeSession(boxes, list);
+    const original = session.search.getMockImplementation();
+    let calls = 0;
+    session.search.mockImplementation((...args: Parameters<NonNullable<typeof original>>) => {
+      calls += 1;
+      if (calls === 1 && original) return original(...args);
+      return Promise.reject(new Error('cannot examine'));
+    });
+    const result = await searchAllFolders(session, criteria());
+    expect(result).toMatchObject({ foldersSearched: 1, total: 1, complete: false });
+    expect(result.failedFolders).toHaveLength(3);
+    expect(result.foldersNotSearched.count).toBe(2);
+    expect(result.messages).toHaveLength(1);
+  });
+
+  it('fails when every connection gives up before searching anything', async () => {
+    const { boxes, list } = many(6);
+    const { session } = createFakeSession(boxes, list);
+    session.search.mockRejectedValue(new Error('socket closed'));
+    await expect(searchAllFolders(session, criteria())).rejects.toThrow('socket closed');
+  });
+
   it('stops every connection on an auth failure', async () => {
     const { boxes, list } = many(40);
     const primary = createFakeSession(boxes, list);

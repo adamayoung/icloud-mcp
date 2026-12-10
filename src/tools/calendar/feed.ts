@@ -271,6 +271,9 @@ export function createFeedFetcher(options: FeedFetcherOptions = {}): FeedFetcher
       if (result.status >= 300 && result.status < 400) {
         if (!result.location)
           throw new FeedError('The subscribed calendar’s feed redirected nowhere');
+        if (!URL.canParse(result.location, target.href)) {
+          throw new FeedError('The subscribed calendar’s feed redirected to an invalid address');
+        }
         target = normaliseFeedUrl(new URL(result.location, target).href);
         continue;
       }
