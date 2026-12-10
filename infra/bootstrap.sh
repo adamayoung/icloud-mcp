@@ -6,10 +6,12 @@
 #
 # Creates:
 #   - the resource group
+#   - the App Service plan, in its own resource group so other apps can share it
+#     (an existing plan is left as it is)
 #   - a user-assigned managed identity that GitHub Actions signs in as (OIDC,
 #     no secrets), trusted only for workflows running on this repo's main branch
-#   - Contributor for that identity, scoped to the resource group, which is
-#     all the workflow needs to create and update the App Service plan and app
+#   - Contributor for that identity on the resource group, to create and update
+#     the app, and Website Contributor on the plan, to run the app on it
 # Then prints the GitHub repository secrets and variables to set.
 #
 # Safe to re-run.
@@ -18,6 +20,9 @@ set -euo pipefail
 RESOURCE_GROUP="${RESOURCE_GROUP:-rg-icloud-mcp}"
 LOCATION="${LOCATION:-uksouth}"
 IDENTITY_NAME="${IDENTITY_NAME:-id-icloud-mcp-github}"
+PLAN_RESOURCE_GROUP="${PLAN_RESOURCE_GROUP:-rg-mcp-shared}"
+PLAN_NAME="${PLAN_NAME:-asp-mcp-$LOCATION}"
+PLAN_SKU="${PLAN_SKU:-B1}"
 # owner/name of the GitHub repo, read from the origin remote unless set.
 REPO="${REPO:-$(git remote get-url origin | sed -E 's#\.git$##; s#^.*github\.com[:/]##')}"
 
@@ -34,6 +39,15 @@ done
 echo "==> Resource group $RESOURCE_GROUP ($LOCATION)"
 az group create --name "$RESOURCE_GROUP" --location "$LOCATION" -o none
 RG_ID="$(az group show --name "$RESOURCE_GROUP" --query id -o tsv)"
+
+echo "==> App Service plan $PLAN_NAME in $PLAN_RESOURCE_GROUP"
+PLAN_ID="$(az appservice plan list --query "[?name=='$PLAN_NAME' && resourceGroup=='$PLAN_RESOURCE_GROUP'].id | [0]" -o tsv)"
+if [[ -z "$PLAN_ID" ]]; then
+  az group create --name "$PLAN_RESOURCE_GROUP" --location "$LOCATION" -o none
+  az appservice plan create --name "$PLAN_NAME" --resource-group "$PLAN_RESOURCE_GROUP" \
+    --location "$LOCATION" --is-linux --sku "$PLAN_SKU" -o none
+  PLAN_ID="$(az appservice plan show -n "$PLAN_NAME" -g "$PLAN_RESOURCE_GROUP" --query id -o tsv)"
+fi
 
 echo "==> Managed identity $IDENTITY_NAME"
 az identity create --name "$IDENTITY_NAME" --resource-group "$RESOURCE_GROUP" -o none
@@ -70,19 +84,26 @@ for SUBJECT in "${SUBJECTS[@]}"; do
   fi
 done
 
+assign() { # <role> <scope>
+  # A new identity can take a moment to become visible to Azure RBAC.
+  for i in 1 2 3 4 5 6; do
+    if [[ -n "$(az role assignment list --assignee "$PRINCIPAL_ID" --scope "$2" --role "$1" --query '[0].id' -o tsv)" ]]; then
+      return 0
+    fi
+    if az role assignment create --assignee-object-id "$PRINCIPAL_ID" --assignee-principal-type ServicePrincipal \
+         --scope "$2" --role "$1" -o none; then
+      return 0
+    fi
+    [[ $i -lt 6 ]] || return 1
+    sleep 10
+  done
+}
+
 echo "==> Contributor on $RESOURCE_GROUP"
-# A new identity can take a moment to become visible to Azure RBAC.
-for i in 1 2 3 4 5 6; do
-  if [[ -n "$(az role assignment list --assignee "$PRINCIPAL_ID" --scope "$RG_ID" --role Contributor --query '[0].id' -o tsv)" ]]; then
-    break
-  fi
-  if az role assignment create --assignee-object-id "$PRINCIPAL_ID" --assignee-principal-type ServicePrincipal \
-       --scope "$RG_ID" --role Contributor -o none; then
-    break
-  fi
-  [[ $i -lt 6 ]] || exit 1
-  sleep 10
-done
+assign Contributor "$RG_ID"
+
+echo "==> Website Contributor on $PLAN_NAME"
+assign "Website Contributor" "$PLAN_ID"
 
 cat <<EOT
 
@@ -95,6 +116,8 @@ gh secret set AZURE_TENANT_ID         --repo $REPO --body "$TENANT_ID"
 gh secret set AZURE_SUBSCRIPTION_ID   --repo $REPO --body "$SUBSCRIPTION_ID"
 gh secret set ALLOWED_APPLE_IDS       --repo $REPO --body "you@icloud.com"
 gh variable set AZURE_RESOURCE_GROUP  --repo $REPO --body "$RESOURCE_GROUP"
+gh variable set APP_SERVICE_PLAN      --repo $REPO --body "$PLAN_NAME"
+gh variable set APP_SERVICE_PLAN_RESOURCE_GROUP --repo $REPO --body "$PLAN_RESOURCE_GROUP"
 # Optional:
 # gh variable set AZURE_APP_NAME      --repo $REPO --body "icloud-mcp-<something-unique>"
 # gh variable set CUSTOM_DOMAIN       --repo $REPO --body "icloud-mcp.example.com"

@@ -1,4 +1,5 @@
-// App Service plan + Linux web app running the iCloud MCP container.
+// Linux web app running the iCloud MCP container, on an EXISTING App Service plan (planName)
+// that other apps may share and that may live in another resource group.
 // The app holds no Apple credentials: callers send them on every request.
 //
 // The custom domain's hostname binding and managed certificate are created once
@@ -8,7 +9,7 @@
 // leave bindings they don't declare alone.
 targetScope = 'resourceGroup'
 
-@description('Azure region. Defaults to the resource group location.')
+@description('Azure region. Must match the App Service plan\'s region.')
 param location string = resourceGroup().location
 
 @description('Public container image to run, e.g. ghcr.io/<owner>/icloud-mcp:<sha>.')
@@ -17,16 +18,11 @@ param image string
 @description('Globally unique web app name; becomes <name>.azurewebsites.net.')
 param appName string = 'icloud-mcp-${uniqueString(resourceGroup().id)}'
 
-@description('App Service plan SKU. Basic (B1) or higher is needed for Always On and managed certificates.')
-@allowed([
-  'B1'
-  'B2'
-  'B3'
-  'S1'
-  'P0v3'
-  'P1v3'
-])
-param planSku string = 'B1'
+@description('Name of the existing Linux App Service plan. Basic (B1) or higher is needed for Always On and managed certificates.')
+param planName string
+
+@description('Resource group the plan is in.')
+param planResourceGroup string = resourceGroup().name
 
 @description('Comma-separated Apple IDs allowed to use the server. Empty allows any (not recommended).')
 @secure() // keeps the Apple ID out of the deployment history and logs
@@ -69,16 +65,9 @@ param logDailyCapGb string = '0.15'
 var oauthEnabled = !empty(keyVaultName) && !empty(appIdentityName)
 var appIdentityId = resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', appIdentityName)
 
-resource plan 'Microsoft.Web/serverfarms@2024-04-01' = {
-  name: '${appName}-plan'
-  location: location
-  kind: 'linux'
-  sku: {
-    name: planSku
-  }
-  properties: {
-    reserved: true // Linux
-  }
+resource plan 'Microsoft.Web/serverfarms@2024-04-01' existing = {
+  name: planName
+  scope: resourceGroup(planResourceGroup)
 }
 
 resource app 'Microsoft.Web/sites@2024-04-01' = {

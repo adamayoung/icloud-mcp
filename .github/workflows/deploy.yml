@@ -68,6 +68,9 @@ jobs:
         id: app
         env:
           APP_NAME: ${{ vars.AZURE_APP_NAME }}
+          # The existing App Service plan to run on, created by infra/bootstrap.sh.
+          PLAN_NAME: ${{ vars.APP_SERVICE_PLAN }}
+          PLAN_RESOURCE_GROUP: ${{ vars.APP_SERVICE_PLAN_RESOURCE_GROUP }}
           ALLOWED_APPLE_IDS: ${{ secrets.ALLOWED_APPLE_IDS }}
           # Where uptime alerts go. A secret so the address stays out of the public repo; empty
           # skips the alert (the availability test still runs).
@@ -80,8 +83,14 @@ jobs:
           # Optional extra OAuth redirect URIs (comma-separated), for clients other than Claude.
           OAUTH_REDIRECT_URIS: ${{ vars.OAUTH_REDIRECT_URIS }}
         run: |
+          if [ -z "$PLAN_NAME" ] || [ -z "$PLAN_RESOURCE_GROUP" ]; then
+            echo "::error::Set the APP_SERVICE_PLAN and APP_SERVICE_PLAN_RESOURCE_GROUP variables (see docs/deploy.md)."
+            exit 1
+          fi
           params=(
             "image=$IMAGE"
+            "planName=$PLAN_NAME"
+            "planResourceGroup=$PLAN_RESOURCE_GROUP"
             "allowedAppleIds=$ALLOWED_APPLE_IDS"
             "customDomain=$CUSTOM_DOMAIN"
             "keyVaultName=$KEY_VAULT_NAME"
