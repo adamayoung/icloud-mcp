@@ -17,7 +17,8 @@ Nothing secret is stored in the repo, the workflow or app settings:
   Key Vault reference that App Service resolves with the app's own managed identity.
 - **GitHub → Azure** uses OpenID Connect. GitHub Actions gets a short-lived token
   for an identity that only trusts workflows on this repo's `main` branch, and
-  only has Contributor on the one resource group.
+  only has Contributor on the app's resource group and Website Contributor on the
+  App Service plan (enough to run the app on it, not to change it).
 - **GitHub → ghcr.io** pushes with the workflow's built-in `GITHUB_TOKEN`.
 - **App Service → ghcr.io** pulls a **public** image, so it needs no registry
   credentials. The image holds the compiled server only: no config, no secrets.
@@ -25,13 +26,16 @@ Nothing secret is stored in the repo, the workflow or app settings:
 
 ## What gets created
 
-All in one resource group (`rg-icloud-mcp` by default; set `LOCATION` for the region):
+Everything is in one resource group (`rg-icloud-mcp` by default; set `LOCATION` for the region),
+except the App Service plan. The plan has its own resource group (`rg-mcp-shared` by default) so
+other apps can share it:
 
 | Resource                                                            | Created by                                    | Notes                                                                 |
 | ------------------------------------------------------------------- | --------------------------------------------- | --------------------------------------------------------------------- |
 | Resource group, GitHub identity + federated credential, Contributor | `infra/bootstrap.sh` (once, by you, as Owner) |                                                                       |
 | Container image `ghcr.io/<owner>/icloud-mcp`                        | the Deploy workflow                           | Free for public images                                                |
-| App Service plan (**Linux** B1) + web app                           | `infra/app.bicep` (each deploy)               | Paid. B1 is the cheapest tier with Always On and managed certificates |
+| App Service plan (**Linux**) in its own resource group              | `infra/bootstrap.sh` (once, by you)           | Paid. B1 is the cheapest tier with Always On and managed certificates |
+| Web app on that plan                                                | `infra/app.bicep` (each deploy)               | No extra cost on an existing plan                                     |
 | Custom domain + managed certificate                                 | `infra/custom-domain.sh` (once, by you)       | Free                                                                  |
 | Key Vault + `oauth-token-key`, app identity (optional, for OAuth)   | `infra/oauth-setup.sh` (once, by you)         | Pennies: a few secret reads a day                                     |
 | Log Analytics workspace + diagnostic setting                        | `infra/app.bicep` (each deploy)               | First 5 GB/month free; 30-day retention; daily cap 0.15 GB            |
@@ -52,8 +56,8 @@ the Actions tab (**Deploy → Run workflow**). It:
 2. Checks the image can be pulled anonymously (fails with a link if the package
    isn't public yet).
 3. Signs in to Azure with OIDC and deploys `infra/app.bicep`, which creates or
-   updates the plan and web app and points it at that tag. Contributor on the
-   resource group is enough for this; no Owner step is needed.
+   updates the web app and points it at that tag. The plan must already exist; a
+   deploy never creates or changes it.
 4. Waits for `https://<app>/healthz` to answer.
 
 Rolling back means re-running the workflow on an older commit, or setting the
@@ -64,7 +68,7 @@ image tag in the portal (**Deployment Center**). Every commit's image stays on g
 ### 1. Azure: identity and permissions
 
 Skip this if the GitHub identity already exists (federated credentials for the
-`main` branch, Contributor on `rg-icloud-mcp`).
+`main` branch, Contributor on `rg-icloud-mcp`, Website Contributor on the plan).
 
 Otherwise, in [Azure Cloud Shell](https://shell.azure.com) (Bash) or locally after
 `az login` as an Owner of the subscription:
@@ -73,13 +77,15 @@ Otherwise, in [Azure Cloud Shell](https://shell.azure.com) (Bash) or locally aft
 git clone https://github.com/<owner>/icloud-mcp.git && cd icloud-mcp
 ./infra/bootstrap.sh
 # Defaults: RESOURCE_GROUP=rg-icloud-mcp LOCATION=uksouth IDENTITY_NAME=id-icloud-mcp-github
+#           PLAN_RESOURCE_GROUP=rg-mcp-shared PLAN_NAME=asp-mcp-<location> PLAN_SKU=B1
+# To use a plan you already have, set PLAN_RESOURCE_GROUP and PLAN_NAME to it.
 # REPO (owner/name) is read from the origin remote; set it to override.
 ```
 
-It creates the resource group and a user-assigned managed identity with
-federated credentials for the `main` branch (see the note below), gives
-that identity **Contributor** on the resource group only, and prints
-`gh secret set` / `gh variable set` commands.
+It creates the resource group, the plan (unless it exists) and a user-assigned
+managed identity with federated credentials for the `main` branch (see the note
+below). It gives that identity **Contributor** on the resource group and **Website
+Contributor** on the plan, then prints `gh secret set` / `gh variable set` commands.
 
 **OIDC subject format.** GitHub sends Azure a subject naming the repo and branch.
 Depending on the repo, it's either `repo:<owner>/icloud-mcp:ref:refs/heads/main` or
@@ -94,16 +100,18 @@ Actions**. The Azure IDs and your Apple ID are **secrets**, so GitHub masks them
 workflow logs (which anyone can read if the repo is public). The rest are plain
 variables.
 
-| Name                    | Kind     | Value                                                                     |
-| ----------------------- | -------- | ------------------------------------------------------------------------- |
-| `AZURE_CLIENT_ID`       | secret   | the GitHub identity's client ID (printed)                                 |
-| `AZURE_TENANT_ID`       | secret   | printed                                                                   |
-| `AZURE_SUBSCRIPTION_ID` | secret   | printed                                                                   |
-| `ALLOWED_APPLE_IDS`     | secret   | your Apple ID. Strongly recommended: the server refuses any other account |
-| `ALERT_EMAIL`           | secret   | where "server down" alerts go. Empty skips the alert                      |
-| `AZURE_RESOURCE_GROUP`  | variable | `rg-icloud-mcp`                                                           |
-| `AZURE_APP_NAME`        | variable | optional; default `icloud-mcp-<hash>`                                     |
-| `CUSTOM_DOMAIN`         | variable | set in step 4                                                             |
+| Name                              | Kind     | Value                                                                     |
+| --------------------------------- | -------- | ------------------------------------------------------------------------- |
+| `AZURE_CLIENT_ID`                 | secret   | the GitHub identity's client ID (printed)                                 |
+| `AZURE_TENANT_ID`                 | secret   | printed                                                                   |
+| `AZURE_SUBSCRIPTION_ID`           | secret   | printed                                                                   |
+| `ALLOWED_APPLE_IDS`               | secret   | your Apple ID. Strongly recommended: the server refuses any other account |
+| `ALERT_EMAIL`                     | secret   | where "server down" alerts go. Empty skips the alert                      |
+| `AZURE_RESOURCE_GROUP`            | variable | `rg-icloud-mcp`                                                           |
+| `APP_SERVICE_PLAN`                | variable | the plan's name (printed)                                                 |
+| `APP_SERVICE_PLAN_RESOURCE_GROUP` | variable | the plan's resource group (printed)                                       |
+| `AZURE_APP_NAME`                  | variable | optional; default `icloud-mcp-<hash>`                                     |
+| `CUSTOM_DOMAIN`                   | variable | set in step 4                                                             |
 
 None of these are credentials (the GitHub identity signs in with OIDC, not a
 password), but keeping them out of public logs is tidier.
@@ -199,7 +207,12 @@ makes every deploy briefly drop the certificate. Deploys leave them alone.
 - **Revoke access**: delete the app-specific password at
   [account.apple.com](https://account.apple.com).
 - **Changing `AZURE_APP_NAME` later** creates a new web app; redo the custom domain step for it.
-- **Remove everything**: `az group delete -n rg-icloud-mcp`.
+- **Changing plan**: a web app can only move between plans created in the same resource group and
+  region (the same "webspace"). Moving to any other plan means deleting the web app and its
+  certificate, changing the two `APP_SERVICE_PLAN*` variables, running **Deploy**, then running
+  `infra/custom-domain.sh` again. The app name stays the same, so DNS doesn't change.
+- **Remove everything**: `az group delete -n rg-icloud-mcp`, then delete the plan if nothing else
+  uses it.
 
 ## Running the container locally
 
