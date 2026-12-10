@@ -482,15 +482,25 @@ src/
   oauth/                OAuth 2.1 server: sealed tokens, provider, sign-in page, router
   mcp/context.ts        ToolContext handed to every tool module
   mcp/server.ts         builds a per-request McpServer and registers tool modules
+  auth/callLimiter.ts   per-Apple-ID tool call limits
+  audit/audit.ts        audit log line for committed writes
+  write/confirm.ts      sealed single-use confirm tokens for write tools
   tools/index.ts        list of tool modules
   tools/types.ts        ToolModule interface
   tools/result.ts       jsonResult / errorResult helpers
+  tools/write.ts        confirmWrite: preview, then commit
   tools/mail/           iCloud Mail (IMAP) tools
   tools/calendar/       iCloud Calendar (CalDAV) tools
   tools/contacts/       iCloud Contacts (CardDAV) tools
   tools/account/        changes feed, identity and connection diagnostics (mail + DAV)
-test/                   vitest + supertest
+  tools/attachment/     attachment bytes -> MCP content (images, PDF text, text)
+test/                   vitest + supertest, with fakes for IMAP, CalDAV and CardDAV
+docs/                   architecture.md (how it fits together), deploy.md (Azure)
 ```
+
+[`docs/architecture.md`](docs/architecture.md) walks through a request, auth, the write flow and
+limits. Contributors using Claude Code get [`CLAUDE.md`](CLAUDE.md) and the skills in
+`.claude/skills/` (adding read and write tools, smoke testing, shipping).
 
 ### Adding tools
 

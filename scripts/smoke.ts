@@ -4,6 +4,7 @@
  *   ICLOUD_APPLE_ID=you@icloud.com ICLOUD_APP_PASSWORD=xxxx-xxxx-xxxx-xxxx npm run smoke
  *   npm run smoke -- mail_search_messages '{"limit":3}'      # call one tool
  *
+ * The default suite changes nothing: write tools are only ever called without a confirmToken.
  * MCP_URL defaults to http://127.0.0.1:3000/mcp. The credentials are read from the environment and
  * sent as HTTP Basic auth; this script never prints them. Output contains real mail and calendar
  * data, so don't paste it into commits, PRs or issues.
@@ -55,7 +56,10 @@ interface Summary {
   seen: boolean;
 }
 
-/** Read an unread message and check it is still unread afterwards: the server must never set \Seen. */
+/**
+ * Read an unread message and check it is still unread afterwards (reads must never set \Seen), then
+ * check that a write tool's preview call doesn't change it either.
+ */
 async function checkReadDoesNotMarkSeen(client: Client) {
   const unread = await call(client, 'mail_search_messages', { unreadOnly: true, limit: 1 });
   if (!unread.ok) {
@@ -68,16 +72,31 @@ async function checkReadDoesNotMarkSeen(client: Client) {
     return;
   }
   await call(client, 'mail_read_message', { folder: 'INBOX', uid: target.uid, maxBodyChars: 300 });
-  const after = await call(client, 'mail_search_messages', { unreadOnly: true, limit: 100 });
-  const stillUnread = (after.data?.messages as Summary[] | undefined)?.some(
-    (m) => m.uid === target.uid,
-  );
-  if (stillUnread === true) {
+  if (await isUnread(client, target.uid)) {
     out(`\nread-only check: UID ${target.uid} is still unread after mail_read_message ✓`);
   } else {
     failures += 1;
     out(`\nread-only check FAILED: UID ${target.uid} was marked as read by mail_read_message`);
+    return;
   }
+
+  // A write tool called without confirmToken must only preview. No token is sent here, ever.
+  const preview = await call(client, 'mail_mark_read', { folder: 'INBOX', uid: target.uid });
+  const status = preview.data?.status;
+  if (status === 'preview' && (await isUnread(client, target.uid))) {
+    out(`\npreview check: mail_mark_read without confirmToken left UID ${target.uid} unread ✓`);
+  } else {
+    failures += 1;
+    out(
+      `\npreview check FAILED: mail_mark_read without confirmToken returned status ` +
+        `${String(status)} or marked UID ${target.uid} as read`,
+    );
+  }
+}
+
+async function isUnread(client: Client, uid: number): Promise<boolean> {
+  const after = await call(client, 'mail_search_messages', { unreadOnly: true, limit: 100 });
+  return (after.data?.messages as Summary[] | undefined)?.some((m) => m.uid === uid) === true;
 }
 
 async function main() {
@@ -103,9 +122,15 @@ async function main() {
     const { tools } = await client.listTools();
     out(`server at ${url.origin} exposes ${tools.length} tools:`);
     for (const t of tools) {
-      const readOnly = t.annotations?.readOnlyHint === true ? 'read-only' : 'NOT READ-ONLY';
-      if (readOnly !== 'read-only') failures += 1;
-      out(`  ${t.name} (${readOnly})`);
+      // Every tool is a read, or a write that previews first (takes a confirmToken).
+      const kind =
+        t.annotations?.readOnlyHint === true
+          ? 'read-only'
+          : t.inputSchema.properties?.confirmToken !== undefined
+            ? 'write, preview first'
+            : 'WRITE WITHOUT confirmToken';
+      if (kind === 'WRITE WITHOUT confirmToken') failures += 1;
+      out(`  ${t.name} (${kind})`);
     }
 
     await call(client, 'mail_list_folders');
