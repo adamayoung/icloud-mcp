@@ -19,6 +19,28 @@ describe('vCard writing', () => {
     expect(applyFields(jane, { given: 'Jane', jobTitle: 'Chief Scientist' })).toBe(jane);
   });
 
+  it('keeps a custom display name when only the organization changes', () => {
+    const mum = bob.replace('FN:Bob Builder', 'FN:Mum');
+    const data = applyFields(mum, { organization: 'Acme' });
+    expect(data).toContain('FN:Mum\r\n');
+    expect(contactOf(data)).toMatchObject({ name: 'Mum', organization: 'Acme' });
+  });
+
+  it('updates a display name built from the name when the name changes', () => {
+    const data = applyFields(bob, { given: 'Robert' });
+    expect(contactOf(data).name).toBe('Robert Builder');
+    const custom = applyFields(bob.replace('FN:Bob Builder', 'FN:Mum'), { given: 'Robert' });
+    expect(contactOf(custom).name).toBe('Robert Builder');
+  });
+
+  it('keeps an organization-only display name in step with the organization', () => {
+    const acme = bob.replace('N:Builder;Bob;;;', 'N:;;;;').replace('FN:Bob Builder', 'FN:Acme');
+    const data = applyFields(`${acme.replace('END:VCARD', 'ORG:Acme\r\nEND:VCARD')}`, {
+      organization: 'Acme Ltd',
+    });
+    expect(contactOf(data)).toMatchObject({ name: 'Acme Ltd', organization: 'Acme Ltd' });
+  });
+
   it('round-trips commas, newlines and long values through the reader', () => {
     const note = `${'word '.repeat(60)}\nnext line, with comma`;
     const data = createCard({

@@ -78,7 +78,7 @@ const clean = (value: unknown): string | null => {
 function appleLabel(raw: string | null): string | null {
   if (raw === null) return null;
   const match = /^_\$!<(.+)>!\$_$/.exec(raw);
-  return (match ? match[1]! : raw).toLowerCase();
+  return (match?.[1] ?? raw).toLowerCase();
 }
 
 function typesOf(prop: IcalProperty): string[] {

@@ -6,6 +6,7 @@ import { holdsEvents } from '../calendar/index.js';
 import { CardDavClient, CardDavError, ICLOUD_CARDDAV_URL } from '../contacts/carddav.js';
 import { isValidTimeZone } from '../calendar/time.js';
 import { toToolError as mailToolError } from '../mail/index.js';
+import { NotFoundError } from '../mail/operations.js';
 import { connectToICloud, withImapSession, type ImapConnector } from '../mail/session.js';
 import { errorResult, jsonResult } from '../result.js';
 import type { ToolModule } from '../types.js';
@@ -45,7 +46,19 @@ function toToolError(context: ToolContext, tool: string, error: unknown): CallTo
     context.logger.warn('account tool failed', { tool, status: error.status, error });
     return errorResult(error.message);
   }
-  return mailToolError(context, tool, error);
+  if (looksLikeImapError(error)) return mailToolError(context, tool, error);
+  // Neither IMAP nor DAV said anything: don't blame iCloud Mail for, say, a calendar parse error.
+  context.logger.error('account tool failed', { tool, error });
+  return errorResult('Could not reach iCloud. Try again in a moment.');
+}
+
+/** imapflow errors carry one of these; bare TypeErrors and the like from our own code don't. */
+function looksLikeImapError(error: unknown): boolean {
+  if (error instanceof NotFoundError) return true;
+  if (typeof error !== 'object' || error === null) return false;
+  return ['authenticationFailed', 'responseText', 'serverResponseCode', 'code'].some(
+    (key) => key in error,
+  );
 }
 
 async function run(

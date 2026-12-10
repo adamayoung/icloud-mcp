@@ -121,6 +121,14 @@ describe('createFeedFetcher', () => {
     expect(loop).toHaveBeenCalledTimes(6);
   });
 
+  it('reports a redirect to an unparseable address as a feed error', async () => {
+    const bad = vi
+      .fn<HttpsGet>()
+      .mockResolvedValue({ status: 302, location: 'https://[bad', body: '' });
+    await expect(createFeedFetcher({ get: bad })(feed)).rejects.toThrow(FeedError);
+    await expect(createFeedFetcher({ get: bad })(feed)).rejects.toThrow(/invalid address/);
+  });
+
   it('reports HTTP errors and non-calendar bodies without the URL', async () => {
     const notFound = vi.fn<HttpsGet>().mockResolvedValue({ status: 404, location: null, body: '' });
     const html = vi

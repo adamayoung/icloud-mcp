@@ -167,7 +167,8 @@ function timeZoneFromVtimezone(ics: string | null): string | null {
 function normaliseColor(value: string | null): string | null {
   if (!value) return null;
   const match = /^#?([0-9a-f]{6})(?:[0-9a-f]{2})?$/i.exec(value.trim());
-  return match ? `#${match[1]!.toUpperCase()}` : null;
+  const hex = match?.[1];
+  return hex === undefined ? null : `#${hex.toUpperCase()}`;
 }
 
 function toCollection(url: string, props: XmlNode): CalendarCollection | null {

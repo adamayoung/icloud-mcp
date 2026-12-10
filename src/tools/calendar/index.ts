@@ -93,7 +93,8 @@ async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promis
   const worker = async () => {
     while (next < items.length) {
       const index = next++;
-      results[index] = await fn(items[index]!);
+      const item = items[index];
+      if (item !== undefined) results[index] = await fn(item);
     }
   };
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
@@ -568,9 +569,10 @@ export function createCalendarTools(options: CalendarToolsOptions = {}): ToolMod
             'For one occurrence of a recurring event, pass the recurrenceId from ' +
             'calendar_list_events; without it you get the series.',
           inputSchema: {
-            eventId: z.string().describe('The event id from calendar_list_events.'),
+            eventId: z.string().max(600).describe('The event id from calendar_list_events.'),
             recurrenceId: z
               .string()
+              .max(64)
               .optional()
               .describe('The occurrence’s recurrenceId from calendar_list_events.'),
             timeZone: timeZoneArg,

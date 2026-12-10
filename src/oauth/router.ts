@@ -89,7 +89,7 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
       provider,
       issuerUrl: issuer,
       resourceServerUrl: resource,
-      resourceName: 'iCloud Mail, Calendar and Contacts (read-only)',
+      resourceName: 'iCloud Mail, Calendar and Contacts',
       authorizationOptions: { rateLimit: rateLimit(100) },
       tokenOptions: { rateLimit: rateLimit(100) },
       clientRegistrationOptions: { rateLimit: rateLimit(30), clientIdGeneration: false },
@@ -101,7 +101,7 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
     metadataHandler({
       resource: resource.href,
       authorization_servers: [metadata.issuer],
-      resource_name: 'iCloud Mail, Calendar and Contacts (read-only)',
+      resource_name: 'iCloud Mail, Calendar and Contacts',
     }),
   );
 

@@ -330,6 +330,20 @@ describe('account tools', () => {
     });
   });
 
+  it('does not blame iCloud Mail for a failure outside mail', async () => {
+    const { call, lines } = await connect({
+      routes: [
+        () => {
+          throw new TypeError('calendar parse went wrong');
+        },
+      ],
+    });
+    const result = await call('account_list_changes');
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).not.toMatch(/iCloud Mail/);
+    expect(lines.join('\n')).not.toContain('IMAP tool failed');
+  });
+
   describe('account_get_identity', () => {
     it('returns the display name and emails iCloud reports', async () => {
       const { call } = await connect({

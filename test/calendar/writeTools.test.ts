@@ -126,6 +126,30 @@ const hosted = ics(
   'END:VEVENT',
 );
 
+/** An event in a zone named only by its own VTIMEZONE, as Outlook writes them. */
+const tokyoWindows = ics(
+  'BEGIN:VTIMEZONE',
+  'TZID:Tokyo Standard Time',
+  'BEGIN:STANDARD',
+  'DTSTART:16010101T000000',
+  'TZOFFSETFROM:+0900',
+  'TZOFFSETTO:+0900',
+  'END:STANDARD',
+  'END:VTIMEZONE',
+  'BEGIN:VEVENT',
+  'UID:tokyo-1',
+  'DTSTAMP:20261101T000000Z',
+  'DTSTART;TZID=Tokyo Standard Time:20261210T090000',
+  'DTEND;TZID=Tokyo Standard Time:20261210T100000',
+  'SUMMARY:Call Tokyo',
+  'END:VEVENT',
+);
+
+/** An event the user organized under an address that isn't on their iCloud account. */
+const hostedAlias = hosted
+  .replace('UID:hosted-1', 'UID:hosted-alias-1')
+  .replaceAll('mailto:owner@example.com', 'mailto:me@custom.example');
+
 const escape = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
 
 /** A tiny stateful CalDAV store: multiget, conditional PUT and DELETE, ETags that change. */
@@ -677,6 +701,52 @@ describe('calendar write tools', () => {
       });
       expect(result.isError).toBe(true);
       expect(errorText(result)).toMatch(/changed in iCloud since the preview/);
+    });
+
+    it('won’t re-read a kept time in another zone when the event’s zone isn’t IANA', async () => {
+      const s = store({ 'home/tokyo.ics': tokyoWindows });
+      const { call, confirm } = await connect([s.route]);
+      const result = await call('calendar_update_event', {
+        eventId: 'home/tokyo.ics',
+        end: '2026-12-10T02:00:00Z',
+      });
+      expect(result.isError).toBe(true);
+      expect(errorText(result)).toMatch(/Tokyo Standard Time.*both start and end/);
+      expect(s.writes).toHaveLength(0);
+
+      await confirm('calendar_update_event', {
+        eventId: 'home/tokyo.ics',
+        start: '2026-12-10T00:00:00Z',
+        end: '2026-12-10T02:00:00Z',
+      });
+      expect(s.writes).toHaveLength(1);
+    });
+
+    it('lets you change an event you organized under an address you pass', async () => {
+      const s = store({ 'home/alias.ics': hostedAlias });
+      const { call, confirm } = await connect([s.route]);
+      const refused = await call('calendar_update_event', {
+        eventId: 'home/alias.ics',
+        title: 'Long lunch',
+      });
+      expect(errorText(refused)).toMatch(/myEmails/);
+      const { preview } = await confirm('calendar_update_event', {
+        eventId: 'home/alias.ics',
+        title: 'Long lunch',
+        myEmails: ['me@custom.example'],
+      });
+      expect(preview.structuredContent?.preview.notifies).toMatchObject({
+        attendees: ['guest@example.com'],
+      });
+      expect(s.writes).toHaveLength(1);
+
+      const t = store({ 'home/alias.ics': hostedAlias });
+      const del = await connect([t.route]);
+      await del.confirm('calendar_delete_event', {
+        eventId: 'home/alias.ics',
+        myEmails: ['me@custom.example'],
+      });
+      expect(t.writes.map((w) => w.method)).toEqual(['DELETE']);
     });
 
     it('lists the attendees iCloud will email when you organized it', async () => {
