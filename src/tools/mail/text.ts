@@ -30,12 +30,14 @@ export function stripHiddenMarkup(html: string): string {
 
 /** Normalise line endings and collapse long runs of blank lines. */
 export function tidy(text: string): string {
-  return text
-    .replace(/\r\n?/g, '\n')
-    // The lookbehind keeps this linear: without it a long run of spaces takes quadratic time.
-    .replace(/(?<![ \t])[ \t]+\n/g, '\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
+  return (
+    text
+      .replace(/\r\n?/g, '\n')
+      // The lookbehind keeps this linear: without it a long run of spaces takes quadratic time.
+      .replace(/(?<![ \t])[ \t]+\n/g, '\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim()
+  );
 }
 
 /** Cut `text` to at most `max` characters, without splitting a surrogate pair. */
