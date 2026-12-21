@@ -37,10 +37,10 @@ client ──POST /mcp──▶ request log ─▶ ALLOWED_HOSTS check ─▶ mc
 
 `src/auth/middleware.ts` (`mcpAuth`) accepts either:
 
-| Scheme | Where it comes from                                                               | Checks                                                                                                                                                                                                                   |
-| ------ | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Bearer | our OAuth server (`src/oauth/`, on when `PUBLIC_URL` + `OAUTH_TOKEN_KEY` are set) | token opens with `TokenSealer` and hasn't expired, Apple ID on `ALLOWED_APPLE_IDS`. No failed-auth limiting: all Claude.ai traffic shares Anthropic's IPs, and a token only holds a password iCloud accepted at sign-in. |
-| Basic  | `appleId:appPassword` on every request (Claude Code, scripts)                     | per-IP `FailedAuthLimiter` (429 + `Retry-After`), well-formed header, Apple ID allowed (403). The password itself is only checked by iCloud, inside the tool call.                                                       |
+| Scheme | Where it comes from                                                               | Checks                                                                                                                                                                                                                                    |
+| ------ | --------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Bearer | our OAuth server (`src/oauth/`, on when `PUBLIC_URL` + `OAUTH_TOKEN_KEY` are set) | token opens with `TokenSealer` and hasn't expired, Apple ID on `ALLOWED_APPLE_IDS`. No failed-auth limiting: all Claude.ai traffic shares Anthropic's IPs, and a token only holds a password iCloud accepted at sign-in.                  |
+| Basic  | `appleId:appPassword` on every request (Claude Code, scripts)                     | per-IP `FailedAuthLimiter` (429 + `Retry-After`; counts different credentials still being checked as possible failures), well-formed header, Apple ID allowed (403). The password itself is only checked by iCloud, inside the tool call. |
 
 - `AppleCredentials` (`src/auth/credentials.ts`) redacts itself in JSON, `util.inspect` and
   template strings. Only read `.appPassword` where you hand it to imapflow or a DAV request.
