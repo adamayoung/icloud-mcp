@@ -145,7 +145,7 @@ describe('calendar tools', () => {
     expect(content).toMatchObject({ count: 3, truncated: false });
     const reports = requests.filter((r) => r.method === 'REPORT');
     expect(reports).toHaveLength(2);
-    expect(reports[0]?.body).toContain('start="20261130T000000Z" end="20261207T000000Z"');
+    expect(reports[0]?.body).toContain('start="20261128T220000Z" end="20261208T020000Z"');
   });
 
   it('filters by calendar and applies the limit', async () => {

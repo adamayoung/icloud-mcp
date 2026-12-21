@@ -145,8 +145,7 @@ function addDays(d: DateParts, days: number): DateParts {
 }
 
 /**
- * The current times of an event, read from its detail. `zone` reads a floating time (or one in a
- * zone that isn't IANA, which the read tools also show as a wall clock without an offset).
+ * The current times of an event, read from its detail. `zone` reads a floating time.
  */
 function currentTimes(event: EventDetail, zone: string): Times {
   if (event.allDay) {
@@ -807,8 +806,8 @@ export function updatedEventIcs(
   let keptTimes: KeptOccurrence[] = [];
   if (timesChange) {
     const current = options.current;
-    // A zone named only by its own VTIMEZONE (e.g. "Tokyo Standard Time") reads as a wall clock
-    // with no zone, so a kept start or end would be re-read in the default zone and move.
+    // A zone named only by its own VTIMEZONE (e.g. "Tokyo Standard Time") reads as an offset with no
+    // zone name, so a kept start or end would be rewritten in the default zone.
     const ownTzid = tzidOf(component, 'dtstart');
     if (
       !current.allDay &&

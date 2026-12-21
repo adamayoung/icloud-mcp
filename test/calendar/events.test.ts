@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   expandEvents,
   expandFeed,
@@ -127,6 +127,33 @@ describe('expandEvents', () => {
       end: '2026-12-03T14:45:00+00:00',
       timeZone: 'UTC',
     });
+  });
+
+  it('gives times in a zone with no IANA name their offset, across DST', () => {
+    const outlook = singleEvent
+      .replaceAll('America/New_York', 'Eastern Standard Time')
+      .replace('SUMMARY:', 'RRULE:FREQ=MONTHLY;INTERVAL=6;COUNT=2\r\nSUMMARY:');
+    const events = expand(outlook, '2026-12-01T00:00:00Z', '2027-07-01T00:00:00Z');
+    expect(events.map((e) => [e.start, e.end, e.timeZone])).toEqual([
+      ['2026-12-03T09:00:00-05:00', '2026-12-03T10:00:00-05:00', null],
+      ['2027-06-03T09:00:00-04:00', '2027-06-03T10:00:00-04:00', null],
+    ]);
+    expect(findEvent(outlook, source, undefined, utc)?.start).toBe('2026-12-03T09:00:00-05:00');
+  });
+
+  it.each([
+    ['RECURRENCE-ID', 'RECURRENCE-ID;TZID=Europe/London:20261123T093000', 'RECURRENCE-ID:never'],
+    ['DTSTART', 'DTSTART;TZID=Europe/London:20261123T110000', 'DTSTART:never'],
+  ])('keeps a series whose changed occurrence has a bad %s', (_name, line, bad) => {
+    const onUnreadable = vi.fn();
+    const ics = weeklyEvent.replace(line, bad);
+    const events = expandEvents(ics, source, at('2026-11-01'), at('2026-12-01'), {
+      ...utc,
+      onUnreadable,
+    });
+    const starts = events.map((e) => e.event.start.slice(0, 10));
+    expect(starts).toEqual(expect.arrayContaining(['2026-11-02', '2026-11-09', '2026-11-30']));
+    expect(onUnreadable.mock.calls).toEqual([['Standup (moved)']]);
   });
 
   it('shows an override with no master as a single occurrence', () => {
@@ -337,6 +364,27 @@ describe('feed owner inference', () => {
       feedOwnerOf(feed([], invite(['ACCEPTED:a@example.com']), invite(['ACCEPTED:b@example.com']))),
     ).toBeNull();
     expect(feedOwnerOf(feed([], invite([])))).toBeNull();
+  });
+
+  it('infers nobody when the address could be a guest the owner always invites', () => {
+    const guest = ['DECLINED:guest@example.com'];
+    const from = (who: string) => [`ORGANIZER:mailto:${who}@example.com`];
+    const second = (event: string) => event.replace('UID:', 'UID:2-');
+    // One invitation says nothing, and neither does its changed occurrence (same UID).
+    expect(feedOwnerOf(feed([], invite(guest)))).toBeNull();
+    expect(feedOwnerOf(feed([], invite(guest), invite(guest)))).toBeNull();
+    // Always the same sender: the owner could be either of them.
+    const same = [invite(guest, from('host')), second(invite(guest, from('host')))];
+    expect(feedOwnerOf(feed([], ...same))).toBeNull();
+    expect(feedOwnerOf(feed(['X-WR-CALNAME:guest@example.com'], ...same))).toBe(
+      'guest@example.com',
+    );
+    // Different senders, or an owner who is their own guest.
+    const mixed = [invite(guest, from('host')), second(invite(guest, from('boss')))];
+    expect(feedOwnerOf(feed([], ...mixed))).toBe('guest@example.com');
+    expect(feedOwnerOf(feed(['X-WR-CALNAME:host@example.com'], ...mixed))).toBeNull();
+    const own = [invite(guest, from('guest')), second(invite(guest, from('guest')))];
+    expect(feedOwnerOf(feed([], ...own))).toBe('guest@example.com');
   });
 
   it('treats an attendee without PARTSTAT as not answered', () => {

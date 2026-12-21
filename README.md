@@ -239,7 +239,8 @@ after a confirmed preview.
   `recurrenceId` that `calendar_get_event` accepts.
 - **Times** are ISO 8601 with an offset, shown in the event's own zone, or in `timeZone` if given.
   All-day events use plain dates with an exclusive end, like iCalendar. Floating times (no zone)
-  are returned without an offset. Dates and times without an offset in arguments are read in
+  are returned without an offset. A zone with no IANA name (Outlook's `Pacific Standard Time`) gives
+  times with the right offset and `timeZone: null`. Dates and times without an offset in arguments are read in
   `timeZone` (default UTC).
 - **Ids** are `calendarId` (the collection name, e.g. `home`) and `calendarId/resource.ics` for
   events. They are resolved inside the caller's own calendar home and nowhere else.
@@ -257,8 +258,13 @@ after a confirmed preview.
   invitation), plus any `myEmails` the caller passes. A subscribed feed is usually someone's own
   calendar invited under another address (a work Google account, say), so its owner is
   inferred: the one address that is an attendee of every event with attendees (Google's private
-  feed lists only the owner), with `X-WR-CALNAME` breaking a tie. If that's ambiguous, pass the
-  address in `myEmails`.
+  feed lists only the owner). An address in `X-WR-CALNAME` settles it; without one, it takes at
+  least two invitations that don't all come from one other organizer, because that address could be
+  a guest the owner always invites. If that's ambiguous nobody is inferred, so pass the address in
+  `myEmails`.
+- **Malformed events** (no valid start, a broken repeat rule) are left out without affecting the
+  rest. The result counts them under `unreadableEvents` and names up to 20. Free slots can't take
+  their time into account.
 - **Status** is `confirmed`, `tentative` or `cancelled`. Apple Calendar only writes `STATUS` on
   invitations, so an event without one is reported as `confirmed`.
 - **Alarms** come back as triggers: `{ action, minutesBefore, relativeTo, at }`, e.g.

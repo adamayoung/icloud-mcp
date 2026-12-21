@@ -1,9 +1,11 @@
 import { createHash } from 'node:crypto';
 import ICAL from 'ical.js';
+import { FeedError } from './feed.js';
 import {
   formatDate,
   formatFloating,
   formatInstant,
+  formatWithOffset,
   isValidTimeZone,
   zonedWallClockToEpoch,
   type WallClock,
@@ -40,7 +42,10 @@ export interface EventTime {
   /** Exclusive. For all-day events, the day after the last day. */
   end: string;
   allDay: boolean;
-  /** IANA zone of the event, or `null` for all-day and floating events. */
+  /**
+   * IANA zone of the event, or `null` for all-day and floating events, and for a zone with no IANA
+   * name (Outlook's "Pacific Standard Time"), whose times still carry their offset.
+   */
   timeZone: string | null;
 }
 
@@ -178,6 +183,40 @@ export function parseCalendarObject(ics: string): IcalComponent | null {
   }
 }
 
+const VEVENT_BLOCK = /^BEGIN:VEVENT[ \t]*$[\s\S]*?^END:VEVENT[ \t]*$/gim;
+
+/** SUMMARY of a VEVENT that can't be parsed, read straight from its text. */
+function rawTitle(ics: string): string | null {
+  const match = /^SUMMARY(?:;[^:\r\n]*)?:(.*)$/im.exec(ics.replace(/\r?\n[ \t]/g, ''));
+  return match?.[1]?.replace(/\\([,;\\])/g, '$1').trim() || null;
+}
+
+/**
+ * Parse a calendar for reading. ical.js rejects a whole file over one bad line (an unknown RRULE
+ * part, say), so when it does, the VEVENTs it can't parse are left out and reported. Never write
+ * the result back: that would delete them. Edits use `parseCalendarObject`.
+ */
+function readCalendar(
+  ics: string,
+  onUnreadable: (title: string | null) => void = () => undefined,
+): IcalComponent | null {
+  const whole = parseCalendarObject(ics);
+  if (whole) return whole;
+  const dropped: string[] = [];
+  const readable = ics.replace(VEVENT_BLOCK, (block) => {
+    try {
+      ICAL.parse(block);
+      return block;
+    } catch {
+      dropped.push(block);
+      return '';
+    }
+  });
+  const calendar = dropped.length > 0 ? parseCalendarObject(readable) : null;
+  if (calendar) for (const block of dropped) onUnreadable(rawTitle(block));
+  return calendar;
+}
+
 /** The TZID parameter of DTSTART, used when the resource has no VTIMEZONE for it. */
 export function declaredZone(event: IcalEvent): string | null {
   const tzid = event.component.getFirstProperty('dtstart')?.getParameter('tzid');
@@ -205,13 +244,21 @@ function wallClock(time: IcalTime): WallClock {
   };
 }
 
+/** Whether the time's zone is defined by a VTIMEZONE in the resource, so ical.js knows its rules. */
+function hasZoneRules(time: IcalTime): boolean {
+  const component = time.zone?.component as IcalComponent | null | undefined;
+  return (
+    component?.getFirstSubcomponent('standard') != null ||
+    component?.getFirstSubcomponent('daylight') != null
+  );
+}
+
 /** Epoch milliseconds for a time; floating times and dates are read in `floatingZone`. */
 function toEpoch(time: IcalTime, fallbackZone: string | null, floatingZone: string): number {
   const tzid = time.zone?.tzid;
   if (time.isDate) return zonedWallClockToEpoch(wallClock(time), floatingZone);
   if (tzid === 'UTC' || tzid === 'Z') return time.toUnixTime() * 1000;
-  // A zone defined by a VTIMEZONE in the resource: ical.js knows its rules.
-  if (tzid && tzid !== 'floating' && time.zone?.component) return time.toUnixTime() * 1000;
+  if (hasZoneRules(time)) return time.toUnixTime() * 1000;
   // TZID without a VTIMEZONE: fall back to the runtime's IANA data.
   const zone = zoneOf(time, fallbackZone);
   return zonedWallClockToEpoch(wallClock(time), zone ?? floatingZone);
@@ -225,6 +272,11 @@ function formatTime(
   if (time.isDate) return { value: formatDate(time), zone: null };
   const zone = zoneOf(time, fallbackZone);
   if (zone === null && options.displayTimeZone === undefined) {
+    if (hasZoneRules(time)) {
+      // A real zone without an IANA name, as Outlook writes them: say which instant it is.
+      const instant = toEpoch(time, fallbackZone, options.rangeTimeZone);
+      return { value: formatWithOffset(wallClock(time), instant), zone: null };
+    }
     return { value: formatFloating(wallClock(time)), zone: null };
   }
   const epoch = toEpoch(time, fallbackZone, options.rangeTimeZone);
@@ -251,8 +303,19 @@ export function endOf(event: IcalEvent, start: IcalTime): IcalTime {
   return end;
 }
 
-/** Every VEVENT in a resource, grouped into series (master plus its overrides) by UID. */
-export function seriesIn(calendar: IcalComponent): IcalEvent[] {
+const titleOf = (component: IcalComponent): string | null => {
+  const title = component.getFirstPropertyValue('summary');
+  return typeof title === 'string' && title !== '' ? title : null;
+};
+
+/**
+ * Every VEVENT in a resource, grouped into series (master plus its overrides) by UID. An override
+ * whose RECURRENCE-ID can't be read is reported and left out.
+ */
+function seriesIn(
+  calendar: IcalComponent,
+  onUnreadable: (title: string | null) => void = () => undefined,
+): IcalEvent[] {
   const vevents = calendar.getAllSubcomponents('vevent');
   const masters = new Map<string, IcalEvent>();
   const exceptions: IcalComponent[] = [];
@@ -268,8 +331,13 @@ export function seriesIn(calendar: IcalComponent): IcalEvent[] {
   for (const exception of exceptions) {
     const master = masters.get(String(exception.getFirstPropertyValue('uid') ?? ''));
     // An invitation to a single occurrence arrives without its master: show it on its own.
-    if (master) master.relateException(exception);
-    else orphans.push(new ICAL.Event(exception));
+    if (master) {
+      try {
+        master.relateException(exception);
+      } catch {
+        onUnreadable(titleOf(exception));
+      }
+    } else orphans.push(new ICAL.Event(exception));
   }
   return [...masters.values(), ...orphans];
 }
@@ -280,6 +348,7 @@ function* occurrences(
   rangeStart: number,
   rangeEnd: number,
   floatingZone: string,
+  onUnreadable: (title: string | null) => void,
 ): Generator<Occurrence> {
   const fallback = declaredZone(event);
   const overlaps = (start: IcalTime, end: IcalTime) => {
@@ -306,8 +375,19 @@ function* occurrences(
     const next = iterator.next();
     if (!next) return;
     if (toEpoch(next, fallback, floatingZone) >= rangeEnd + lookahead) return;
-    const occurrence = occurrenceAt(event, next);
-    if (overlaps(occurrence.start, occurrence.end)) yield occurrence;
+    let occurrence: Occurrence;
+    let inRange: boolean;
+    try {
+      occurrence = occurrenceAt(event, next);
+      inRange = overlaps(occurrence.start, occurrence.end);
+    } catch (error) {
+      // One changed occurrence with bad times shouldn't hide the rest of the series.
+      const override = (event.exceptions as unknown as Record<string, IcalEvent>)[next.toString()];
+      if (!override) throw error;
+      onUnreadable(titleOf(override.component));
+      continue;
+    }
+    if (inRange) yield occurrence;
   }
 }
 
@@ -384,26 +464,37 @@ export function myResponse(attendance: Attendance, me: ReadonlySet<string>): str
  * Whose calendar a subscribed feed is, as the address they're invited as. A private feed of
  * one person's calendar (Google's "secret address" does this) puts that person on every
  * invitation, often as the only attendee, so the one address on every event that has attendees
- * is the owner. When several addresses are on all of them, X-WR-CALNAME (which Google sets to
- * the owner's address for a primary calendar) breaks the tie; otherwise nobody is inferred.
+ * is the owner. X-WR-CALNAME, which Google sets to the owner's address for a primary calendar,
+ * settles it when it's an address: it must be on all of them too.
+ *
+ * Without that, the address could also be someone the owner invites every time. So it takes at
+ * least two invitations that don't all come from one other organizer; otherwise nobody is
+ * inferred, because a wrong guess would show a guest's "no" as the owner's and free the time.
  */
 function inferFeedOwner(calendar: IcalComponent): string | null {
-  const invited = calendar
-    .getAllSubcomponents('vevent')
-    .map((vevent) => attendanceOf(vevent, null).attendees.map((a) => a.email))
-    .filter((emails) => emails.length > 0);
+  const invited = calendar.getAllSubcomponents('vevent').flatMap((vevent) => {
+    const { organizer, attendees } = attendanceOf(vevent, null);
+    const uid = String(vevent.getFirstPropertyValue('uid') ?? '');
+    return attendees.length > 0 ? [{ uid, organizer, emails: attendees.map((a) => a.email) }] : [];
+  });
   const [first, ...rest] = invited;
   if (first === undefined) return null;
-  const common = first.filter((email) => rest.every((emails) => emails.includes(email)));
+  const common = first.emails.filter((email) => rest.every((i) => i.emails.includes(email)));
   const unique = [...new Set(common)];
-  if (unique.length === 1) return unique[0] ?? null;
+
   const name = emailOf(calendar.getFirstPropertyValue('x-wr-calname'));
-  return name !== null && unique.includes(name) ? name : null;
+  if (name !== null && /^[^\s@]+@[^\s@]+$/.test(name)) return unique.includes(name) ? name : null;
+
+  const [only] = unique;
+  if (only === undefined || unique.length > 1) return null;
+  if (new Set(invited.map((i) => i.uid)).size < 2) return null;
+  const sameSender = rest.every((i) => i.organizer === first.organizer);
+  return sameSender && first.organizer !== null && first.organizer !== only ? null : only;
 }
 
 /** The feed owner's address (see `inferFeedOwner`), for `calendar_get_event`. */
 export function feedOwnerOf(ics: string): string | null {
-  const calendar = parseCalendarObject(ics);
+  const calendar = readCalendar(ics);
   return calendar ? inferFeedOwner(calendar) : null;
 }
 
@@ -472,6 +563,11 @@ export interface ExpandOptions extends FormatOptions {
    * contain this text (case-insensitive).
    */
   text?: string;
+  /**
+   * Called with the title (if known) of each event that is left out because it can't be read, e.g.
+   * without a valid DTSTART. The other events are still returned.
+   */
+  onUnreadable?: (title: string | null) => void;
 }
 
 /** Lower-cased text the `text` filter searches in. */
@@ -510,9 +606,13 @@ export function expandEvents(
   rangeEnd: number,
   options: ExpandOptions,
 ): ExpandedEvent[] {
-  const calendar = parseCalendarObject(ics);
-  if (!calendar) return [];
-  return expandSeries(seriesIn(calendar), () => source, rangeStart, rangeEnd, options, null);
+  const calendar = readCalendar(ics, options.onUnreadable);
+  if (!calendar) {
+    options.onUnreadable?.(rawTitle(ics));
+    return [];
+  }
+  const series = seriesIn(calendar, options.onUnreadable);
+  return expandSeries(series, () => source, rangeStart, rangeEnd, options, null);
 }
 
 /** Where one event of a subscribed calendar's feed lives; `id` is derived from its UID. */
@@ -537,7 +637,10 @@ const feedEventSource = (source: FeedSource, series: IcalEvent): EventSource => 
   calendarName: source.calendarName,
 });
 
-/** Every occurrence in a subscribed calendar's feed that overlaps the range. */
+/**
+ * Every occurrence in a subscribed calendar's feed that overlaps the range. Throws a FeedError if
+ * the feed as a whole can't be parsed.
+ */
 export function expandFeed(
   ics: string,
   source: FeedSource,
@@ -545,10 +648,10 @@ export function expandFeed(
   rangeEnd: number,
   options: ExpandOptions,
 ): ExpandedEvent[] {
-  const calendar = parseCalendarObject(ics);
-  if (!calendar) return [];
+  const calendar = readCalendar(ics, options.onUnreadable);
+  if (!calendar) throw new FeedError('The subscribed calendar’s feed is not readable iCalendar');
   return expandSeries(
-    seriesIn(calendar),
+    seriesIn(calendar, options.onUnreadable),
     (series) => feedEventSource(source, series),
     rangeStart,
     rangeEnd,
@@ -567,18 +670,30 @@ function expandSeries(
 ): ExpandedEvent[] {
   const needle = options.text?.toLowerCase();
   const results: ExpandedEvent[] = [];
+  const onUnreadable = options.onUnreadable ?? (() => undefined);
   for (const series of all) {
-    const fallback = declaredZone(series);
-    const source = sourceOf(series);
-    for (const occurrence of occurrences(series, rangeStart, rangeEnd, options.rangeTimeZone)) {
-      if (needle !== undefined && !searchableText(occurrence.event).includes(needle)) continue;
-      results.push({
-        event: summarise(occurrence, series, source, options),
-        startEpoch: toEpoch(occurrence.start, fallback, options.rangeTimeZone),
-        endEpoch: toEpoch(occurrence.end, fallback, options.rangeTimeZone),
-        busy: isBusy(occurrence.event),
-        attendance: attendanceOf(occurrence.event.component, feedOwner),
-      });
+    try {
+      const fallback = declaredZone(series);
+      const source = sourceOf(series);
+      for (const occurrence of occurrences(
+        series,
+        rangeStart,
+        rangeEnd,
+        options.rangeTimeZone,
+        onUnreadable,
+      )) {
+        if (needle !== undefined && !searchableText(occurrence.event).includes(needle)) continue;
+        results.push({
+          event: summarise(occurrence, series, source, options),
+          startEpoch: toEpoch(occurrence.start, fallback, options.rangeTimeZone),
+          endEpoch: toEpoch(occurrence.end, fallback, options.rangeTimeZone),
+          busy: isBusy(occurrence.event),
+          attendance: attendanceOf(occurrence.event.component, feedOwner),
+        });
+      }
+    } catch {
+      // ical.js throws on a missing or malformed DTSTART, DTEND, UNTIL, EXDATE and so on.
+      onUnreadable(titleOf(series.component));
     }
   }
   return results;
@@ -712,7 +827,7 @@ export function findEvent(
   recurrenceId: string | undefined,
   options: FormatOptions,
 ): EventDetail | null {
-  const calendar = parseCalendarObject(ics);
+  const calendar = readCalendar(ics);
   if (!calendar) return null;
   return findInSeries(seriesIn(calendar), source, recurrenceId, options);
 }
@@ -728,12 +843,21 @@ export function findFeedEvent(
   recurrenceId: string | undefined,
   options: FormatOptions,
 ): EventDetail | null {
-  const calendar = parseCalendarObject(ics);
+  const calendar = readCalendar(ics);
   if (!calendar) return null;
   const matching = seriesIn(calendar).filter(
     (series) => feedEventSource(source, series).id === eventId,
   );
   return findInSeries(matching, { ...source, id: eventId }, recurrenceId, options);
+}
+
+/** `null` for a malformed event (ical.js throws on one), which callers report as not readable. */
+function readableOrNull<T>(read: () => T | null): T | null {
+  try {
+    return read();
+  } catch {
+    return null;
+  }
 }
 
 function findInSeries(
@@ -742,8 +866,10 @@ function findInSeries(
   recurrenceId: string | undefined,
   options: FormatOptions,
 ): EventDetail | null {
-  const found = locate(all, recurrenceId, options);
-  return found === null ? null : detail(found.occurrence, found.series, source, options);
+  return readableOrNull(() => {
+    const found = locate(all, recurrenceId, options);
+    return found === null ? null : detail(found.occurrence, found.series, source, options);
+  });
 }
 
 /**
@@ -756,13 +882,15 @@ export function findEventComponent(
   options: FormatOptions,
   feed?: { source: FeedSource; eventId: string },
 ): IcalComponent | null {
-  const calendar = parseCalendarObject(ics);
+  const calendar = readCalendar(ics);
   if (!calendar) return null;
   let all = seriesIn(calendar);
   if (feed !== undefined) {
     all = all.filter((series) => feedEventSource(feed.source, series).id === feed.eventId);
   }
-  return locate(all, recurrenceId, options)?.occurrence.event.component ?? null;
+  return readableOrNull(
+    () => locate(all, recurrenceId, options)?.occurrence.event.component ?? null,
+  );
 }
 
 function locate(
