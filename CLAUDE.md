@@ -85,7 +85,8 @@ every PR. Run `npm run check` locally before pushing anyway, and say in the PR t
    - OAuth stays stateless too: client ids, codes and tokens are AES-256-GCM envelopes
      (`TokenSealer`) holding the credentials, sealed with `OAUTH_TOKEN_KEY`. Don't add a token
      store, database or anything that persists credentials. The only server memory is used-token
-     ids (`UsedTokens`) and the per-account tool call counters (`ToolCallLimiter`, keyed by a hash
+     ids (`UsedTokens`), keyed hashes of credentials while a request is using them
+     (`FailedAuthLimiter`) and the per-account tool call counters (`ToolCallLimiter`, keyed by a hash
      of the Apple ID, applied to every tool in `createMcpServer`). Never log codes, tokens or
      the key; the key comes from Key Vault in prod.
    - Credentials reach tools only as `context.credentials` (`AppleCredentials`, which redacts
@@ -139,6 +140,7 @@ src/mcp/context.ts           ToolContext { credentials, logger, reportAuthFailur
 src/mcp/server.ts            createMcpServer(context, modules, { limiter }) + SERVER_INSTRUCTIONS;
                              wraps registerTool so every call counts against ToolCallLimiter
 src/auth/callLimiter.ts      ToolCallLimiter: per-Apple-ID read/write call limits (env: *_CALLS_*)
+                             and sign-in page attempts
 src/audit/audit.ts           audit log line for committed writes
 src/tools/index.ts           defaultToolModules: the list of ToolModules the server exposes
 src/tools/types.ts           ToolModule { name, register(server, context) }
