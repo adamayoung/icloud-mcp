@@ -20,6 +20,18 @@ import type { Logger } from '../util/logger.js';
 import { SERVER_VERSION } from '../version.js';
 import { WriteConfirmer } from '../write/confirm.js';
 
+const minute = 60_000;
+const hour = 60 * minute;
+
+/**
+ * Sign-in page attempts per Apple ID, from any IP. Well above what a person needs; signed-in apps
+ * don't count against it and keep working when it's reached.
+ */
+const LOGIN_LIMITS = [
+  { limit: 10, windowMs: minute },
+  { limit: 60, windowMs: hour },
+];
+
 export interface AppDependencies {
   logger: Logger;
   toolModules?: readonly ToolModule[];
@@ -41,8 +53,6 @@ export function createApp(config: Config, deps: AppDependencies): Express {
     deps.limiter ??
     new FailedAuthLimiter({ limit: config.authFailureLimit, windowMs: config.authFailureWindowMs });
 
-  const minute = 60_000;
-  const hour = 60 * minute;
   const { callLimits } = config;
   const callLimiter =
     deps.callLimiter ??
@@ -55,6 +65,7 @@ export function createApp(config: Config, deps: AppDependencies): Express {
         { limit: callLimits.writesPerMinute, windowMs: minute },
         { limit: callLimits.writesPerHour, windowMs: hour },
       ],
+      login: LOGIN_LIMITS,
     });
 
   // Keyed from the OAuth key when there is one, so confirm tokens survive a restart; otherwise
@@ -95,6 +106,7 @@ export function createApp(config: Config, deps: AppDependencies): Express {
           config: config.oauth,
           allowedAppleIds: config.allowedAppleIds,
           limiter,
+          callLimiter,
           verifier: deps.verifier ?? imapCredentialVerifier(),
           logger,
           now: deps.now,
@@ -139,7 +151,12 @@ export function createApp(config: Config, deps: AppDependencies): Express {
       };
 
       // Stateless: a fresh server + transport per request, so credentials never outlive it.
-      const server = createMcpServer(context, toolModules, { limiter: callLimiter });
+      const server = createMcpServer(context, toolModules, {
+        limiter: callLimiter,
+        // The request's own place is given up when its connection closes, which can be before a
+        // tool has heard back from iCloud.
+        onToolCall: scheme === 'basic' ? () => limiter.hold(clientKey, credentials) : undefined,
+      });
       const transport = new StreamableHTTPServerTransport({
         sessionIdGenerator: undefined,
         enableJsonResponse: true,

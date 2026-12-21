@@ -17,6 +17,8 @@ export const SERVER_INSTRUCTIONS =
 export interface McpServerOptions {
   /** Per-account tool call limits. Every tool call is counted when set. */
   limiter?: ToolCallLimiter;
+  /** Called as each tool call starts; the function it returns is called when the call ends. */
+  onToolCall?: () => () => void;
 }
 
 /** Build an MCP server bound to one request's context, with every tool module registered. */
@@ -29,11 +31,33 @@ export function createMcpServer(
     { name: SERVER_NAME, version: SERVER_VERSION },
     { instructions: SERVER_INSTRUCTIONS },
   );
+  if (options.onToolCall !== undefined) trackToolCalls(server, options.onToolCall);
   if (options.limiter !== undefined) limitToolCalls(server, context, options.limiter);
   for (const module of modules) {
     module.register(server, context);
   }
   return server;
+}
+
+type ToolHandler = (...params: unknown[]) => unknown;
+
+/** Tell `onToolCall` when each tool call starts and ends, even if the client has hung up. */
+function trackToolCalls(server: McpServer, onToolCall: () => () => void): void {
+  const register = server.registerTool.bind(server);
+  const tracked = (name: string, config: object, handler: ToolHandler) =>
+    register(
+      name,
+      config as never,
+      (async (...params: unknown[]) => {
+        const end = onToolCall();
+        try {
+          return await handler(...params);
+        } finally {
+          end();
+        }
+      }) as never,
+    );
+  server.registerTool = tracked as typeof server.registerTool;
 }
 
 /**
@@ -43,11 +67,14 @@ export function createMcpServer(
  * so malformed calls aren't counted.
  */
 function limitToolCalls(server: McpServer, context: ToolContext, limiter: ToolCallLimiter): void {
-  type Handler = (...params: unknown[]) => unknown;
   const register = server.registerTool.bind(server);
-  const limited = (name: string, config: { annotations?: ToolAnnotations }, handler: Handler) => {
+  const limited = (
+    name: string,
+    config: { annotations?: ToolAnnotations },
+    handler: ToolHandler,
+  ) => {
     const kind = config.annotations?.readOnlyHint === true ? 'read' : 'write';
-    const guarded: Handler = (...params) => {
+    const guarded: ToolHandler = (...params) => {
       const refusal = limiter.take(context.credentials.appleId, kind);
       if (refusal === undefined) return handler(...params);
       context.logger.warn('tool call rate limited', {

@@ -13,7 +13,7 @@ export interface LoginPageOptions {
 /** Sends the sign-in page with headers that stop framing, caching and referrer leaks. */
 export function sendLoginPage(res: Response, status: number, options: LoginPageOptions): void {
   const redirect = new URL(options.redirectUri);
-  setPageHeaders(res, redirect.origin);
+  setPageHeaders(res, formActionSource(redirect));
   res.status(status).type('html').send(renderLoginPage(options));
 }
 
@@ -26,9 +26,17 @@ export function sendMessagePage(res: Response, status: number, title: string, me
     .send(page(title, `<h1>${escapeHtml(title)}</h1><p>${escapeHtml(message)}</p>`));
 }
 
-function setPageHeaders(res: Response, redirectOrigin?: string): void {
+/**
+ * CSP source for the redirect target. CSP can't name an IPv6 address (Chromium drops the source
+ * and blocks the redirect), so `[::1]` gets its scheme instead of its origin.
+ */
+function formActionSource(redirect: URL): string {
+  return redirect.hostname.startsWith('[') ? redirect.protocol : redirect.origin;
+}
+
+function setPageHeaders(res: Response, redirectSource?: string): void {
   // form-action must allow the redirect target too: browsers apply it to the redirect after POST.
-  const formAction = redirectOrigin === undefined ? "'self'" : `'self' ${redirectOrigin}`;
+  const formAction = redirectSource === undefined ? "'self'" : `'self' ${redirectSource}`;
   res.setHeader(
     'Content-Security-Policy',
     `default-src 'none'; style-src 'unsafe-inline'; form-action ${formAction}; ` +

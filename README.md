@@ -185,9 +185,12 @@ The server can't check an app-specific password itself; only iCloud can. So:
 - **Failed-auth rate limit.** Malformed credentials, allowlist rejections, iCloud rejections
   (reported by tools via `context.reportAuthFailure()`) and failed OAuth sign-ins count against
   the client IP. Past `AUTH_FAILURE_LIMIT` in a window, the IP gets `429` with `Retry-After` until
-  the window ends. This also stops the server being used to brute-force Apple IDs. Bearer
+  the window ends. Credentials iCloud is still checking count as possible failures, so different
+  ones sent at the same time can't pass the limit; parallel requests with the same credentials
+  count once. This also stops the server being used to brute-force Apple IDs. Bearer
   requests skip it: a token can't be guessed, and all Claude.ai traffic shares Anthropic's IPs.
-  The OAuth endpoints also have the MCP SDK's per-IP request limits.
+  The OAuth endpoints also have the MCP SDK's per-IP request limits, and the sign-in page takes at
+  most 10 attempts a minute and 60 an hour per Apple ID. Apps already signed in aren't affected.
 - **Host check.** Set `ALLOWED_HOSTS` to the public hostname(s) to reject requests with any other
   `Host` header on `/mcp`. The App Service deploy sets this for you.
 - **Small bodies.** JSON bodies over 1 MB are refused, and only after auth succeeds.
