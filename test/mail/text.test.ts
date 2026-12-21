@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { htmlToPlainText, tidy, truncate } from '../../src/tools/mail/text.js';
+import { htmlToPlainText, stripHiddenMarkup, tidy, truncate } from '../../src/tools/mail/text.js';
 
 describe('htmlToPlainText', () => {
   it('keeps text and links, drops images, styles and scripts', () => {
@@ -25,6 +25,10 @@ describe('tidy', () => {
   it('normalises newlines and collapses blank runs', () => {
     expect(tidy('a  \r\n\r\n\r\n\r\nb\r  c\n')).toBe('a\n\nb\n  c');
   });
+
+  it('copes with a huge run of spaces', () => {
+    expect(tidy(`a${' '.repeat(1_000_000)}b`)).toHaveLength(1_000_002);
+  });
 });
 
 describe('truncate', () => {
@@ -38,5 +42,20 @@ describe('truncate', () => {
 
   it('does not split a surrogate pair', () => {
     expect(truncate('ab😀c', 3)).toEqual({ text: 'ab', truncated: true });
+  });
+});
+
+describe('stripHiddenMarkup', () => {
+  it('drops comments, styles, scripts and embedded data, and keeps the rest', () => {
+    expect(
+      stripHiddenMarkup(
+        '<!-- a <style> --><STYLE type="x">p{}</Style ><p>Hi</p><script>s()</script>' +
+          '<img src="data:image/png;base64,AAAA\r\nBB=="><b>there</b>',
+      ),
+    ).toBe('<p>Hi</p><img src="data:image/png;base64,"><b>there</b>');
+  });
+
+  it('drops an unclosed block to the end', () => {
+    expect(stripHiddenMarkup('<p>Hi</p><style>p{}')).toBe('<p>Hi</p>');
   });
 });

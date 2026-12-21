@@ -1,6 +1,7 @@
-import type { ListResponse } from 'imapflow';
+import type { ListResponse, MessageStructureObject } from 'imapflow';
 import { describe, expect, it } from 'vitest';
 import {
+  downloadAttachment,
   listAttachments,
   listFolders,
   mailboxState,
@@ -8,6 +9,8 @@ import {
   NotFoundError,
   readMessage,
   searchMessages,
+  SearchRefusedError,
+  StatusFailedError,
   toSearchQuery,
   type SearchCriteria,
 } from '../../src/tools/mail/operations.js';
@@ -153,11 +156,12 @@ describe('searchMessages', () => {
     expect(session.fetchAll).not.toHaveBeenCalled();
   });
 
-  it('copes with search returning false', async () => {
-    const { session } = createFakeSession({ INBOX: { messages: [] } });
+  it('fails instead of reporting no messages when iCloud refuses the search', async () => {
+    const { session, opens } = inbox();
+    // What imapflow gives for a NO or BAD answer.
     session.search.mockResolvedValueOnce(false as unknown as number[]);
-    const page = await searchMessages(session, criteria());
-    expect(page.total).toBe(0);
+    await expect(searchMessages(session, criteria())).rejects.toBeInstanceOf(SearchRefusedError);
+    expect(opens[0]?.released).toBe(true);
   });
 
   it('releases the lock when the search fails', async () => {
@@ -280,6 +284,105 @@ describe('readMessage', () => {
     expect(result.bodyTruncated).toBe(true);
   });
 
+  it('reads text on both sides of an attachment, in order', async () => {
+    const { session } = createFakeSession({
+      INBOX: {
+        messages: [
+          message(1, {
+            bodyStructure: {
+              type: 'multipart/mixed',
+              childNodes: [
+                { part: '1', type: 'text/plain' },
+                { part: '2', type: 'image/jpeg', disposition: 'inline' },
+                { part: '3', type: 'text/html' },
+                { part: '4', type: 'text/plain' },
+              ],
+            },
+          }),
+        ],
+        parts: { '1:1': 'Before', '1:3': '<p>After</p>', '1:4': 'List footer' },
+      },
+    });
+    const result = await readMessage(session, 'INBOX', 1, 20_000);
+    expect(result).toMatchObject({
+      body: 'Before\n\nAfter\n\nList footer',
+      bodyFormat: 'text/html',
+      bodyTruncated: false,
+    });
+    expect(result.attachments.map((a) => a.part)).toEqual(['2']);
+  });
+
+  it('stops downloading once it has more text than was asked for', async () => {
+    const { session } = createFakeSession({
+      INBOX: {
+        messages: [
+          message(1, {
+            bodyStructure: {
+              type: 'multipart/mixed',
+              childNodes: [
+                { part: '1', type: 'text/plain' },
+                { part: '2', type: 'text/plain' },
+              ],
+            },
+          }),
+        ],
+        parts: { '1:1': 'x'.repeat(200), '1:2': 'more' },
+      },
+    });
+    const result = await readMessage(session, 'INBOX', 1, 100);
+    expect(result).toMatchObject({ body: 'x'.repeat(100), bodyTruncated: true });
+    expect(session.download).toHaveBeenCalledTimes(1);
+  });
+
+  describe('with a body over the size limits', () => {
+    const MB = 1024 * 1024;
+    const read = (type: string, content: string, extra: Partial<MessageStructureObject> = {}) => {
+      const { session } = createFakeSession({
+        INBOX: {
+          messages: [message(1, { bodyStructure: { type, ...extra } })],
+          parts: { '1:1': content },
+        },
+      });
+      return { session, result: readMessage(session, 'INBOX', 1, 20_000) };
+    };
+
+    it('finds the text behind a huge style block and embedded images', async () => {
+      const html =
+        `<style>${'a{color:red}'.repeat(MB / 4)}</style><p>Hello</p>` +
+        `<img src="data:image/png;base64,${'A'.repeat(3 * MB)}"><p>there</p>`;
+      expect(await read('text/html', html).result).toMatchObject({
+        body: 'Hello\n\nthere',
+        bodyTruncated: false,
+      });
+    });
+
+    it('says so when the text is out of reach', async () => {
+      const html = `<style>${'a'.repeat(11 * MB)}</style><p>Hello</p>`;
+      expect(await read('text/html', html).result).toMatchObject({ body: '', bodyTruncated: true });
+    });
+
+    it('says so when plain text is cut, even if little of it is left to show', async () => {
+      const over = `Hi${' '.repeat(2 * MB)}the rest`;
+      expect(await read('text/plain', over).result).toMatchObject({
+        body: 'Hi',
+        bodyTruncated: true,
+      });
+      const fits = `Hi${' '.repeat(2 * MB - 2)}`;
+      expect(await read('text/plain', fits).result).toMatchObject({
+        body: 'Hi',
+        bodyTruncated: false,
+      });
+    });
+
+    it('goes by the size on the server for Japanese text, which is cut before decoding', async () => {
+      const { result } = read('text/plain', 'short', {
+        parameters: { charset: 'ISO-2022-JP' },
+        size: 3 * MB,
+      });
+      expect(await result).toMatchObject({ body: 'short', bodyTruncated: true });
+    });
+  });
+
   it('reports no body for attachment-only mail', async () => {
     const { session } = createFakeSession({
       INBOX: {
@@ -350,6 +453,40 @@ describe('listAttachments', () => {
   });
 });
 
+describe('downloadAttachment', () => {
+  const MB = 1024 * 1024;
+  /** An attachment of `bytes`, sized as base64 in 76-character lines with CRLF. */
+  const attached = (bytes: number) =>
+    createFakeSession({
+      INBOX: {
+        messages: [
+          message(1, {
+            bodyStructure: {
+              type: 'application/pdf',
+              disposition: 'attachment',
+              size: Math.ceil(bytes / 57) * 78,
+            },
+          }),
+        ],
+        parts: { '1:1': Buffer.alloc(bytes) },
+      },
+    }).session;
+
+  it('accepts an attachment of exactly the limit despite base64 line breaks', async () => {
+    const result = await downloadAttachment(attached(10 * MB), 'INBOX', 1, '1');
+    expect(result.data.length).toBe(10 * MB);
+  });
+
+  it('refuses one just over the limit, and a much bigger one without downloading it', async () => {
+    await expect(downloadAttachment(attached(10 * MB + 1), 'INBOX', 1, '1')).rejects.toThrow(
+      /over the 10.0 MB limit/,
+    );
+    const big = attached(11 * MB);
+    await expect(downloadAttachment(big, 'INBOX', 1, '1')).rejects.toThrow(/over the 10.0 MB/);
+    expect(big.download).not.toHaveBeenCalled();
+  });
+});
+
 describe('mailboxState', () => {
   it('reads UID counters with STATUS without selecting the folder', async () => {
     const { session, opens } = createFakeSession({
@@ -367,6 +504,20 @@ describe('mailboxState', () => {
   it('turns a missing folder into NotFoundError', async () => {
     const { session } = createFakeSession({});
     await expect(mailboxState(session, 'Nope')).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it('does not call a folder missing when STATUS just failed', async () => {
+    const { session } = createFakeSession({ INBOX: { messages: [] } }, [folderEntry('INBOX')]);
+    session.status.mockResolvedValueOnce(false as never);
+    await expect(mailboxState(session, 'INBOX')).rejects.toBeInstanceOf(StatusFailedError);
+  });
+
+  it('still explains a folder that only holds other folders', async () => {
+    const { session } = createFakeSession({}, [
+      folderEntry('Projects', { flags: new Set(['\\Noselect']) }),
+    ]);
+    session.status.mockResolvedValueOnce(false as never);
+    await expect(mailboxState(session, 'Projects')).rejects.toBeInstanceOf(NotFoundError);
   });
 });
 
@@ -396,6 +547,14 @@ describe('messagesInUidRange', () => {
     const result = await messagesInUidRange(session, 'INBOX', 1, 4, 2);
     expect(result.total).toBe(3);
     expect(result.messages.map((m) => m.uid)).toEqual([3, 2]);
+  });
+
+  it('fails when iCloud refuses the search', async () => {
+    const { session } = createFakeSession({ INBOX: { messages: [message(1)] } });
+    session.search.mockResolvedValueOnce(false as unknown as number[]);
+    await expect(messagesInUidRange(session, 'INBOX', 1, 2, 10)).rejects.toBeInstanceOf(
+      SearchRefusedError,
+    );
   });
 
   it('does nothing for an empty range', async () => {

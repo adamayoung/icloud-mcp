@@ -232,6 +232,13 @@ describe('searchAllFolders', () => {
     expect(result.messages.map((m) => m.folder)).toEqual(['Archive', 'Archive']);
   });
 
+  it('lists a folder whose search iCloud refused as failed, not as searched', async () => {
+    const { session } = setup();
+    session.search.mockResolvedValueOnce(false as unknown as number[]);
+    const result = await searchAllFolders(session, criteria());
+    expect(result).toMatchObject({ failedFolders: ['INBOX'], foldersSearched: 2, complete: false });
+  });
+
   it('gives up after repeated failures and rethrows auth failures at once', async () => {
     const { session } = setup();
     session.search.mockRejectedValue(new Error('socket closed'));
@@ -360,6 +367,48 @@ describe('searchAllFolders in parallel', () => {
     expect(result.foldersSearched).toBe(37);
     expect(result.foldersNotSearched.count).toBe(0);
     expect(result.complete).toBe(false);
+  });
+
+  it('fetches the results on another connection when the main one drops at the end', async () => {
+    const { boxes, list } = many(10);
+    const primary = createFakeSession(boxes, list);
+    const extra = createFakeSession(boxes, list);
+    slow(extra.session);
+    // The main connection takes one folder and drops while the other searches the rest.
+    const dropped = () => Promise.reject(new Error('Connection not available'));
+    primary.session.search.mockImplementation(async () => {
+      primary.session.getMailboxLock.mockImplementation(dropped);
+      await vi.waitFor(() => expect(extra.opens).toHaveLength(9));
+      return dropped();
+    });
+    const result = await searchAllFolders(primary.session, criteria(), {
+      openSession: () => Promise.resolve(extra.session),
+      maxConnections: 2,
+    });
+    expect(result.failedFolders).toHaveLength(1);
+    expect(result).toMatchObject({ foldersSearched: 9, complete: false, connections: 2 });
+    expect(result.messages).toHaveLength(9);
+  });
+
+  it('tries the next connection when the chosen one drops before the results', async () => {
+    const { boxes, list } = many(10);
+    const primary = createFakeSession(boxes, list);
+    slow(primary.session);
+    const extra = createFakeSession(boxes, list);
+    slow(extra.session);
+    const fetchAll = primary.session.fetchAll.getMockImplementation();
+    primary.session.fetchAll.mockImplementation((...args) =>
+      // Only the second pass asks for envelopes.
+      'envelope' in ((args as unknown[])[1] as object)
+        ? Promise.reject(new Error('Connection not available'))
+        : fetchAll!(...args),
+    );
+    const result = await searchAllFolders(primary.session, criteria(), {
+      openSession: () => Promise.resolve(extra.session),
+      maxConnections: 2,
+    });
+    expect(result).toMatchObject({ complete: true, connections: 2 });
+    expect(result.messages).toHaveLength(10);
   });
 
   it('reports what it found when its only connection gives up part way', async () => {
