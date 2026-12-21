@@ -14,6 +14,7 @@ describe('parseVCard', () => {
       nickname: 'JD',
       organization: 'Acme Ltd',
       department: 'Research',
+      subDepartments: [],
       jobTitle: 'Chief Scientist',
       emails: [
         { label: 'other', value: 'jane@example.com', primary: true },
@@ -44,6 +45,50 @@ describe('parseVCard', () => {
       hasPhoto: true,
       updated: '2026-01-01T00:00:00Z',
     });
+  });
+
+  it('unescapes semicolons in plain text, but not an escaped backslash before one', () => {
+    const card = bob
+      .replace('FN:Bob Builder', String.raw`FN:Bob\; Builder`)
+      .replace(
+        'UID:',
+        [
+          String.raw`item1.NICKNAME:B\;B`,
+          String.raw`TITLE;X-A="p:q":Dev\; Ops\, QA`,
+          'NOTE:one\\\r\n ; two\\\\\\; three\\\\n four\\nfive',
+          'UID:',
+        ].join('\r\n'),
+      );
+    expect(parseVCard(card, 'x')?.contact).toMatchObject({
+      name: 'Bob; Builder',
+      nickname: 'B;B',
+      jobTitle: 'Dev; Ops, QA',
+      note: 'one; two\\; three\\n four\nfive',
+    });
+  });
+
+  it('labels fax numbers as fax', () => {
+    const card = bob.replace(
+      'UID:',
+      [
+        'TEL;type=WORK;type=FAX:1',
+        'TEL;type=FAX;type=HOME;type=pref:2',
+        'TEL;type=FAX:3',
+        'TEL;type=OTHER;type=FAX:4',
+        'item1.TEL:5',
+        'item1.X-ABLabel:_$!<WorkFAX>!$_',
+        'TEL;type=WORK;type=VOICE:6',
+        'UID:',
+      ].join('\r\n'),
+    );
+    expect(parseVCard(card, 'x')?.contact.phones.map((p) => p.label)).toEqual([
+      'work fax',
+      'home fax',
+      'fax',
+      'other fax',
+      'work fax',
+      'work',
+    ]);
   });
 
   it('names a company card after its organization', () => {

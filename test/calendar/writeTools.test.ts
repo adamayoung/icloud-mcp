@@ -150,6 +150,53 @@ const hostedAlias = hosted
   .replace('UID:hosted-1', 'UID:hosted-alias-1')
   .replaceAll('mailto:owner@example.com', 'mailto:me@custom.example');
 
+/** A weekly series the user organized, where one occurrence (14 December) has an extra guest. */
+const hostedWeekly = (seriesGuests: string[], occurrenceOrganizer = 'owner@example.com') =>
+  ics(
+    'BEGIN:VEVENT',
+    'UID:hosted-weekly-1',
+    'DTSTAMP:20261101T000000Z',
+    'DTSTART:20261207T100000Z',
+    'DTEND:20261207T103000Z',
+    'RRULE:FREQ=WEEKLY;COUNT=4',
+    'SUMMARY:Planning',
+    ...(seriesGuests.length > 0 ? ['ORGANIZER:mailto:owner@example.com'] : []),
+    ...seriesGuests.map((guest) => `ATTENDEE:mailto:${guest}`),
+    'END:VEVENT',
+    'BEGIN:VEVENT',
+    'UID:hosted-weekly-1',
+    'DTSTAMP:20261101T000000Z',
+    'RECURRENCE-ID:20261214T100000Z',
+    'DTSTART:20261214T100000Z',
+    'DTEND:20261214T103000Z',
+    'SUMMARY:Planning',
+    `ORGANIZER:mailto:${occurrenceOrganizer}`,
+    ...seriesGuests.map((guest) => `ATTENDEE:mailto:${guest}`),
+    'ATTENDEE;PARTSTAT=ACCEPTED:mailto:owner@example.com',
+    'ATTENDEE:mailto:Extra@example.com',
+    'END:VEVENT',
+  );
+
+/** iCloud applies the write, then the connection dies the way `kind` says. */
+const dropsAnswer =
+  (inner: Route, kind: 'timeout' | 'reset' | '504' | 'body'): Route =>
+  (req) => {
+    const response = inner(req);
+    if (req.method !== 'PUT' && req.method !== 'DELETE') return response;
+    if (kind === '504') return new Response('', { status: 504 });
+    if (kind === 'body') {
+      const broken = new ReadableStream({
+        pull(controller) {
+          controller.error(new Error('socket closed'));
+        },
+      });
+      return new Response(broken, { status: 201 });
+    }
+    throw kind === 'timeout'
+      ? new DOMException('The operation timed out', 'TimeoutError')
+      : new TypeError('fetch failed');
+  };
+
 const escape = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
 
 /** A tiny stateful CalDAV store: multiget, conditional PUT and DELETE, ETags that change. */
@@ -431,6 +478,30 @@ describe('calendar write tools', () => {
       });
       expect(done.isError).toBe(true);
       expect(errorText(done)).toMatch(/already exists/);
+    });
+
+    it.each(['timeout', 'reset', '504'] as const)(
+      'says the event may have been saved when iCloud never confirms it (%s)',
+      async (kind) => {
+        const s = store({});
+        const { confirm, call, lines } = await connect([dropsAnswer(s.route, kind)]);
+        const { done } = await confirm('calendar_create_event', args);
+        expect(done.isError).toBe(true);
+        expect(errorText(done)).toMatch(/may or may not have been saved/);
+        expect(errorText(done)).toMatch(/second copy/);
+        expect(errorText(done)).toContain(`home/${UID}.ics`);
+        expect(lines.join('\n')).not.toContain(PASSWORD);
+        // The id it names finds the event, which did land.
+        const read = await call('calendar_get_event', { eventId: `home/${UID}.ics` });
+        expect(read.structuredContent?.event).toMatchObject({ title: 'Haircut' });
+      },
+    );
+
+    it('counts the event as saved when only the body of the answer is lost', async () => {
+      const s = store({});
+      const { confirm } = await connect([dropsAnswer(s.route, 'body')]);
+      const { done } = await confirm('calendar_create_event', args);
+      expect(done.structuredContent).toMatchObject({ status: 'done' });
     });
 
     it('refuses to follow a redirect for a write', async () => {
@@ -759,6 +830,50 @@ describe('calendar write tools', () => {
       expect(result.structuredContent?.preview.notifies).toMatchObject({
         attendees: ['guest@example.com'],
       });
+    });
+
+    it.each([
+      ['calendar_update_event', { title: 'Roadmap' }],
+      ['calendar_delete_event', {}],
+    ])('%s lists guests invited to a single occurrence of the series', async (tool, change) => {
+      const notified = async (ics: string, extra: Record<string, unknown> = {}) => {
+        const { call } = await connect([store({ 'home/planning.ics': ics }).route]);
+        const result = await call(tool, { eventId: 'home/planning.ics', ...change, ...extra });
+        expect(result.isError, errorText(result)).toBeFalsy();
+        return result.structuredContent?.preview.notifies?.attendees as string[] | undefined;
+      };
+      const both = ['guest@example.com', 'extra@example.com'];
+      expect(await notified(hostedWeekly(['guest@example.com']))).toEqual(both);
+      // Also when the series itself has no guests.
+      expect(await notified(hostedWeekly([]))).toEqual(['extra@example.com']);
+      // A change to one occurrence only reaches that occurrence's guests.
+      const occurrence = (recurrenceId: string) =>
+        notified(hostedWeekly(['guest@example.com']), { recurrenceId });
+      expect(await occurrence('2026-12-14T10:00:00Z')).toEqual(both);
+      expect(await occurrence('2026-12-21T10:00:00Z')).toEqual(['guest@example.com']);
+    });
+
+    it('asks for myEmails when an occurrence was organized under another address', async () => {
+      const s = store({ 'home/planning.ics': hostedWeekly([], 'me@custom.example') });
+      const { call } = await connect([s.route]);
+      const args = { eventId: 'home/planning.ics', title: 'Roadmap' };
+      expect(errorText(await call('calendar_update_event', args))).toMatch(/myEmails/);
+      const known = await call('calendar_update_event', {
+        ...args,
+        myEmails: ['me@custom.example'],
+      });
+      expect(known.structuredContent?.preview.notifies.attendees).toContain('extra@example.com');
+    });
+
+    it.each([
+      ['calendar_update_event', { title: 'Hygienist' }],
+      ['calendar_delete_event', {}],
+    ])('%s says the change may have been saved when iCloud times out', async (tool, change) => {
+      const s = store({ 'home/dentist.ics': dentist });
+      const { confirm } = await connect([dropsAnswer(s.route, 'timeout')]);
+      const { done } = await confirm(tool, { eventId: 'home/dentist.ics', ...change });
+      expect(done.isError).toBe(true);
+      expect(errorText(done)).toMatch(/timed out; the change may or may not have been saved/);
     });
 
     it.each([

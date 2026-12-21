@@ -283,7 +283,8 @@ returns a preview and changes nothing, the second (with the `confirmToken`) writ
   answered with `calendar_respond_to_invitation`, never edited or deleted.
 - **Nobody is invited.** New events have no attendees, so creating one emails nobody. If you
   organized an event that has attendees, iCloud emails them when you update or delete it; the
-  preview lists them under `notifies`. If you organized it under an address that isn't on your
+  preview lists them under `notifies`, including guests invited to a single occurrence when you
+  change the whole series. If you organized it under an address that isn't on your
   iCloud account, pass that address in `myEmails` to update or delete it.
 - **Zones that aren't IANA names.** An event whose time zone is only named by its own
   `VTIMEZONE` (such as Outlook's `Tokyo Standard Time`) can be retimed only by giving both
@@ -291,7 +292,8 @@ returns a preview and changes nothing, the second (with the `confirmToken`) writ
 - **Conditional writes.** Updates, deletes and replies are a `PUT` or `DELETE` with `If-Match` on
   the ETag the preview read (shown as `version`), and new events use `If-None-Match: *`. If the
   event changed in between, you get a fresh preview (or an error, if iCloud catches it at write
-  time) and nothing is written.
+  time) and nothing is written. If iCloud never confirms a write (a timeout), the error says it may
+  or may not have been saved, so check before trying again.
 - **Times.** Times without an offset are read in `timeZone`, which defaults to the event's own zone,
   then the calendar's, then UTC. Timed events are written with `TZID` and a `VTIMEZONE` built from
   the server's time zone data (a yearly `RRULE` where the zone has one, as Apple writes them), so
@@ -309,12 +311,12 @@ Over CardDAV at `contacts.icloud.com`. The address book home is discovered on ea
 the principal, like calendar. Reads send only `PROPFIND` and `REPORT`; the two write tools work in
 [two steps](#write-tools-preview-then-commit) and end in one conditional `PUT`.
 
-| Tool                       | What it returns                                                                                                                  |
-| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `contacts_search_contacts` | Contacts matching every word of `query` (name, nickname, org, title, email, phone): `id`, name, organization, emails, phones     |
-| `contacts_get_contact`     | One contact in full: names, org, emails, phones, postal addresses, URLs, birthday and other dates, related names, note           |
-| `contacts_create_contact`  | Write. Previews the new contact plus `possibleDuplicates` (same name, email or phone), then saves it and returns its `contactId` |
-| `contacts_update_contact`  | Write (destructive). Previews each changed field as `{ from, to }`, then saves it                                                |
+| Tool                       | What it returns                                                                                                                                       |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `contacts_search_contacts` | Contacts matching every word of `query` (name, nickname, org, title, email, phone): `id`, name, organization, emails, phones                          |
+| `contacts_get_contact`     | One contact in full: names, org, department and units below it, emails, phones, postal addresses, URLs, birthday and other dates, related names, note |
+| `contacts_create_contact`  | Write. Previews the new contact plus `possibleDuplicates` (same name, email or phone), then saves it and returns its `contactId`                      |
+| `contacts_update_contact`  | Write (destructive). Previews each changed field as `{ from, to }`, then saves it                                                                     |
 
 - **Search runs on the server, not in iCloud.** iCloud ignores parts of CardDAV filters, so each
   search lists the address book with a `Depth: 1` `PROPFIND`, fetches the cards in batches of 100
@@ -331,10 +333,11 @@ the principal, like calendar. Reads send only `PROPFIND` and `REPORT`; the two w
   title, emails, phones, postal addresses, URLs, birthday (`YYYY-MM-DD`, or `--MM-DD` without a
   year) and note. On update a field left out stays as it is, `null` clears it, and a list
   (`emails`, `phones`, `addresses`, `urls`) replaces the whole list. Labels such as `home`,
-  `work` and `mobile` become vCard types; `other`, `homepage` and custom labels become Apple's
+  `work`, `mobile` and `work fax` become vCard types; `other`, `homepage` and custom labels become Apple's
   `X-ABLabel`. Updates edit the stored card line by line, so the photo, other dates, related
   names, social profiles and anything else the server doesn't manage are kept exactly, as are
-  entries you send back unchanged.
+  entries you send back unchanged. Units below the department (`subDepartments`) are kept when the
+  organization or department changes, and only go when both are cleared, which the preview shows.
 - **Writes are conditional.** A new card is `PUT` with `If-None-Match: *` under a fresh UUID; an
   update with `If-Match` on the ETag the preview read (the preview's `version`), so an edit made
   elsewhere in between means a new preview rather than a lost change. A write never follows a
