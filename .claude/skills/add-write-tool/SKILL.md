@@ -44,6 +44,10 @@ Decide what the user must see to agree, and what proves the item hasn't changed 
 - **Contacts**: line-level edits in `src/tools/contacts/vcardWrite.ts` so properties the tool
   doesn't model survive; one conditional `CardDavClient.putCard`.
 
+- **No answer isn't a failure**: a timeout or dropped connection after the write was sent must say
+  it may or may not have been saved, and where to look (see `UnconfirmedWriteError` in mail and
+  calendar). A retry of a create or a draft makes a second copy.
+
 ## 3. Register it
 
 ```ts

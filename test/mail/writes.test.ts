@@ -378,6 +378,40 @@ describe('mail write tools', () => {
     );
   });
 
+  it.each(['mail_create_draft', 'mail_create_reply_draft'])(
+    'says a draft may have been saved when iCloud never answers %s',
+    async (tool) => {
+      const { confirm, session, lines } = await setup();
+      session.append.mockRejectedValueOnce(
+        Object.assign(new Error('Socket timeout'), { code: 'ETIMEOUT' }),
+      );
+      const { done } = await confirm(
+        tool,
+        tool === 'mail_create_draft'
+          ? { to: ['alex@example.com'], subject: 'Lunch', body: 'secret body' }
+          : { folder: 'INBOX', uid: 1, body: 'secret body' },
+      );
+      expect(done.isError).toBe(true);
+      expect(done.text).toMatch(/may or may not have been saved to "Drafts"/);
+      expect(done.text).toMatch(/second copy/);
+      expect(done.text).not.toMatch(/Could not reach/);
+      const log = lines.join('\n');
+      expect(log).toContain('ETIMEOUT');
+      expect(log).not.toContain(PASSWORD);
+      expect(log).not.toContain('secret body');
+    },
+  );
+
+  it('does not suggest a draft was saved when iCloud refused it', async () => {
+    const { confirm, session } = await setup();
+    session.append.mockRejectedValueOnce(
+      Object.assign(new Error('Command failed'), { responseStatus: 'NO', responseText: 'Quota' }),
+    );
+    const { done } = await confirm('mail_create_draft', { subject: 'Lunch', body: 'Hi' });
+    expect(done.isError).toBe(true);
+    expect(done.text).not.toMatch(/may or may not/);
+  });
+
   it('rejects header injection and bad addresses before touching iCloud', async () => {
     const { call, connectForWrites } = await setup();
     for (const args of [
