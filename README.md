@@ -297,9 +297,13 @@ returns a preview and changes nothing, the second (with the `confirmToken`) writ
   the server's time zone data (a yearly `RRULE` where the zone has one, as Apple writes them), so
   repeating events keep their local time across DST changes. A new event without `end` lasts an
   hour (all-day: one day); an update without `end` keeps the event's length.
-- **Series.** Moving a whole series moves its cancelled occurrences and the occurrences that were
-  only edited (not moved) with it. Changing one occurrence adds an override (`RECURRENCE-ID`)
-  copied from the series. Removing the repeat rule drops the series' exceptions too.
+- **Series.** Moving a whole series moves its weekdays, its end date (`UNTIL`), its cancelled and
+  extra dates, and the occurrences that were only edited (not moved) with it; a new length reaches
+  the occurrences that still had the old one. The preview lists the occurrences that keep their own
+  start or length. When the new days can't be told from the new start (a Monday and Wednesday
+  series moved to start on a Wednesday, or "first Monday of the month"), it asks for
+  `recurrenceRule` too. Changing one occurrence adds an override (`RECURRENCE-ID`) copied from the
+  series. Removing the repeat rule drops the series' exceptions too.
 - **Alerts** (`alarmMinutesBefore`) replace the event's existing alerts. Repeat rules are iCalendar
   `RRULE`s, daily or slower.
 
