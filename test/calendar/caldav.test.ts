@@ -73,7 +73,7 @@ describe('CalDavClient', () => {
     ]);
   });
 
-  it('queries events with a UTC time-range filter', async () => {
+  it('queries events with a UTC time-range filter, widened for all-day events in other zones', async () => {
     const calendar = 'https://p42-caldav.icloud.com/123456/calendars/home/';
     const { fetch, requests } = fakeICloud([
       (req) =>
@@ -97,7 +97,7 @@ describe('CalDavClient', () => {
     const report = requests.at(-1)!;
     expect(report.headers.depth).toBe('1');
     expect(report.body).toContain(
-      '<c:time-range start="20261201T000000Z" end="20261208T000000Z"/>',
+      '<c:time-range start="20261129T220000Z" end="20261209T020000Z"/>',
     );
     expect(report.body).toContain('<c:comp-filter name="VEVENT">');
   });

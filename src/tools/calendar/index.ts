@@ -50,6 +50,8 @@ const MAX_RANGE_DAYS = 366;
 const DEFAULT_LIMIT = 250;
 const MAX_LIMIT = 1000;
 const CALENDAR_CONCURRENCY = 4;
+/** Malformed events named in a result; the count covers them all. */
+const MAX_UNREADABLE_LISTED = 20;
 
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false, openWorldHint: true } as const;
 const WEEKDAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'] as const;
@@ -74,9 +76,17 @@ export interface UnavailableCalendar {
   reason: string;
 }
 
-/** Events plus the calendars that were skipped. */
+/** An event left out because its data is malformed, e.g. it has no valid start. */
+export interface UnreadableEvent {
+  calendarId: string;
+  calendarName: string | null;
+  title: string | null;
+}
+
+/** Events plus the calendars and events that were skipped. */
 export interface CollectedEvents {
   events: ExpandedEvent[];
+  unreadable: UnreadableEvent[];
   unavailable: UnavailableCalendar[];
 }
 
@@ -190,13 +200,20 @@ async function collectEvents(
   }
 
   const unavailable: UnavailableCalendar[] = [];
+  const unreadable: UnreadableEvent[] = [];
   const perCalendar = await mapLimit(selected, CALENDAR_CONCURRENCY, async (cal) => {
     const calendarId = calendarIdOf(cal.url);
+    const expandOptions: ExpandOptions = {
+      ...options,
+      onUnreadable: (title) =>
+        unreadable.push({ calendarId, calendarName: cal.displayName, title }),
+    };
     if (cal.subscription) {
       // A feed that fails shouldn't hide every other calendar: skip it and say so.
       try {
         const ics = await readFeed(fetchFeed, cal);
-        return expandFeed(ics, { calendarId, calendarName: cal.displayName }, start, end, options);
+        const source = { calendarId, calendarName: cal.displayName };
+        return expandFeed(ics, source, start, end, expandOptions);
       } catch (error) {
         if (!(error instanceof FeedError)) throw error;
         unavailable.push({ calendarId, name: cal.displayName, reason: error.message });
@@ -214,7 +231,7 @@ async function collectEvents(
         },
         start,
         end,
-        options,
+        expandOptions,
       ),
     );
   });
@@ -226,12 +243,21 @@ async function collectEvents(
         a.startEpoch - b.startEpoch || (a.event.title ?? '').localeCompare(b.event.title ?? ''),
     );
   await resolveResponses(caldav, events, options.myEmails);
-  return { events, unavailable };
+  return { events, unreadable, unavailable };
 }
 
-/** `{ unavailableCalendars }` when some calendars were skipped, to spread into a result. */
-const unavailableJson = (unavailable: UnavailableCalendar[]) =>
-  unavailable.length > 0 ? { unavailableCalendars: unavailable } : {};
+/** What a result leaves out, to spread into it: calendars and events that couldn't be read. */
+const skippedJson = ({ unavailable, unreadable }: CollectedEvents) => ({
+  ...(unavailable.length > 0 ? { unavailableCalendars: unavailable } : {}),
+  ...(unreadable.length > 0
+    ? {
+        unreadableEvents: {
+          count: unreadable.length,
+          events: unreadable.slice(0, MAX_UNREADABLE_LISTED),
+        },
+      }
+    : {}),
+});
 
 function attendanceOfDetail(event: EventDetail, feedOwner: string | null): Attendance {
   const lower = (email: string | null) => email?.trim().toLowerCase() || null;
@@ -319,7 +345,7 @@ export function createCalendarTools(options: CalendarToolsOptions = {}): ToolMod
               count: Math.min(sorted.length, limit),
               truncated: sorted.length > limit,
               events: sorted.slice(0, limit).map((e) => e.event),
-              ...unavailableJson(collected.unavailable),
+              ...skippedJson(collected),
             });
           }),
       );
@@ -388,7 +414,7 @@ export function createCalendarTools(options: CalendarToolsOptions = {}): ToolMod
               count: Math.min(found.length, limit),
               truncated: found.length > limit,
               events: found.slice(0, limit).map((e) => e.event),
-              ...unavailableJson(collected.unavailable),
+              ...skippedJson(collected),
             });
           }),
       );
@@ -553,8 +579,8 @@ export function createCalendarTools(options: CalendarToolsOptions = {}): ToolMod
                     : {}),
                 };
               }),
-              // Busy time in these calendars was not considered.
-              ...unavailableJson(collected.unavailable),
+              // Busy time in these calendars and events was not considered.
+              ...skippedJson(collected),
             });
           }),
       );

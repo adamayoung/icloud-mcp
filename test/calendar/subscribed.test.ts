@@ -132,7 +132,13 @@ describe('subscribed calendars', () => {
 
   it('infers the feed owner to show their replies, and treats maybes as soft in free time', async () => {
     // Google's private feed lists only the calendar's owner as an attendee.
-    const invited = (uid: string, start: string, end: string, partstat: string) =>
+    const invited = (
+      uid: string,
+      start: string,
+      end: string,
+      partstat: string,
+      organizer: string,
+    ) =>
       [
         'BEGIN:VEVENT',
         `UID:${uid}@google.com`,
@@ -140,15 +146,15 @@ describe('subscribed calendars', () => {
         `DTSTART:${start}`,
         `DTEND:${end}`,
         `SUMMARY:${uid}`,
-        'ORGANIZER:mailto:lead@example.com',
+        `ORGANIZER:mailto:${organizer}`,
         `ATTENDEE;CN=worker@example.com;PARTSTAT=${partstat}:mailto:worker@example.com`,
         'END:VEVENT',
       ].join('\r\n');
     const feed = [
       'BEGIN:VCALENDAR',
       'VERSION:2.0',
-      invited('all-hands', '20261203T100000Z', '20261203T110000Z', 'TENTATIVE'),
-      invited('one-to-one', '20261203T130000Z', '20261203T133000Z', 'ACCEPTED'),
+      invited('all-hands', '20261203T100000Z', '20261203T110000Z', 'TENTATIVE', 'lead@example.com'),
+      invited('one-to-one', '20261203T130000Z', '20261203T133000Z', 'ACCEPTED', 'boss@example.com'),
       'END:VCALENDAR',
     ].join('\r\n');
     const { call, seen } = await connect(vi.fn<FeedFetcher>().mockResolvedValue(feed));
@@ -189,6 +195,95 @@ describe('subscribed calendars', () => {
     });
     expect(seen(free)).not.toContain('s3cr3t');
     expect(seen(free)).not.toContain(PASSWORD);
+  });
+
+  it('does not free the time of the only invitation in a feed because its guest declined', async () => {
+    const feed = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'BEGIN:VEVENT',
+      'UID:lunch@example.com',
+      'DTSTART:20261203T120000Z',
+      'DTEND:20261203T130000Z',
+      'SUMMARY:Lunch',
+      'ORGANIZER:mailto:owner@example.com',
+      'ATTENDEE;PARTSTAT=DECLINED:mailto:guest@example.com',
+      'END:VEVENT',
+      'END:VCALENDAR',
+    ].join('\r\n');
+    const { call } = await connect(vi.fn<FeedFetcher>().mockResolvedValue(feed));
+    const free = await call('calendar_find_free_slots', {
+      start: '2026-12-03',
+      end: '2026-12-04',
+      durationMinutes: 30,
+      timeZone: 'Europe/London',
+      calendarIds: ['sub-1234'],
+    });
+    expect(free.structuredContent).toMatchObject({
+      busyEvents: 1,
+      declinedEvents: 0,
+      slots: [{ end: '2026-12-03T12:00:00+00:00' }, { start: '2026-12-03T13:00:00+00:00' }],
+    });
+  });
+
+  it.each([
+    ['no DTSTART', ['SUMMARY:Broken']],
+    ['an unreadable DTSTART', ['SUMMARY:Broken', 'DTSTART:soon']],
+    ['an empty UNTIL', ['SUMMARY:Broken', 'DTSTART:20261203T080000Z', 'RRULE:FREQ=DAILY;UNTIL=']],
+    // ical.js refuses to parse the whole file over this one.
+    ['an unknown RRULE', ['SUMMARY:Broken', 'DTSTART:20261203T080000Z', 'RRULE:FREQ=SOMETIMES']],
+  ])('leaves out a feed event with %s and reads everything else', async (_name, lines) => {
+    const feed = googleFeed.replace(
+      'END:VCALENDAR',
+      ['BEGIN:VEVENT', 'UID:broken@example.com', ...lines, 'END:VEVENT', 'END:VCALENDAR'].join(
+        '\r\n',
+      ),
+    );
+    const { call, seen } = await connect(vi.fn<FeedFetcher>().mockResolvedValue(feed));
+    const range = { start: '2026-12-03', end: '2026-12-04' };
+    const unreadableEvents = {
+      count: 1,
+      events: [{ calendarId: 'sub-1234', calendarName: 'Google Work', title: 'Broken' }],
+    };
+
+    const list = await call('calendar_list_events', range);
+    expect(list.isError).toBeFalsy();
+    expect(list.structuredContent?.events?.map((e) => e.title).sort()).toEqual([
+      'Design review',
+      'Sprint planning',
+    ]);
+    expect(list.structuredContent).toMatchObject({ unreadableEvents });
+
+    const search = await call('calendar_search_events', { ...range, query: 'planning' });
+    expect(search.structuredContent).toMatchObject({ count: 1, unreadableEvents });
+
+    const free = await call('calendar_find_free_slots', {
+      ...range,
+      durationMinutes: 30,
+      timeZone: 'Europe/London',
+    });
+    expect(free.structuredContent).toMatchObject({ busyEvents: 2, unreadableEvents });
+
+    const event = await call('calendar_get_event', {
+      eventId: `sub-1234/${feedResourceName('broken@example.com')}`,
+    });
+    expect(event.isError).toBe(true);
+    expect(event.content[0]?.text).toMatch(/No event with id/);
+    expect(seen([list, search, free, event])).not.toContain('s3cr3t');
+    expect(seen([list, search, free, event])).not.toContain(PASSWORD);
+  });
+
+  it('reports a feed that is not readable at all as unavailable', async () => {
+    const feed = 'BEGIN:VCALENDAR\r\nnot a calendar line\r\nEND:VCALENDAR';
+    const { call } = await connect(vi.fn<FeedFetcher>().mockResolvedValue(feed));
+    const result = await call('calendar_list_events', { start: '2026-12-01', end: '2026-12-05' });
+    expect(result.structuredContent?.events?.length).toBeGreaterThan(0);
+    expect(result.structuredContent?.unavailableCalendars).toEqual([
+      expect.objectContaining({
+        calendarId: 'sub-1234',
+        reason: expect.stringMatching(/readable/),
+      }),
+    ]);
   });
 
   it('gets a feed event, and one occurrence of it', async () => {

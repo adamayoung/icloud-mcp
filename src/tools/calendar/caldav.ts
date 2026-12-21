@@ -11,6 +11,8 @@ export const ICLOUD_CALDAV_URL = 'https://caldav.icloud.com/';
 const ICLOUD_HOST = /^([a-z0-9-]+\.)*icloud\.com$/i;
 const MAX_REDIRECTS = 5;
 const DEFAULT_TIMEOUT_MS = 30_000;
+/** The most two time zones' clocks can differ: UTC+14 against UTC-12. */
+const MAX_ZONE_DIFFERENCE_MS = 26 * 60 * 60 * 1000;
 
 export type FetchFn = typeof fetch;
 
@@ -322,14 +324,20 @@ export class CalDavClient {
   /**
    * Every VEVENT resource in `calendarUrl` with at least one instance overlapping `[start, end)`
    * (RFC 4791 calendar-query with a time-range filter). Recurring events come back once, unexpanded.
+   *
+   * The server places all-day and floating events in a zone of its own choosing (the calendar's, by
+   * RFC 4791 section 7.3), which may not be the caller's. So the filter is wider than the range, and
+   * events just outside it come back too: callers filter by their own zone (`expandEvents` does).
    */
   async queryEvents(calendarUrl: string, start: number, end: number): Promise<CalendarObject[]> {
+    const from = toCalDavUtc(start - MAX_ZONE_DIFFERENCE_MS);
+    const to = toCalDavUtc(end + MAX_ZONE_DIFFERENCE_MS);
     const body = `<c:calendar-query ${NS}>
   <d:prop><d:getetag/><c:calendar-data/></d:prop>
   <c:filter>
     <c:comp-filter name="VCALENDAR">
       <c:comp-filter name="VEVENT">
-        <c:time-range start="${toCalDavUtc(start)}" end="${toCalDavUtc(end)}"/>
+        <c:time-range start="${from}" end="${to}"/>
       </c:comp-filter>
     </c:comp-filter>
   </c:filter>

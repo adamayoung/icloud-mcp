@@ -110,10 +110,15 @@ function formatWallClock(w: WallClock): string {
 
 /** ISO 8601 with the numeric offset of `timeZone` at that instant, e.g. `2026-12-03T09:00:00+01:00`. */
 export function formatInstant(epochMs: number, timeZone: string): string {
-  const offset = offsetMinutes(epochMs, timeZone);
+  return formatWithOffset(wallClockAt(epochMs, timeZone), epochMs);
+}
+
+/** The wall clock `w` at the instant `epochMs`, with the offset between them. */
+export function formatWithOffset(w: WallClock, epochMs: number): string {
+  const wholeSecond = Math.floor(epochMs / 1000) * 1000;
+  const offset = Math.round((wallClockAsUtcMs(w) - wholeSecond) / 60_000);
   const sign = offset < 0 ? '-' : '+';
-  const zone = `${sign}${pad(Math.trunc(offset / 60))}:${pad(offset % 60)}`;
-  return `${formatWallClock(wallClockAt(epochMs, timeZone))}${zone}`;
+  return `${formatWallClock(w)}${sign}${pad(Math.trunc(offset / 60))}:${pad(offset % 60)}`;
 }
 
 /** A time with no zone at all ("floating" in iCalendar), e.g. `2026-12-03T09:00:00`. */
