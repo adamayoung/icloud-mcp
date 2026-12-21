@@ -48,6 +48,8 @@ export interface Contact extends ContactSummary {
   };
   nickname: string | null;
   department: string | null;
+  /** Units below the department (`ORG`'s third part onwards). Read-only. */
+  subDepartments: string[];
   jobTitle: string | null;
   addresses: PostalAddress[];
   urls: LabelledValue[];
@@ -74,11 +76,47 @@ const clean = (value: unknown): string | null => {
   return trimmed === '' ? null : trimmed;
 };
 
+/** Undo line folding, so a value can be read whole. */
+export const unfold = (data: string) => data.replace(/\r\n[ \t]|\n[ \t]|\r[ \t]/g, '');
+
+/** A content line's name and parameters up to the colon (which may be quoted), then its value. */
+const CONTENT_LINE = /^((?:[^":]|"[^"]*")*:)(.*)$/s;
+
+/** The value of an unfolded content line, still escaped. */
+export const lineValue = (raw: string) => CONTENT_LINE.exec(raw)?.[2] ?? '';
+
+/** Single TEXT properties we return, where ical.js leaves `\;` escaped. */
+const PLAIN_TEXT = /^(?:[A-Z0-9-]+\.)?(?:FN|NICKNAME|TITLE|NOTE)[;:]/i;
+
+/**
+ * Unescape `\;` in the plain text properties before ical.js sees them. It can't be done afterwards:
+ * ical.js turns `\\` into `\`, so an escaped backslash before a semicolon would look the same.
+ */
+function unescapeSemicolons(data: string): string {
+  return unfold(data)
+    .split(/\r\n|\n|\r/)
+    .map((raw) => {
+      if (!PLAIN_TEXT.test(raw)) return raw;
+      const value = lineValue(raw);
+      const head = raw.slice(0, raw.length - value.length);
+      return head + value.replace(/\\(.)/g, (pair, char) => (char === ';' ? ';' : pair));
+    })
+    .join('\r\n');
+}
+
+/** Apple's built-in fax labels, spelled the way we return them. */
+const FAX_LABELS: Record<string, string> = {
+  homefax: 'home fax',
+  workfax: 'work fax',
+  otherfax: 'other fax',
+};
+
 /** Apple writes built-in labels as `_$!<Mobile>!$_`. */
 function appleLabel(raw: string | null): string | null {
   if (raw === null) return null;
-  const match = /^_\$!<(.+)>!\$_$/.exec(raw);
-  return (match?.[1] ?? raw).toLowerCase();
+  const builtIn = /^_\$!<(.+)>!\$_$/.exec(raw)?.[1]?.toLowerCase();
+  if (builtIn === undefined) return raw.toLowerCase();
+  return FAX_LABELS[builtIn] ?? builtIn;
 }
 
 function typesOf(prop: IcalProperty): string[] {
@@ -110,6 +148,10 @@ function labelFor(prop: IcalProperty, labels: Map<string, string>): string | nul
   const group = groupOf(prop);
   if (group && labels.has(group)) return labels.get(group)!;
   const types = typesOf(prop).filter((t) => !NOISE_TYPES.has(t));
+  if (types.includes('fax')) {
+    const place = types.find((t) => t === 'home' || t === 'work' || t === 'other');
+    return place ? `${place} fax` : 'fax';
+  }
   if (types.includes('cell')) return 'mobile';
   return types.find((t) => t !== 'cell') ?? null;
 }
@@ -179,7 +221,7 @@ function formatName(given: (string | null)[]): string | null {
 export function parseVCard(data: string, id: string): ParsedCard | null {
   let card: IcalComponent;
   try {
-    const parsed: unknown = ICAL.parse(data);
+    const parsed: unknown = ICAL.parse(unescapeSemicolons(data));
     const jcal = Array.isArray(parsed) && Array.isArray(parsed[0]) ? parsed[0] : parsed;
     card = new ICAL.Component(jcal as unknown[]);
   } catch {
@@ -192,7 +234,7 @@ export function parseVCard(data: string, id: string): ParsedCard | null {
   const kind4 = clean(card.getFirstPropertyValue('kind'))?.toLowerCase();
 
   const [family, given, middle, prefix, suffix] = parts(card.getFirstProperty('n'));
-  const [orgName, department] = parts(card.getFirstProperty('org'));
+  const [orgName, department, ...units] = parts(card.getFirstProperty('org'));
   const organization = orgName ?? null;
   const fn = clean(card.getFirstPropertyValue('fn'));
   const structuredName = {
@@ -241,6 +283,7 @@ export function parseVCard(data: string, id: string): ParsedCard | null {
       nickname: clean(card.getFirstPropertyValue('nickname')),
       organization,
       department: department ?? null,
+      subDepartments: units.filter((u) => u !== null),
       jobTitle: clean(card.getFirstPropertyValue('title')),
       emails: labelled(card, 'email', labels),
       phones: labelled(card, 'tel', labels),
