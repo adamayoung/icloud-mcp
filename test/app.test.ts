@@ -1,5 +1,5 @@
 import request from 'supertest';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { loadConfig } from '../src/config.js';
 import { createApp } from '../src/http/app.js';
@@ -50,12 +50,28 @@ const probeTools: ToolModule = {
   },
 };
 
-function setup(env: NodeJS.ProcessEnv = {}) {
+/** A tool that waits for `answer()` before iCloud "rejects" the password. */
+function slowTools() {
+  const waiting: (() => void)[] = [];
+  const module: ToolModule = {
+    name: 'slow',
+    register(server, context) {
+      server.registerTool('slow', { description: 'Wait, then be rejected' }, async () => {
+        await new Promise<void>((resolve) => waiting.push(resolve));
+        context.reportAuthFailure();
+        return { content: [{ type: 'text', text: 'rejected' }], isError: true };
+      });
+    },
+  };
+  return { module, waiting, answer: () => waiting.splice(0).forEach((resolve) => resolve()) };
+}
+
+function setup(env: NodeJS.ProcessEnv = {}, toolModules: ToolModule[] = [probeTools]) {
   const lines: string[] = [];
   const logger = createLogger({ level: 'debug', sink: (line) => lines.push(line) });
   const app = createApp(loadConfig({ AUTH_FAILURE_LIMIT: '3', ...env }), {
     logger,
-    toolModules: [probeTools],
+    toolModules,
   });
   return { app, lines };
 }
@@ -211,6 +227,54 @@ describe('HTTP app', () => {
       .set('Authorization', AUTH)
       .send(initialize);
     expect(blocked.status).toBe(429);
+  });
+
+  describe('with requests in flight', () => {
+    const callSlow = (app: ReturnType<typeof setup>['app'], password: string) =>
+      request(app)
+        .post('/mcp')
+        .set(MCP_HEADERS)
+        .set('Authorization', basic(APPLE_ID, password))
+        .send(rpc('tools/call', { name: 'slow', arguments: {} }));
+
+    it('admits no more different passwords than the limit allows', async () => {
+      const slow = slowTools();
+      const { app } = setup({}, [slow.module]);
+      const calls = Array.from({ length: 8 }, (_, i) => callSlow(app, `guess-${i}`).then((r) => r));
+      await vi.waitFor(() => expect(slow.waiting).toHaveLength(3));
+      // The other five are refused without waiting for iCloud.
+      const refused = await Promise.race(calls);
+      expect(refused.status).toBe(429);
+      expect(refused.headers['retry-after']).toBe('1');
+      slow.answer();
+      const statuses = (await Promise.all(calls)).map((res) => res.status);
+      expect(statuses.filter((status) => status === 200)).toHaveLength(3);
+      expect(statuses.filter((status) => status === 429)).toHaveLength(5);
+      expect((await callSlow(app, 'guess-9')).status).toBe(429);
+    });
+
+    it("doesn't hold back parallel requests with the same credentials", async () => {
+      const slow = slowTools();
+      const { app } = setup({}, [slow.module]);
+      const calls = Array.from({ length: 8 }, () => callSlow(app, PASSWORD).then((r) => r));
+      await vi.waitFor(() => expect(slow.waiting).toHaveLength(8));
+      slow.answer();
+      expect((await Promise.all(calls)).map((res) => res.status)).toEqual(Array(8).fill(200));
+    });
+
+    it('keeps counting a tool call after its client hangs up', async () => {
+      const slow = slowTools();
+      const { app, lines } = setup({ AUTH_FAILURE_LIMIT: '1' }, [slow.module]);
+      const abandoned = callSlow(app, 'guess-1');
+      abandoned.catch(() => undefined); // sends it; the abort is expected
+      await vi.waitFor(() => expect(slow.waiting).toHaveLength(1));
+      abandoned.abort();
+      // Give the server time to see the connection close.
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect((await callSlow(app, 'guess-2')).status).toBe(429);
+      slow.answer();
+      await vi.waitFor(() => expect(lines.join('\n')).toContain('upstream auth failure reported'));
+    });
   });
 
   it('honours X-Forwarded-For only from a loopback proxy', async () => {

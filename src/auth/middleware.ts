@@ -72,6 +72,12 @@ export function mcpAuth(options: McpAuthOptions): RequestHandler {
     sendJsonRpcError(res, 401, -32001, 'Authentication required');
   };
 
+  const tooMany = (res: Response, key: string, retryAfterMs: number) => {
+    logger.warn('auth rate limited', { ip: key });
+    res.setHeader('Retry-After', String(Math.ceil(retryAfterMs / 1000)));
+    sendJsonRpcError(res, 429, -32029, 'Too many failed authentication attempts');
+  };
+
   const allowed = (credentials: AppleCredentials) =>
     allowedAppleIds.length === 0 || allowedAppleIds.includes(credentials.appleId.toLowerCase());
 
@@ -109,9 +115,7 @@ export function mcpAuth(options: McpAuthOptions): RequestHandler {
 
     const retryAfterMs = limiter.retryAfterMs(key);
     if (retryAfterMs > 0) {
-      logger.warn('auth rate limited', { ip: key });
-      res.setHeader('Retry-After', String(Math.ceil(retryAfterMs / 1000)));
-      sendJsonRpcError(res, 429, -32029, 'Too many failed authentication attempts');
+      tooMany(res, key, retryAfterMs);
       return;
     }
 
@@ -132,6 +136,15 @@ export function mcpAuth(options: McpAuthOptions): RequestHandler {
       sendJsonRpcError(res, 403, -32003, 'This Apple ID is not allowed on this server');
       return;
     }
+
+    // Only iCloud can say whether the password is right, so it counts as a possible failure until
+    // the response is done.
+    const attempt = limiter.begin(key, credentials);
+    if (!attempt.allowed) {
+      tooMany(res, key, attempt.retryAfterMs);
+      return;
+    }
+    res.once('close', attempt.release);
 
     const locals: AuthLocals = {
       credentials,

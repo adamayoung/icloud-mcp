@@ -1,7 +1,10 @@
 import { createHash } from 'node:crypto';
 
-/** Reads are tools annotated `readOnlyHint: true`; every other tool call counts as a write. */
-export type CallKind = 'read' | 'write';
+/**
+ * Reads are tools annotated `readOnlyHint: true`; every other tool call counts as a write.
+ * `login` is an attempt on the OAuth sign-in page.
+ */
+export type CallKind = 'read' | 'write' | 'login';
 
 export interface CallWindow {
   /** Calls allowed inside one window. */
@@ -13,6 +16,8 @@ export interface CallWindow {
 export interface ToolCallLimiterOptions {
   read: readonly CallWindow[];
   write: readonly CallWindow[];
+  /** Sign-in page attempts. Unlimited when left out. */
+  login?: readonly CallWindow[];
   /** Clock, injectable for tests. */
   now?: () => number;
   /** Counters kept before stale ones are swept. */
@@ -33,7 +38,8 @@ interface Counter {
 }
 
 /**
- * Per-account tool call limits: a safety net against an agent stuck in a loop, not a quota.
+ * Per-account tool call limits: a safety net against an agent stuck in a loop, not a quota. Also
+ * caps sign-in attempts per account, whichever IPs they come from.
  *
  * Fixed windows per account, kind and window length (e.g. 30 writes a minute and 300 an hour).
  * A refused call isn't counted. Accounts are keyed by a hash of the lower-cased Apple ID, so the
@@ -46,7 +52,7 @@ export class ToolCallLimiter {
   readonly #counters = new Map<string, Counter>();
 
   constructor(options: ToolCallLimiterOptions) {
-    this.#windows = { read: options.read, write: options.write };
+    this.#windows = { read: options.read, write: options.write, login: options.login ?? [] };
     this.#now = options.now ?? Date.now;
     this.#maxEntries = options.maxEntries ?? 10_000;
   }

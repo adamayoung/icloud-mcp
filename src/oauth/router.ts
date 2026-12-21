@@ -5,13 +5,14 @@ import {
 } from '@modelcontextprotocol/sdk/server/auth/router.js';
 import express, { type Request, type RequestHandler, type Response, Router } from 'express';
 import { z } from 'zod';
+import type { ToolCallLimiter } from '../auth/callLimiter.js';
 import { AppleCredentials } from '../auth/credentials.js';
 import { clientKey } from '../auth/middleware.js';
 import type { FailedAuthLimiter } from '../auth/rateLimiter.js';
 import type { OAuthConfig } from '../config.js';
 import type { Logger } from '../util/logger.js';
 import { sendLoginPage, sendMessagePage } from './loginPage.js';
-import { ICloudOAuthProvider } from './provider.js';
+import { ICloudOAuthProvider, MAX_SEALED_REQUEST_LENGTH } from './provider.js';
 import { TokenSealer } from './sealer.js';
 import type { CredentialVerifier } from './verify.js';
 
@@ -27,13 +28,15 @@ export interface OAuthServerOptions {
   config: OAuthConfig;
   allowedAppleIds: readonly string[];
   limiter: FailedAuthLimiter;
+  /** Caps sign-in attempts per Apple ID. */
+  callLimiter: ToolCallLimiter;
   verifier: CredentialVerifier;
   logger: Logger;
   now?: () => number;
 }
 
 const LoginForm = z.object({
-  request: z.string().min(1).max(4096),
+  request: z.string().min(1).max(MAX_SEALED_REQUEST_LENGTH),
   apple_id: z.string().max(320).default(''),
   app_password: z.string().max(128).default(''),
 });
@@ -45,7 +48,7 @@ const LoginForm = z.object({
  * carry them. The MCP SDK's router supplies the standard endpoints and metadata.
  */
 export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
-  const { config, allowedAppleIds, limiter, verifier, logger } = options;
+  const { config, allowedAppleIds, limiter, callLimiter, verifier, logger } = options;
   const issuer = new URL(config.publicUrl.origin);
   const resource = new URL('/mcp', issuer);
 
@@ -81,8 +84,16 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
   router.use('/token', basicClientAuth);
   router.post(
     '/login',
-    express.urlencoded({ extended: false, limit: '16kb' }),
-    loginHandler({ provider, allowedAppleIds, limiter, verifier, logger, issuer: issuer.href }),
+    express.urlencoded({ extended: false, limit: '64kb' }),
+    loginHandler({
+      provider,
+      allowedAppleIds,
+      limiter,
+      callLimiter,
+      verifier,
+      logger,
+      issuer: issuer.href,
+    }),
   );
   router.use(
     mcpAuthRouter({
@@ -165,6 +176,7 @@ interface LoginDeps {
   provider: ICloudOAuthProvider;
   allowedAppleIds: readonly string[];
   limiter: FailedAuthLimiter;
+  callLimiter: ToolCallLimiter;
   verifier: CredentialVerifier;
   logger: Logger;
   issuer: string;
@@ -172,15 +184,18 @@ interface LoginDeps {
 
 /** POST /login: the sign-in form. Checks the Apple ID with iCloud, then redirects with a code. */
 function loginHandler(deps: LoginDeps): RequestHandler {
-  const { provider, allowedAppleIds, limiter, verifier, logger, issuer } = deps;
+  const { provider, allowedAppleIds, limiter, callLimiter, verifier, logger, issuer } = deps;
 
   return async (req: Request, res: Response) => {
     const key = clientKey(req);
-    const retryAfterMs = limiter.retryAfterMs(key);
-    if (retryAfterMs > 0) {
-      logger.warn('oauth login rate limited', { ip: key });
+    const tooMany = (retryAfterMs: number, scope: 'ip' | 'account') => {
+      logger.warn('oauth login rate limited', { ip: key, scope });
       res.setHeader('Retry-After', String(Math.ceil(retryAfterMs / 1000)));
       sendMessagePage(res, 429, 'Too many attempts', 'Wait a few minutes, then try again.');
+    };
+    const retryAfterMs = limiter.retryAfterMs(key);
+    if (retryAfterMs > 0) {
+      tooMany(retryAfterMs, 'ip');
       return;
     }
 
@@ -219,16 +234,29 @@ function loginHandler(deps: LoginDeps): RequestHandler {
     }
 
     const credentials = new AppleCredentials(appleId, password);
+    // Counts as a possible failure until iCloud answers.
+    const attempt = limiter.begin(key, credentials);
+    if (!attempt.allowed) {
+      tooMany(attempt.retryAfterMs, 'ip');
+      return;
+    }
     let verdict: 'ok' | 'rejected';
     try {
+      const refusal = callLimiter.take(appleId, 'login');
+      if (refusal !== undefined) {
+        tooMany(refusal.retryAfterMs, 'account');
+        return;
+      }
       verdict = await verifier(credentials);
+      if (verdict === 'rejected') limiter.recordFailure(key);
     } catch (error) {
       logger.error('oauth login could not reach iCloud', { error });
       retry(502, "Couldn't reach iCloud to check your password. Try again in a moment.");
       return;
+    } finally {
+      attempt.release();
     }
     if (verdict === 'rejected') {
-      limiter.recordFailure(key);
       logger.warn('oauth login rejected', { ip: key, reason: 'icloud_rejected' });
       retry(401, "iCloud didn't accept that Apple ID and app-specific password.");
       return;
