@@ -647,7 +647,7 @@ export function attachmentsOf(component: IcalComponent): AttachmentData[] {
 }
 
 /** Parse an email-ish `mailto:` value. */
-function personFrom(value: unknown, name: unknown): Person {
+export function personFrom(value: unknown, name: unknown): Person {
   const raw = typeof value === 'string' ? value : null;
   const email = raw ? raw.replace(/^mailto:/i, '') : null;
   return { name: typeof name === 'string' && name !== '' ? name : null, email: email || null };

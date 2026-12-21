@@ -283,7 +283,8 @@ returns a preview and changes nothing, the second (with the `confirmToken`) writ
   answered with `calendar_respond_to_invitation`, never edited or deleted.
 - **Nobody is invited.** New events have no attendees, so creating one emails nobody. If you
   organized an event that has attendees, iCloud emails them when you update or delete it; the
-  preview lists them under `notifies`. If you organized it under an address that isn't on your
+  preview lists them under `notifies`, including guests invited to a single occurrence when you
+  change the whole series. If you organized it under an address that isn't on your
   iCloud account, pass that address in `myEmails` to update or delete it.
 - **Zones that aren't IANA names.** An event whose time zone is only named by its own
   `VTIMEZONE` (such as Outlook's `Tokyo Standard Time`) can be retimed only by giving both
@@ -291,7 +292,8 @@ returns a preview and changes nothing, the second (with the `confirmToken`) writ
 - **Conditional writes.** Updates, deletes and replies are a `PUT` or `DELETE` with `If-Match` on
   the ETag the preview read (shown as `version`), and new events use `If-None-Match: *`. If the
   event changed in between, you get a fresh preview (or an error, if iCloud catches it at write
-  time) and nothing is written.
+  time) and nothing is written. If iCloud never confirms a write (a timeout), the error says it may
+  or may not have been saved, so check before trying again.
 - **Times.** Times without an offset are read in `timeZone`, which defaults to the event's own zone,
   then the calendar's, then UTC. Timed events are written with `TZID` and a `VTIMEZONE` built from
   the server's time zone data (a yearly `RRULE` where the zone has one, as Apple writes them), so
