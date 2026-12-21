@@ -31,6 +31,18 @@ export class CalDavError extends Error {
   }
 }
 
+/**
+ * A PUT or DELETE was sent but iCloud never said whether it worked (a timeout, a dropped
+ * connection or a 5xx). It may have been applied, so it must not read as a plain failure.
+ */
+export class UnconfirmedWriteError extends CalDavError {
+  override name = 'UnconfirmedWriteError';
+}
+
+const unconfirmed = (what: string) =>
+  `${what}; the change may or may not have been saved. Check the event with ` +
+  'calendar_get_event before trying again.';
+
 /** A calendar collection under the user's calendar home. */
 export interface CalendarCollection {
   /** Absolute URL of the collection (ends with `/`). */
@@ -493,11 +505,13 @@ export class CalDavClient {
     options: RequestOptions,
   ): Promise<{ url: string; body: string; etag: string | null }> {
     const { url: final, response } = await this.#exchange(method, url, options);
-    return {
-      url: final,
-      body: await response.text(),
-      etag: response.headers.get('etag'),
-    };
+    const etag = response.headers.get('etag');
+    if (options.write) {
+      // The status already says it was saved: a body that stalls or breaks must not undo that.
+      await response.body?.cancel().catch(() => undefined);
+      return { url: final, body: '', etag };
+    }
+    return { url: final, body: await response.text(), etag };
   }
 
   /**
@@ -569,7 +583,8 @@ export class CalDavClient {
       } catch (error) {
         const reason =
           error instanceof Error && error.name === 'TimeoutError' ? 'timed out' : 'failed';
-        throw new CalDavError(`Request to iCloud Calendar ${reason}`);
+        const what = `Request to iCloud Calendar ${reason}`;
+        throw options.write ? new UnconfirmedWriteError(unconfirmed(what)) : new CalDavError(what);
       }
 
       if (response.status >= 300 && response.status < 400) {
@@ -599,7 +614,10 @@ export class CalDavClient {
       }
       if (!options.ok.includes(response.status)) {
         await response.body?.cancel();
-        throw new CalDavError(`iCloud Calendar returned HTTP ${response.status}`, response.status);
+        const what = `iCloud Calendar returned HTTP ${response.status}`;
+        throw options.write && response.status >= 500
+          ? new UnconfirmedWriteError(unconfirmed(what), response.status)
+          : new CalDavError(what, response.status);
       }
       return { url: target, response };
     }
