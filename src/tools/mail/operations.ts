@@ -6,12 +6,18 @@ import type {
   SearchObject,
 } from 'imapflow';
 import { assertWithinLimit, MAX_ATTACHMENT_BYTES } from '../attachment/content.js';
-import { analyseStructure, type AttachmentInfo } from './mime.js';
+import { analyseStructure, type AttachmentInfo, type BodySection, type TextPart } from './mime.js';
 import { withReadOnlyMailbox, type ImapSession } from './session.js';
-import { htmlToPlainText, tidy, truncate } from './text.js';
+import { htmlToPlainText, stripHiddenMarkup, tidy, truncate } from './text.js';
 
-/** Largest text part we will pull down for one message body. */
+/** Largest plain-text part we download, and the most HTML we convert, for one message body. */
 const MAX_BODY_PART_BYTES = 2 * 1024 * 1024;
+
+/**
+ * Most we download for one message body, all its parts together. HTML may use all of it: the bulk
+ * of a huge HTML mail is styles and embedded images, which are dropped before converting it.
+ */
+const MAX_BODY_BYTES = 10 * 1024 * 1024;
 
 export interface Folder {
   path: string;
@@ -76,9 +82,10 @@ export interface FullMessage extends MessageSummary {
   bcc: Address[];
   replyTo: Address[];
   inReplyTo: string | null;
-  /** Which part the body text came from. */
+  /** What the body text was made from: `text/html` if any of it was converted from HTML. */
   bodyFormat: 'text/plain' | 'text/html' | 'none';
   body: string;
+  /** Some of the text is missing: cut at `maxBodyChars`, or the message is too big to read whole. */
   bodyTruncated: boolean;
   attachments: AttachmentInfo[];
 }
@@ -88,25 +95,58 @@ export class NotFoundError extends Error {
   override readonly name = 'NotFoundError';
 }
 
+/**
+ * iCloud refused a SEARCH (NO or BAD), so we don't know what matches. imapflow resolves these to
+ * `false`, which must never be read as "no messages".
+ */
+export class SearchRefusedError extends Error {
+  override readonly name = 'SearchRefusedError';
+  readonly code = 'SEARCH_REFUSED';
+  constructor() {
+    super('iCloud refused the mail search');
+  }
+}
+
+/** iCloud didn't answer a STATUS for a folder that, as far as we know, exists. */
+export class StatusFailedError extends Error {
+  override readonly name = 'StatusFailedError';
+  readonly code = 'STATUS_FAILED';
+  constructor() {
+    super('iCloud did not return the folder status');
+  }
+}
+
+/** UIDs matching `query` in the open mailbox. Throws when iCloud refuses the search. */
+export async function searchUids(session: ImapSession, query: SearchObject): Promise<number[]> {
+  const found = await session.search(query, { uid: true });
+  if (!Array.isArray(found)) throw new SearchRefusedError();
+  return found;
+}
+
 export async function listFolders(session: ImapSession): Promise<Folder[]> {
   const entries: ListResponse[] = await session.list({
     statusQuery: { messages: true, unseen: true },
   });
   return entries
     .map((entry) => {
-      const flags = [...entry.flags].map((f) => f.toLowerCase());
       return {
         path: entry.path,
         name: entry.name,
         delimiter: entry.delimiter,
         specialUse: entry.specialUse ?? null,
         subscribed: entry.subscribed,
-        selectable: !flags.includes('\\noselect') && !flags.includes('\\nonexistent'),
+        selectable: isSelectable(entry),
         messages: entry.status?.messages ?? null,
         unseen: entry.status?.unseen ?? null,
       };
     })
     .sort((a, b) => a.path.localeCompare(b.path));
+}
+
+/** Whether a listed folder can hold messages, rather than only other folders. */
+function isSelectable(entry: ListResponse): boolean {
+  const flags = [...entry.flags].map((f) => f.toLowerCase());
+  return !flags.includes('\\noselect') && !flags.includes('\\nonexistent');
 }
 
 /** Build an IMAP SEARCH from the tool's criteria. Dates are compared by day, as IMAP does. */
@@ -139,8 +179,8 @@ export async function searchMessages(
   criteria: SearchCriteria,
 ): Promise<SearchPage> {
   return withReadOnlyMailbox(session, criteria.folder, async () => {
-    const found = await session.search(toSearchQuery(criteria), { uid: true });
-    const uids = (found || []).slice().sort((a, b) => b - a);
+    const found = await searchUids(session, toSearchQuery(criteria));
+    const uids = found.slice().sort((a, b) => b - a);
     const page = uids.slice(criteria.offset, criteria.offset + criteria.limit);
 
     let messages: MessageSummary[] = [];
@@ -172,17 +212,12 @@ export async function readMessage(
     if (message === false) throw new NotFoundError(`No message with UID ${uid} in "${folder}"`);
 
     const layout = analyseStructure(message.bodyStructure);
-    let bodyFormat: FullMessage['bodyFormat'] = 'none';
-    let body = '';
-    if (layout.body.plain !== undefined) {
-      bodyFormat = 'text/plain';
-      body = tidy(await downloadText(session, uid, layout.body.plain));
-    }
-    if (body === '' && layout.body.html !== undefined) {
-      bodyFormat = 'text/html';
-      body = htmlToPlainText(await downloadText(session, uid, layout.body.html));
-    }
-
+    const { bodyFormat, body, incomplete } = await readBody(
+      session,
+      uid,
+      layout.body,
+      maxBodyChars,
+    );
     const cut = truncate(body, maxBodyChars);
     const envelope: MessageEnvelopeObject = message.envelope ?? {};
     return {
@@ -194,10 +229,75 @@ export async function readMessage(
       inReplyTo: envelope.inReplyTo ?? null,
       bodyFormat,
       body: cut.text,
-      bodyTruncated: cut.truncated,
+      bodyTruncated: cut.truncated || incomplete,
       attachments: layout.attachments,
     };
   });
+}
+
+/**
+ * The body as text: each section's plain rendering, or its HTML converted to text when there is no
+ * plain one or it's blank. `incomplete` says text was left out because of the size limits. Stops
+ * once there is more than `maxChars`, since the caller cuts it there.
+ */
+async function readBody(
+  session: ImapSession,
+  uid: number,
+  sections: BodySection[],
+  maxChars: number,
+): Promise<{ bodyFormat: FullMessage['bodyFormat']; body: string; incomplete: boolean }> {
+  let budget = MAX_BODY_BYTES;
+  // Converting HTML is slow enough to hold up other requests, so all parts share one allowance.
+  let markup = MAX_BODY_PART_BYTES;
+  let incomplete = false;
+
+  const read = async (parts: TextPart[]): Promise<string> => {
+    const texts: string[] = [];
+    let length = 0;
+    for (const part of parts) {
+      if (length > maxChars) break;
+      if (budget <= 0) {
+        incomplete = true;
+        break;
+      }
+      const html = part.type === 'text/html';
+      const limit = html ? budget : Math.min(budget, MAX_BODY_PART_BYTES);
+      const raw = await downloadText(session, uid, part, limit);
+      budget -= raw.bytes;
+      if (raw.cut) incomplete = true;
+      let source = raw.text;
+      if (html) {
+        if (source.length > markup) {
+          const kept = truncate(stripHiddenMarkup(source), markup);
+          source = kept.text;
+          if (kept.truncated) incomplete = true;
+        }
+        markup -= source.length;
+      }
+      const text = html ? htmlToPlainText(source) : tidy(source);
+      if (text === '') continue;
+      texts.push(text);
+      length += text.length;
+    }
+    return texts.join('\n\n');
+  };
+
+  const texts: string[] = [];
+  let length = 0;
+  let usedHtml = false;
+  for (const section of sections) {
+    if (length > maxChars) break;
+    let text = await read(section.plain);
+    if (text === '' && section.html.length > 0) {
+      usedHtml = true;
+      text = await read(section.html);
+    }
+    if (text === '') continue;
+    texts.push(text);
+    length += text.length;
+  }
+  const bodyFormat = sections.length === 0 ? 'none' : usedHtml ? 'text/html' : 'text/plain';
+  return { bodyFormat, body: texts.join('\n\n'), incomplete };
 }
 
 /** A folder's UID counters, read with STATUS (the folder isn't selected). */
@@ -224,7 +324,11 @@ export async function mailboxState(session: ImapSession, path: string): Promise<
     throw error;
   }
   if (status === false || status.uidNext === undefined || status.uidValidity === undefined) {
-    throw missing();
+    // imapflow also gives false when STATUS failed for a folder that exists. That is iCloud's
+    // answer for a container that can't hold messages, but otherwise a failure, not a wrong path.
+    const folder = (await session.list()).find((f) => f.path === path);
+    if (folder !== undefined && !isSelectable(folder)) throw missing();
+    throw new StatusFailedError();
   }
   return {
     path,
@@ -258,9 +362,9 @@ export async function messagesInUidRange(
 ): Promise<{ total: number; messages: NewMessage[] }> {
   if (toUid <= fromUid) return { total: 0, messages: [] };
   return withReadOnlyMailbox(session, path, async () => {
-    const found = await session.search({ uid: `${fromUid}:${toUid - 1}` }, { uid: true });
+    const found = await searchUids(session, { uid: `${fromUid}:${toUid - 1}` });
     // `n:m` can match the highest UID even when it's outside the range, so filter again.
-    const uids = (found || []).filter((u) => u >= fromUid && u < toUid).sort((a, b) => b - a);
+    const uids = found.filter((u) => u >= fromUid && u < toUid).sort((a, b) => b - a);
     const page = uids.slice(0, limit);
     if (page.length === 0) return { total: uids.length, messages: [] };
     const fetched = await session.fetchAll(
@@ -302,6 +406,12 @@ export async function listAttachments(
   });
 }
 
+/**
+ * The most base64 grows data in mail: 4 characters for 3 bytes, plus a CRLF per line. Lines are
+ * usually 76 characters (a ratio of 1.368); this allows for senders that wrap at 60 (1.378).
+ */
+const MAX_BASE64_RATIO = 62 / 45;
+
 /** One attachment's bytes, decoded from its transfer encoding, with what the structure says about it. */
 export interface DownloadedAttachment {
   info: AttachmentInfo;
@@ -333,10 +443,11 @@ export async function downloadAttachment(
         `Message ${uid} has no attachment with part "${part}". Use mail_get_attachments to list them.`,
       );
     }
-    // The structure gives the encoded size; base64 is about 4/3 of the decoded size.
-    const encodedLimit = Math.ceil((maxBytes * 4) / 3) + 64 * 1024;
+    // The structure gives the encoded size. Only refuse on it when the attachment must be over
+    // the limit; the exact check is on the decoded bytes below.
+    const encodedLimit = Math.ceil(maxBytes * MAX_BASE64_RATIO);
     if (info.size !== null && info.size > encodedLimit) {
-      assertWithinLimit(Math.floor((info.size * 3) / 4), maxBytes);
+      assertWithinLimit(Math.floor(info.size / MAX_BASE64_RATIO), maxBytes);
     }
     const download = await session.download(String(uid), part, {
       uid: true,
@@ -362,18 +473,38 @@ export async function downloadAttachment(
   });
 }
 
-/** Download one text part, decoded from its transfer encoding and charset to a UTF-8 string. */
-async function downloadText(session: ImapSession, uid: number, part: string): Promise<string> {
-  const download = await session.download(String(uid), part, {
+/** Charsets imapflow decodes only once it has the whole part (its `getDecoder`). */
+const BUFFERED_CHARSET = /^jis|^iso-?2022-?jp|^euc-?jp/;
+
+/**
+ * Download up to `maxBytes` of one text part, decoded from its transfer encoding and charset.
+ * `cut` says the part was longer than that.
+ */
+async function downloadText(
+  session: ImapSession,
+  uid: number,
+  part: TextPart,
+  maxBytes: number,
+): Promise<{ text: string; bytes: number; cut: boolean }> {
+  // One byte over the limit, to tell a part that just fits from one that was cut.
+  const download = await session.download(String(uid), part.part, {
     uid: true,
-    maxBytes: MAX_BODY_PART_BYTES,
+    maxBytes: maxBytes + 1,
   });
-  if (download.content === undefined) return '';
+  if (download.content === undefined) return { text: '', bytes: 0, cut: false };
   const chunks: Buffer[] = [];
   for await (const chunk of download.content) {
     chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : (chunk as Buffer));
   }
-  return Buffer.concat(chunks).toString('utf8');
+  const data = Buffer.concat(chunks);
+  // For format=flowed and Japanese text imapflow limits what goes into the decoder, and the text
+  // that comes out can be shorter. Go by the size on the server there: it may say "cut" for a
+  // part that just fitted, but never the reverse.
+  const limitedBeforeDecoding =
+    download.meta.flowed === true || BUFFERED_CHARSET.test(part.charset ?? '');
+  const cut =
+    data.length > maxBytes || (limitedBeforeDecoding && part.size !== null && part.size > maxBytes);
+  return { text: data.subarray(0, maxBytes).toString('utf8'), bytes: data.length, cut };
 }
 
 export function toSummary(message: FetchMessageObject): MessageSummary {

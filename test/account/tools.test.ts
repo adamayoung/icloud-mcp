@@ -275,6 +275,40 @@ describe('account tools', () => {
       expect(next.cal?.home).toBe('h9');
     });
 
+    it('gives no new cursor when iCloud refuses the search, so the mail is not skipped', async () => {
+      const { session } = createFakeSession({ INBOX: { messages: [message(5)] } });
+      session.search.mockResolvedValueOnce(false as unknown as number[]);
+      const { client, lines, reportAuthFailure } = await connect({
+        imap: () => Promise.resolve(session),
+      });
+      const cursor = encodeCursor({ t: 1, mail: { INBOX: { v: '1', n: 5 } } });
+      const args = { cursor, calendar: false };
+
+      const refused = await client.callTool({ name: 'account_list_changes', arguments: args });
+      expect(refused.isError).toBe(true);
+      expect(JSON.stringify(refused.content)).toMatch(/refused the mail search/);
+      expect(JSON.stringify(refused.content)).not.toContain('cursor');
+      expect(lines.join('\n')).toContain('SEARCH_REFUSED');
+      expect(lines.join('\n')).not.toContain(PASSWORD);
+      expect(reportAuthFailure).not.toHaveBeenCalled();
+
+      const again = await client.callTool({ name: 'account_list_changes', arguments: args });
+      expect(JSON.stringify(again.content)).toContain('Message 5');
+    });
+
+    it('reports a failed STATUS as an iCloud problem and logs it', async () => {
+      const { session } = createFakeSession({ INBOX: { messages: [] } });
+      session.status.mockResolvedValueOnce(false as never);
+      const { client, lines } = await connect({ imap: () => Promise.resolve(session) });
+      const result = await client.callTool({
+        name: 'account_list_changes',
+        arguments: { calendar: false },
+      });
+      expect(result.isError).toBe(true);
+      expect(JSON.stringify(result.content)).toMatch(/Could not reach iCloud Mail/);
+      expect(lines.join('\n')).toContain('STATUS_FAILED');
+    });
+
     it('keeps the state of a section that was switched off', async () => {
       const { call, imap } = await connect({ routes: calendarRoutes({ home: 'h1' }) });
       const result = await call('account_list_changes', {
