@@ -185,9 +185,12 @@ The server can't check an app-specific password itself; only iCloud can. So:
 - **Failed-auth rate limit.** Malformed credentials, allowlist rejections, iCloud rejections
   (reported by tools via `context.reportAuthFailure()`) and failed OAuth sign-ins count against
   the client IP. Past `AUTH_FAILURE_LIMIT` in a window, the IP gets `429` with `Retry-After` until
-  the window ends. This also stops the server being used to brute-force Apple IDs. Bearer
+  the window ends. Credentials iCloud is still checking count as possible failures, so different
+  ones sent at the same time can't pass the limit; parallel requests with the same credentials
+  count once. This also stops the server being used to brute-force Apple IDs. Bearer
   requests skip it: a token can't be guessed, and all Claude.ai traffic shares Anthropic's IPs.
-  The OAuth endpoints also have the MCP SDK's per-IP request limits.
+  The OAuth endpoints also have the MCP SDK's per-IP request limits, and the sign-in page takes at
+  most 10 attempts a minute and 60 an hour per Apple ID. Apps already signed in aren't affected.
 - **Host check.** Set `ALLOWED_HOSTS` to the public hostname(s) to reject requests with any other
   `Host` header on `/mcp`. The App Service deploy sets this for you.
 - **Small bodies.** JSON bodies over 1 MB are refused, and only after auth succeeds.
@@ -305,9 +308,13 @@ returns a preview and changes nothing, the second (with the `confirmToken`) writ
   the server's time zone data (a yearly `RRULE` where the zone has one, as Apple writes them), so
   repeating events keep their local time across DST changes. A new event without `end` lasts an
   hour (all-day: one day); an update without `end` keeps the event's length.
-- **Series.** Moving a whole series moves its cancelled occurrences and the occurrences that were
-  only edited (not moved) with it. Changing one occurrence adds an override (`RECURRENCE-ID`)
-  copied from the series. Removing the repeat rule drops the series' exceptions too.
+- **Series.** Moving a whole series moves its weekdays, its end date (`UNTIL`), its cancelled and
+  extra dates, and the occurrences that were only edited (not moved) with it; a new length reaches
+  the occurrences that still had the old one. The preview lists the occurrences that keep their own
+  start or length. When the new days can't be told from the new start (a Monday and Wednesday
+  series moved to start on a Wednesday, or "first Monday of the month"), it asks for
+  `recurrenceRule` too. Changing one occurrence adds an override (`RECURRENCE-ID`) copied from the
+  series. Removing the repeat rule drops the series' exceptions too.
 - **Alerts** (`alarmMinutesBefore`) replace the event's existing alerts. Repeat rules are iCalendar
   `RRULE`s, daily or slower.
 
@@ -389,7 +396,7 @@ bodies with `BODY.PEEK`, so reading never marks anything as read, moves or chang
 | `mail_search_messages`    | Newest-first message list for one folder (default `INBOX`), filtered by `since`/`before` day, `from`, `to`, `subject`, `text`, unread, flagged. Paged with `limit` (max 100) and `offset`/`nextOffset`.                                                                                                                                                                                        |
 | `mail_search_all_folders` | Searches every folder at once with the same filters and merges matches newest first, each with its `folder`. Skips Trash/Junk unless asked; `folders`/`excludeFolders` narrow it. Searches several folders at once, likely ones first. Stops after `timeBudgetSeconds` (default 25) and returns partial results with `complete: false`. Paged with `limit` (max 50) and `offset`/`nextOffset`. |
 | `mail_list_unread`        | Unread messages in one folder (default `INBOX`), newest first, optionally received `since` a day, with the unread `total`. Paged like `mail_search_messages`.                                                                                                                                                                                                                                  |
-| `mail_read_message`       | Headers, body as plain text (HTML-only mail converted to text, truncated at `maxBodyChars`) and attachment metadata, by `folder` + `uid`.                                                                                                                                                                                                                                                      |
+| `mail_read_message`       | Headers, body as plain text (HTML-only mail converted to text, truncated at `maxBodyChars`; `bodyTruncated` says when text is missing) and attachment metadata, by `folder` + `uid`.                                                                                                                                                                                                           |
 | `mail_get_attachments`    | Attachment metadata only (filename, MIME type, size, part number). Read one with `mail_read_attachment`.                                                                                                                                                                                                                                                                                       |
 | `mail_read_attachment`    | One attachment (`folder`, `uid`, `part`) as content a model can see: see [Attachments](#attachments). Read-only (`BODY.PEEK` under `EXAMINE`).                                                                                                                                                                                                                                                 |
 

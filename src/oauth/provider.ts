@@ -28,6 +28,10 @@ import type { CredentialVerifier } from './verify.js';
 const CODE_TTL_SECONDS = 60;
 const REQUEST_TTL_SECONDS = 15 * 60;
 const MAX_REDIRECT_URIS = 5;
+/** Longest OAuth `state` accepted, in bytes. Longer is refused: it must come back unchanged. */
+const MAX_STATE_BYTES = 4096;
+/** Room for a sealed request with the longest state, even if JSON has to escape all of it. */
+export const MAX_SEALED_REQUEST_LENGTH = 40_000;
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 
 // Payloads inside sealed tokens. Short keys keep the tokens small.
@@ -160,11 +164,14 @@ export class ICloudOAuthProvider implements OAuthServerProvider {
     if (params.codeChallenge.length < 43 || params.codeChallenge.length > 128) {
       throw new InvalidRequestError('code_challenge must be an S256 challenge');
     }
+    if (params.state !== undefined && Buffer.byteLength(params.state) > MAX_STATE_BYTES) {
+      throw new InvalidRequestError(`state must be at most ${MAX_STATE_BYTES} bytes`);
+    }
     const request: AuthorizationRequest = {
       cid: fingerprint(client.client_id),
       r: params.redirectUri,
       cc: params.codeChallenge,
-      st: params.state?.slice(0, 1024),
+      st: params.state,
       n: client.client_name,
       exp: this.#seconds() + REQUEST_TTL_SECONDS,
     };

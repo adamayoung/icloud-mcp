@@ -127,7 +127,7 @@ export function createFakeSession(
       const found = box().messages.find((m) => m.uid === Number(uid));
       return Promise.resolve(found ?? false);
     }),
-    download: vi.fn((uid: string, part?: string) => {
+    download: vi.fn((uid: string, part?: string, options?: { maxBytes?: number }) => {
       const key = `${uid}:${part ?? ''}`;
       const text = box().parts?.[key];
       return Promise.resolve(
@@ -135,7 +135,8 @@ export function createFakeSession(
           ? {}
           : {
               meta: { charset: box().charsets?.[key] },
-              content: Readable.from([Buffer.from(text)]),
+              // imapflow cuts the decoded content at maxBytes without saying so.
+              content: Readable.from([Buffer.from(text).subarray(0, options?.maxBytes)]),
             },
       );
     }),

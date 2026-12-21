@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import request from 'supertest';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { loadConfig } from '../../src/config.js';
 import { createApp } from '../../src/http/app.js';
 import type { CredentialVerifier } from '../../src/oauth/verify.js';
@@ -38,12 +38,15 @@ function setup(env: NodeJS.ProcessEnv = {}) {
   const verifier = {
     calls: 0,
     answer: 'ok' as 'ok' | 'rejected' | 'unreachable',
+    /** When set, answers wait for this. */
+    gate: undefined as Promise<void> | undefined,
   };
-  const verify: CredentialVerifier = (credentials) => {
+  const verify: CredentialVerifier = async (credentials) => {
     verifier.calls += 1;
-    if (verifier.answer === 'unreachable') return Promise.reject(new Error('ETIMEDOUT'));
+    await verifier.gate;
+    if (verifier.answer === 'unreachable') throw new Error('ETIMEDOUT');
     const ok = credentials.appleId === APPLE_ID && credentials.appPassword === PASSWORD;
-    return Promise.resolve(ok && verifier.answer === 'ok' ? 'ok' : 'rejected');
+    return ok && verifier.answer === 'ok' ? 'ok' : 'rejected';
   };
   const app = createApp(
     loadConfig({ PUBLIC_URL: BASE, OAUTH_TOKEN_KEY: KEY, AUTH_FAILURE_LIMIT: '3', ...env }),
@@ -281,6 +284,98 @@ describe('OAuth sign-in', () => {
     const blocked = await signIn(app);
     expect(blocked.login.status).toBe(429);
     expect(Number(blocked.login.headers['retry-after'])).toBeGreaterThan(0);
+  });
+
+  it('checks no more passwords at once than the failure limit allows', async () => {
+    const { app, verifier } = setup();
+    const client = (await register(app)).body.client_id as string;
+    const page = await request(app)
+      .get('/authorize')
+      .query(authorizeQuery(client, pkce().challenge));
+    const form = { request: hiddenRequest(page.text), apple_id: APPLE_ID };
+    let open = () => {};
+    verifier.gate = new Promise((resolve) => (open = resolve));
+    const attempts = Array.from({ length: 8 }, (_, i) =>
+      request(app)
+        .post('/login')
+        .type('form')
+        .send({ ...form, app_password: `guess-${i}` })
+        .then((res) => res.status),
+    );
+    expect(await Promise.race(attempts)).toBe(429);
+    await vi.waitFor(() => expect(verifier.calls).toBe(3));
+    open();
+    const statuses = await Promise.all(attempts);
+    expect(statuses.filter((status) => status === 401)).toHaveLength(3);
+    expect(statuses.filter((status) => status === 429)).toHaveLength(5);
+    expect(verifier.calls).toBe(3);
+  });
+
+  it('caps sign-in attempts per Apple ID across IPs', async () => {
+    const { app, verifier } = setup();
+    const client = (await register(app)).body.client_id as string;
+    const page = await request(app)
+      .get('/authorize')
+      .query(authorizeQuery(client, pkce().challenge));
+    const attempt = (ip: number, appleId = APPLE_ID) =>
+      request(app)
+        .post('/login')
+        .set('X-Forwarded-For', `203.0.113.${ip}`)
+        .type('form')
+        .send({ request: hiddenRequest(page.text), apple_id: appleId, app_password: 'wrong' });
+    for (let i = 0; i < 10; i += 1) expect((await attempt(i)).status).toBe(401);
+    const blocked = await attempt(10, APPLE_ID.toUpperCase());
+    expect(blocked.status).toBe(429);
+    expect(Number(blocked.headers['retry-after'])).toBeGreaterThan(0);
+    expect(verifier.calls).toBe(10);
+    expect((await attempt(11, 'other@icloud.com')).status).toBe(401);
+  });
+
+  it('returns a long state unchanged', async () => {
+    const { app } = setup();
+    const client = (await register(app)).body.client_id as string;
+    // Quotes and backslashes are the worst case: JSON and the URL both escape them.
+    for (const state of ['s'.repeat(4096), '"\\'.repeat(1000)]) {
+      const page = await request(app)
+        .get('/authorize')
+        .query(authorizeQuery(client, pkce().challenge, { state }));
+      expect(page.status).toBe(200);
+      const login = await request(app)
+        .post('/login')
+        .type('form')
+        .send({ request: hiddenRequest(page.text), apple_id: APPLE_ID, app_password: PASSWORD });
+      expect(login.status).toBe(303);
+      expect(new URL(login.headers.location as string).searchParams.get('state')).toBe(state);
+    }
+  });
+
+  it('refuses a state too long to return, instead of cutting it', async () => {
+    const { app } = setup();
+    const client = (await register(app)).body.client_id as string;
+    const res = await request(app)
+      .get('/authorize')
+      .query(authorizeQuery(client, pkce().challenge, { state: 's'.repeat(4097) }));
+    expect(res.status).toBe(302);
+    const location = new URL(res.headers.location as string);
+    expect(location.searchParams.get('error')).toBe('invalid_request');
+    expect(location.searchParams.get('state')).toHaveLength(4097);
+  });
+
+  it('lets the sign-in form redirect to every kind of loopback address', async () => {
+    const { app } = setup();
+    for (const [redirect, source] of [
+      ['http://127.0.0.1:3118/callback', 'http://127.0.0.1:3118'],
+      ['http://localhost:3118/callback', 'http://localhost:3118'],
+      // CSP has no way to name an IPv6 address.
+      ['http://[::1]:3118/callback', 'http:'],
+    ] as const) {
+      const client = (await register(app, [redirect])).body.client_id as string;
+      const page = await request(app)
+        .get('/authorize')
+        .query(authorizeQuery(client, pkce().challenge, { redirect_uri: redirect }));
+      expect(page.status).toBe(200);
+      expect(page.headers['content-security-policy']).toContain(`form-action 'self' ${source};`);
+    }
   });
 
   it('enforces ALLOWED_APPLE_IDS before asking iCloud', async () => {

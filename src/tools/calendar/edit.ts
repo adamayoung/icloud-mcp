@@ -9,7 +9,13 @@ import {
   type Alarm,
   type EventDetail,
 } from './events.js';
-import { isValidTimeZone, parseInstant, wallClockAt, zonedWallClockToEpoch } from './time.js';
+import {
+  isValidTimeZone,
+  parseInstant,
+  wallClockAt,
+  zonedWallClockToEpoch,
+  type WallClock,
+} from './time.js';
 import { vtimezoneLines } from './vtimezone.js';
 
 /**
@@ -225,11 +231,21 @@ function dateTime(epoch: number, zone: string): IcalTime {
 const dateValue = (d: DateParts) =>
   ICAL.Time.fromData({ year: d.year, month: d.month, day: d.day, isDate: true });
 
-/** Replace a date or date-time property, with TZID when the time is in a named zone. */
+const isUtc = (time: IcalTime) => time.zone?.tzid === 'UTC' || time.zone?.tzid === 'Z';
+
+/**
+ * Replace a date or date-time property, with TZID when the time is in a named zone. A UTC time
+ * never gets one: `TZID=...:...Z` is invalid.
+ */
 function setTime(component: IcalComponent, name: string, time: IcalTime, tzid: string | null) {
   component.removeAllProperties(name);
+  addTime(component, name, time, tzid);
+}
+
+/** Add one more date or date-time property, as `setTime` writes it. */
+function addTime(component: IcalComponent, name: string, time: IcalTime, tzid: string | null) {
   const property = new ICAL.Property(name, component);
-  if (tzid !== null && !time.isDate) property.setParameter('tzid', tzid);
+  if (tzid !== null && !time.isDate && !isUtc(time)) property.setParameter('tzid', tzid);
   property.setValue(time);
   component.addProperty(property);
 }
@@ -317,14 +333,16 @@ function applyFields(component: IcalComponent, fields: EventFields) {
 }
 
 /** DTSTAMP and LAST-MODIFIED now, and SEQUENCE up by one so attendees' copies update. */
-function stamp(component: IcalComponent, now: Date, bumpSequence: boolean) {
+function stamp(component: IcalComponent, now: Date) {
   const utc = ICAL.Time.fromJSDate(now, true);
   component.updatePropertyWithValue('dtstamp', utc);
   component.updatePropertyWithValue('last-modified', utc.clone());
-  if (bumpSequence) {
-    const sequence = Number(component.getFirstPropertyValue('sequence') ?? 0);
-    component.updatePropertyWithValue('sequence', Number.isFinite(sequence) ? sequence + 1 : 1);
-  }
+  bumpSequence(component);
+}
+
+function bumpSequence(component: IcalComponent) {
+  const sequence = Number(component.getFirstPropertyValue('sequence') ?? 0);
+  component.updatePropertyWithValue('sequence', Number.isFinite(sequence) ? sequence + 1 : 1);
 }
 
 // ---- Creating ----
@@ -363,6 +381,10 @@ export function newEventIcs(
     availability: fields.availability ?? (times.allDay ? 'free' : 'busy'),
   });
   if (recur) event.addPropertyWithValue('rrule', recur);
+  const start = event.getFirstPropertyValue('dtstart');
+  if (start instanceof ICAL.Time) {
+    matchUntil(event, start, times.allDay ? options.defaultZone : times.zone);
+  }
   return serialize(calendar);
 }
 
@@ -401,6 +423,39 @@ function zoneOfComponent(component: IcalComponent): string | null {
   return declaredZone(new ICAL.Event(component, { exceptions: [] }));
 }
 
+/** How a series writes its times: DTSTART's value type, zone and TZID. */
+interface SeriesClock {
+  isDate: boolean;
+  tzid: string | null;
+  zone: IcalTime['zone'];
+}
+
+function clockOf(series: IcalComponent): SeriesClock | null {
+  const start = series.getFirstPropertyValue('dtstart');
+  if (!(start instanceof ICAL.Time)) return null;
+  return { isDate: start.isDate, tzid: tzidOf(series, 'dtstart'), zone: start.zone };
+}
+
+/**
+ * `time` (written with `tzid`) as the series writes its own times. Clients may store a
+ * RECURRENCE-ID, EXDATE or RDATE in UTC or another zone. Left as is when it can't be converted.
+ */
+function onSeriesClock(time: IcalTime, tzid: string | null, clock: SeriesClock | null): IcalTime {
+  if (clock === null || time.isDate) return time.clone();
+  if (clock.isDate) return dateValue(time);
+  const seriesUtc = clock.zone?.tzid === 'UTC' || clock.zone?.tzid === 'Z';
+  if (isUtc(time) ? seriesUtc : tzid === clock.tzid) return time.clone();
+
+  let epoch: number;
+  if (isUtc(time) || time.zone?.component) epoch = time.toUnixTime() * 1000;
+  else if (tzid !== null && isValidTimeZone(tzid)) epoch = zonedWallClockToEpoch(time, tzid);
+  else return time.clone();
+  if (seriesUtc) return dateTime(epoch, 'UTC');
+  if (clock.tzid === null) return time.clone();
+  if (isValidTimeZone(clock.tzid)) return dateTime(epoch, clock.tzid);
+  return clock.zone?.component ? dateTime(epoch, 'UTC').convertToZone(clock.zone) : time.clone();
+}
+
 /** A copy of the master as an override for the occurrence at `time`. */
 function overrideFor(master: IcalComponent, time: IcalTime): IcalComponent {
   const copy = new ICAL.Component(ICAL.parse(master.toString()) as unknown[]);
@@ -411,7 +466,8 @@ function overrideFor(master: IcalComponent, time: IcalTime): IcalComponent {
   const occurrence = occurrenceAt(new ICAL.Event(master, { exceptions: [] }), time);
   setTime(copy, 'recurrence-id', time.clone(), tzid);
   setTime(copy, 'dtstart', occurrence.start.clone(), tzid);
-  setTime(copy, 'dtend', occurrence.end.clone(), tzidOf(master, 'dtend') ?? tzid);
+  // ical.js works the end out in DTSTART's zone, whatever zone the series' DTEND is in.
+  setTime(copy, 'dtend', occurrence.end.clone(), tzid);
   return copy;
 }
 
@@ -471,42 +527,230 @@ function locate(
 const wallSeconds = (t: IcalTime) =>
   Date.UTC(t.year, t.month - 1, t.day, t.hour, t.minute, t.second) / 1000;
 
-/** Move a series' cancelled and changed occurrences along with a new series start. */
-function shiftExceptions(calendar: IcalComponent, master: IcalComponent, seconds: number) {
+/** How a change of a series' times moves its other dates. */
+interface SeriesShift {
+  /** How the series wrote its times before the change. */
+  clock: SeriesClock | null;
+  /** How far the occurrences move, on the wall clock. */
+  seconds: number;
+  /** Length of an occurrence before and after, in seconds. */
+  length: { from: number; to: number };
+}
+
+/** An event's length in seconds. */
+const lengthOf = (event: IcalComponent) =>
+  new ICAL.Event(event, { exceptions: [] }).duration.toSeconds();
+
+function plusSeconds(time: IcalTime, seconds: number): IcalTime {
+  const moved = time.clone();
+  moved.addDuration(ICAL.Duration.fromSeconds(seconds));
+  return moved;
+}
+
+/** Move a series' cancelled (EXDATE) and extra (RDATE) dates along with it. */
+function shiftDates(master: IcalComponent, { clock, seconds }: SeriesShift) {
   if (seconds === 0) return;
-  const shift = (t: IcalTime) => {
-    const moved = t.clone();
-    moved.addDuration(ICAL.Duration.fromSeconds(seconds));
-    return moved;
-  };
   for (const name of ['exdate', 'rdate']) {
     for (const property of master.getAllProperties(name)) {
       const values = property.getValues().filter((v): v is IcalTime => v instanceof ICAL.Time);
       if (values.length === 0) continue;
-      const tzid = property.getParameter('tzid');
+      const param = property.getParameter('tzid');
+      const tzid = typeof param === 'string' ? param : null;
       master.removeProperty(property);
       for (const value of values) {
-        const moved = new ICAL.Property(name, master);
-        if (typeof tzid === 'string' && !value.isDate) moved.setParameter('tzid', tzid);
-        moved.setValue(shift(value));
-        master.addProperty(moved);
+        const time = plusSeconds(onSeriesClock(value, tzid, clock), seconds);
+        addTime(master, name, time, clock?.tzid ?? tzid);
       }
     }
   }
+}
+
+/**
+ * Carry a series' new times to the occurrences changed on their own earlier. One still at its
+ * original time moves with the series, and one still as long as the series was gets the new
+ * length. Returns what the others keep, so the preview can say so.
+ */
+function shiftOverrides(
+  calendar: IcalComponent,
+  shift: SeriesShift,
+  floatingZone: string,
+): KeptOccurrence[] {
+  const { clock, seconds, length } = shift;
+  const kept: KeptOccurrence[] = [];
+  if (seconds === 0 && length.from === length.to) return kept;
   for (const override of calendar.getAllSubcomponents('vevent').filter(isOverride)) {
     const original = override.getFirstPropertyValue('recurrence-id');
-    if (!(original instanceof ICAL.Time)) continue;
     const start = override.getFirstPropertyValue('dtstart');
-    // An occurrence that wasn't moved stays in step with the series.
-    if (start instanceof ICAL.Time && wallSeconds(start) === wallSeconds(original)) {
-      for (const name of ['dtstart', 'dtend']) {
-        const value = override.getFirstPropertyValue(name);
-        if (value instanceof ICAL.Time)
-          setTime(override, name, shift(value), tzidOf(override, name));
-      }
+    if (!(original instanceof ICAL.Time) || !(start instanceof ICAL.Time)) continue;
+    const keeps: string[] = [];
+    const slot = onSeriesClock(original, tzidOf(override, 'recurrence-id'), clock);
+    const startTzid = tzidOf(override, 'dtstart');
+    const ownStart = onSeriesClock(start, startTzid, clock);
+    const sameKind = start.isDate === slot.isDate;
+    const onSlot = sameKind && wallSeconds(ownStart) === wallSeconds(slot);
+    const ownLength = lengthOf(override);
+    const sameLength = sameKind && ownLength === length.from;
+
+    if (seconds !== 0 && !onSlot) keeps.push('start');
+    if (length.from !== length.to && !sameLength) keeps.push('length');
+    const moves = seconds !== 0 && onSlot;
+    const resizes = length.from !== length.to && sameLength;
+    if (moves || resizes) {
+      const newStart = moves ? plusSeconds(ownStart, seconds) : start.clone();
+      const tzid = moves ? (clock?.tzid ?? startTzid) : startTzid;
+      override.removeAllProperties('duration');
+      setTime(override, 'dtstart', newStart, tzid);
+      const newLength = resizes ? length.to : ownLength;
+      setTime(override, 'dtend', plusSeconds(newStart, newLength), tzid);
+      bumpSequence(override);
     }
-    setTime(override, 'recurrence-id', shift(original), tzidOf(override, 'recurrence-id'));
+    const newSlot = plusSeconds(slot, seconds);
+    if (seconds !== 0) {
+      setTime(override, 'recurrence-id', newSlot, clock?.tzid ?? tzidOf(override, 'recurrence-id'));
+    }
+    if (keeps.length > 0) {
+      kept.push({
+        recurrenceId: formatRecurrenceId(newSlot, clock?.tzid ?? null, floatingZone),
+        keeps,
+      });
+    }
   }
+  return kept;
+}
+
+// ---- Moving a repeat rule ----
+
+const WEEKDAYS = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
+const DAY_SECONDS = 24 * 60 * 60;
+
+const secondsOfDay = (t: IcalTime) => (t.isDate ? 0 : t.hour * 3600 + t.minute * 60 + t.second);
+
+const partsOf = (recur: IcalRecur, name: string) => recur.getComponent(name).map(String);
+
+/** The rule without its end, to tell whether two rules fall on the same days. */
+function patternOf(recur: IcalRecur): string {
+  const pattern = recur.clone();
+  pattern.until = null;
+  pattern.count = null;
+  return pattern.toString().split(';').sort().join(';');
+}
+
+/** True when the rule itself names its days, rather than taking them from DTSTART. */
+const namesDays = (recur: IcalRecur) =>
+  partsOf(recur, 'BYDAY').length > 0 || partsOf(recur, 'BYMONTHDAY').length > 0;
+
+/**
+ * The rule for a series whose first occurrence moves from `from` to `to`, so that every
+ * occurrence moves with it: a Monday rule moved to a Tuesday start becomes a Tuesday rule. Where
+ * the new days can't be told from the dates alone, asks for the rule instead of guessing.
+ */
+function movedPattern(recur: IcalRecur, from: IcalTime, to: IcalTime, days: number): IcalRecur {
+  const next = recur.clone();
+  const ask = new CalendarEditError(
+    `This series repeats on ${recur.toString()}, and it isn’t clear which days it should repeat ` +
+      'on after that move. Pass recurrenceRule too: the same rule to keep its days, or a new one.',
+  );
+  const fixesTime = ['BYHOUR', 'BYMINUTE', 'BYSECOND'].some((n) => partsOf(recur, n).length > 0);
+  if (fixesTime && (from.isDate !== to.isDate || secondsOfDay(from) !== secondsOfDay(to))) {
+    throw ask;
+  }
+  if (days === 0) return next;
+
+  const byDay = partsOf(recur, 'BYDAY');
+  const byMonthDay = partsOf(recur, 'BYMONTHDAY');
+  const byMonth = partsOf(recur, 'BYMONTH');
+  if (['BYSETPOS', 'BYYEARDAY', 'BYWEEKNO'].some((n) => partsOf(recur, n).length > 0)) throw ask;
+
+  if (recur.freq === 'WEEKLY' || recur.freq === 'DAILY') {
+    if (byMonthDay.length > 0 || byMonth.length > 0) throw ask;
+    const turn = ((days % 7) + 7) % 7;
+    if (byDay.length === 0 || turn === 0) return next;
+    const moved = byDay.map((day) => {
+      const index = WEEKDAYS.indexOf(day);
+      if (index < 0) throw ask;
+      return WEEKDAYS[(index + turn) % 7] ?? day;
+    });
+    if (moved.every((day) => byDay.includes(day))) return next;
+    // Monday, Wednesday and Friday, now starting on a Wednesday: a move, or just a later start?
+    const newDay = WEEKDAYS[to.dayOfWeek() - 1] ?? '';
+    if (byDay.includes(newDay)) throw ask;
+    next.setComponent('BYDAY', moved);
+    // With INTERVAL, which days share a week matters, so the week turns with them.
+    if (recur.interval > 1 && byDay.length > 1) {
+      next.wkst = ((recur.wkst - 1 + turn) % 7) + 1;
+    }
+    return next;
+  }
+
+  if (byDay.length > 0) throw ask;
+  if (byMonthDay.length > 0) {
+    if (byMonthDay.length > 1 || byMonthDay[0] !== String(from.day)) throw ask;
+    next.setComponent('BYMONTHDAY', [to.day]);
+  }
+  if (byMonth.length > 0 && from.month !== to.month) {
+    if (recur.freq !== 'YEARLY' || byMonth.length > 1 || byMonth[0] !== String(from.month)) {
+      throw ask;
+    }
+    next.setComponent('BYMONTH', [to.month]);
+  }
+  return next;
+}
+
+/**
+ * UNTIL for a moved series, so it ends on the same occurrence as before. It is read on the old
+ * wall clock and moves by whole days, and to a later time of day only when the last occurrence
+ * would otherwise fall after it.
+ */
+function movedUntil(
+  until: IcalTime,
+  from: IcalTime,
+  to: IcalTime,
+  days: number,
+  clock: SeriesClock | null,
+  oldZone: string,
+  newZone: string | null,
+): IcalTime {
+  const old = until.isDate
+    ? until
+    : clock && clock.tzid !== null
+      ? onSeriesClock(until, null, clock)
+      : isUtc(until) && clock?.zone?.tzid !== 'UTC'
+        ? dateTime(until.toUnixTime() * 1000, oldZone)
+        : until;
+  const endOfDay = DAY_SECONDS - 1;
+  let time = old.isDate ? endOfDay : secondsOfDay(old);
+  let shift = days;
+  if (time >= secondsOfDay(from)) time = Math.max(time, secondsOfDay(to));
+  else if (to.isDate || time >= secondsOfDay(to)) {
+    // The old last day had no occurrence, and at the new time it would.
+    shift -= 1;
+    time = endOfDay;
+  }
+  const day = addDays(old, shift);
+  if (to.isDate || newZone === null) return dateValue(day);
+  const wall: WallClock = {
+    ...day,
+    hour: Math.floor(time / 3600),
+    minute: Math.floor(time / 60) % 60,
+    second: time % 60,
+  };
+  return dateTime(zonedWallClockToEpoch(wall, newZone), 'UTC');
+}
+
+/**
+ * Whether adding the same number of days to each date matches how a monthly or yearly rule
+ * moves. Months differ in length and weekdays fall differently, so only a move between days
+ * 1 to 28 of one month does.
+ */
+function movesEvenly(recur: IcalRecur, from: IcalTime, to: IcalTime): boolean {
+  if (recur.freq === 'DAILY' || recur.freq === 'WEEKLY') return true;
+  return (
+    partsOf(recur, 'BYDAY').length === 0 &&
+    from.year === to.year &&
+    from.month === to.month &&
+    from.day <= 28 &&
+    to.day <= 28
+  );
 }
 
 export interface UpdateOptions {
@@ -559,6 +803,7 @@ export function updatedEventIcs(
     fields.end !== undefined ||
     fields.allDay !== undefined ||
     fields.timeZone !== undefined;
+  let keptTimes: KeptOccurrence[] = [];
   if (timesChange) {
     const current = options.current;
     // A zone named only by its own VTIMEZONE (e.g. "Tokyo Standard Time") reads as an offset with no
@@ -586,30 +831,97 @@ export function updatedEventIcs(
       options.defaultZone,
     );
     const oldStart = component.getFirstPropertyValue('dtstart');
+    const clock = clockOf(component);
+    const oldLength = lengthOf(component);
+    // Clearing the rule drops all of these, so nothing has to follow.
     const hasExceptions =
       recurring &&
+      fields.recurrenceRule !== null &&
       (component.hasProperty('exdate') ||
+        component.hasProperty('rdate') ||
         calendar.getAllSubcomponents('vevent').some((c) => isOverride(c)));
     // A floating series becomes zoned when retimed, which its floating exceptions can't follow.
     const sameKind =
       times.allDay === current.allDay && (times.allDay || current.timeZone === times.zone);
     if (hasExceptions && !sameKind) {
       throw new CalendarEditError(
-        'This series has changed or cancelled occurrences, so its time zone or all-day setting ' +
+        'This series has changed, cancelled or extra occurrences, so its time zone or all-day setting ' +
           'can’t be changed. Change single occurrences with recurrenceId instead.',
       );
     }
     writeTimes(calendar, component, times, recurring || fields.recurrenceRule != null);
     const newStart = component.getFirstPropertyValue('dtstart');
-    if (hasExceptions && oldStart instanceof ICAL.Time && newStart instanceof ICAL.Time) {
-      shiftExceptions(calendar, component, wallSeconds(newStart) - wallSeconds(oldStart));
+    if (
+      recurring &&
+      fields.recurrenceRule !== null &&
+      oldStart instanceof ICAL.Time &&
+      newStart instanceof ICAL.Time
+    ) {
+      const days = dayNumber(newStart) - dayNumber(oldStart);
+      const rules = component.getAllProperties('rrule').flatMap((property) => {
+        const recur = property.getFirstValue();
+        return recur instanceof ICAL.Recur ? [{ property, recur }] : [];
+      });
+      const given =
+        fields.recurrenceRule === undefined ? null : parseRecurrenceRule(fields.recurrenceRule);
+      if (given === null) {
+        for (const { property, recur } of rules) {
+          const next = movedPattern(recur, oldStart, newStart, days);
+          if (recur.until) {
+            const zone = times.allDay ? null : times.zone;
+            next.until = movedUntil(
+              recur.until,
+              oldStart,
+              newStart,
+              days,
+              clock,
+              currentZone,
+              zone,
+            );
+          }
+          if (next.toString() !== recur.toString()) property.setValue(next);
+        }
+      }
+      if (hasExceptions) {
+        // The caller kept a rule that names its days: only the time of day moves.
+        const keepsDays =
+          given !== null &&
+          namesDays(given) &&
+          rules.some(({ recur }) => patternOf(recur) === patternOf(given));
+        if (
+          days !== 0 &&
+          !keepsDays &&
+          !rules.every(
+            ({ recur }) =>
+              movesEvenly(recur, oldStart, newStart) &&
+              movesEvenly(given ?? recur, oldStart, newStart),
+          )
+        ) {
+          throw new CalendarEditError(
+            'This series has changed, cancelled or extra occurrences that can’t be matched to ' +
+              'its new days, so it can’t be moved to that date. Change its time only, or change ' +
+              'single occurrences with recurrenceId instead.',
+          );
+        }
+        const shift: SeriesShift = {
+          clock,
+          seconds: keepsDays
+            ? secondsOfDay(newStart) - secondsOfDay(oldStart)
+            : wallSeconds(newStart) - wallSeconds(oldStart),
+          length: { from: oldLength, to: lengthOf(component) },
+        };
+        shiftDates(component, shift);
+        keptTimes = shiftOverrides(calendar, shift, options.floatingZone);
+      }
     }
   }
 
   const before = isSeries ? copyOf(component) : null;
   applyFields(component, fields);
   const keptOccurrences =
-    before === null ? [] : applyToOverrides(calendar, before, fields, options.floatingZone);
+    before === null || fields.recurrenceRule === null
+      ? []
+      : mergeKept(keptTimes, applyToOverrides(calendar, before, fields, options.floatingZone));
 
   if (fields.recurrenceRule !== undefined) {
     component.removeAllProperties('rrule');
@@ -638,7 +950,7 @@ export function updatedEventIcs(
     matchUntil(component, start, zone);
   }
 
-  stamp(component, options.now, true);
+  stamp(component, options.now);
   return { ics: serialize(calendar), keptOccurrences };
 }
 
@@ -703,15 +1015,25 @@ function applyToOverrides(
     }
     if (Object.keys(follow).length > 0) {
       applyFields(override, follow);
-      const sequence = Number(override.getFirstPropertyValue('sequence') ?? 0);
-      override.updatePropertyWithValue('sequence', Number.isFinite(sequence) ? sequence + 1 : 1);
+      bumpSequence(override);
     }
     const time = override.getFirstPropertyValue('recurrence-id');
     if (keeps.length > 0 && time instanceof ICAL.Time) {
       kept.push({ recurrenceId: formatRecurrenceId(time, fallback, floatingZone), keeps });
     }
   }
-  return kept.sort((a, b) => a.recurrenceId.localeCompare(b.recurrenceId));
+  return kept;
+}
+
+/** One entry per occurrence, in date order. */
+function mergeKept(...lists: KeptOccurrence[][]): KeptOccurrence[] {
+  const merged = new Map<string, string[]>();
+  for (const { recurrenceId, keeps } of lists.flat()) {
+    merged.set(recurrenceId, [...(merged.get(recurrenceId) ?? []), ...keeps]);
+  }
+  return [...merged]
+    .map(([recurrenceId, keeps]) => ({ recurrenceId, keeps }))
+    .sort((a, b) => a.recurrenceId.localeCompare(b.recurrenceId));
 }
 
 /**
@@ -728,8 +1050,7 @@ function matchUntil(component: IcalComponent, start: IcalTime, zone: string) {
     const next = recur.clone();
     if (start.isDate) {
       // Timed to all-day: the date the last occurrence fell on, in the series' old zone.
-      const isUtc = until.zone?.tzid === 'UTC' || until.zone?.tzid === 'Z';
-      const epoch = isUtc
+      const epoch = isUtc(until)
         ? until.toUnixTime() * 1000
         : zonedWallClockToEpoch(
             {
@@ -775,12 +1096,14 @@ export function withoutOccurrence(
 
   if (target.component !== master) calendar.removeSubcomponent(target.component);
   if (master && (master.hasProperty('rrule') || master.hasProperty('rdate'))) {
-    const exdate = new ICAL.Property('exdate', master);
-    const tzid = tzidOf(master, 'dtstart');
-    if (tzid !== null && !recurrenceTime.isDate) exdate.setParameter('tzid', tzid);
-    exdate.setValue(recurrenceTime.clone());
-    master.addProperty(exdate);
-    stamp(master, now, true);
+    // An override may name its slot in UTC or another zone; EXDATE is written as DTSTART is.
+    const slotTzid =
+      target.component === master
+        ? tzidOf(master, 'dtstart')
+        : tzidOf(target.component, 'recurrence-id');
+    const slot = onSeriesClock(recurrenceTime, slotTzid, clockOf(master));
+    addTime(master, 'exdate', slot, tzidOf(master, 'dtstart'));
+    stamp(master, now);
   }
   return calendar.getAllSubcomponents('vevent').length === 0 ? null : serialize(calendar);
 }
