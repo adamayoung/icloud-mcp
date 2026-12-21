@@ -1,5 +1,12 @@
 import { canonicalJson } from '../../write/confirm.js';
-import { parseVCard, type Contact, type LabelledValue, type PostalAddress } from './vcard.js';
+import {
+  lineValue,
+  parseVCard,
+  unfold,
+  type Contact,
+  type LabelledValue,
+  type PostalAddress,
+} from './vcard.js';
 
 /**
  * Writing vCards for contacts_create_contact and contacts_update_contact.
@@ -59,6 +66,7 @@ export const EDITABLE_FIELDS = [
   'nickname',
   'organization',
   'department',
+  'subDepartments',
   'jobTitle',
   'emails',
   'phones',
@@ -92,8 +100,7 @@ const AUX = new Set(['X-ABLABEL', 'X-ABADR']);
 const LINE = /^(?:([A-Za-z0-9-]+)\.)?([A-Za-z0-9-]+)[;:]/;
 
 function toLines(data: string): Line[] {
-  return data
-    .replace(/\r\n[ \t]|\n[ \t]|\r[ \t]/g, '')
+  return unfold(data)
     .split(/\r\n|\n|\r/)
     .filter((raw) => raw.trim() !== '')
     .map((raw) => {
@@ -136,18 +143,22 @@ function line(name: string, params: string[], value: string, group: string | nul
 }
 
 /** Labels that are vCard TYPE values for each kind of entry; anything else is an `X-ABLabel`. */
-const TYPE_LABELS: Record<ListKind, Record<string, string>> = {
-  EMAIL: { home: 'HOME', work: 'WORK' },
+const TYPE_LABELS: Record<ListKind, Record<string, string[]>> = {
+  EMAIL: { home: ['HOME'], work: ['WORK'] },
   TEL: {
-    mobile: 'CELL',
-    iphone: 'IPHONE',
-    home: 'HOME',
-    work: 'WORK',
-    main: 'MAIN',
-    pager: 'PAGER',
+    mobile: ['CELL'],
+    iphone: ['IPHONE'],
+    home: ['HOME'],
+    work: ['WORK'],
+    main: ['MAIN'],
+    pager: ['PAGER'],
+    fax: ['FAX'],
+    'home fax': ['HOME', 'FAX'],
+    'work fax': ['WORK', 'FAX'],
+    'other fax': ['OTHER', 'FAX'],
   },
-  ADR: { home: 'HOME', work: 'WORK' },
-  URL: { home: 'HOME', work: 'WORK' },
+  ADR: { home: ['HOME'], work: ['WORK'] },
+  URL: { home: ['HOME'], work: ['WORK'] },
 };
 
 /** Apple's built-in labels, which Contacts shows translated. */
@@ -261,9 +272,9 @@ function readEntry(card: Card, kind: ListKind, main: Line) {
 
 function newEntryLines(card: Card, kind: ListKind, entry: EntryInput | AddressInput): Line[] {
   const label = normLabel(entry.label);
-  const type = label === null ? undefined : TYPE_LABELS[kind][label];
+  const types = label === null ? undefined : TYPE_LABELS[kind][label];
   const params: string[] = kind === 'EMAIL' ? ['type=INTERNET'] : [];
-  if (type) params.push(`type=${type}`);
+  for (const type of types ?? []) params.push(`type=${type}`);
   if (entry.primary) params.push('type=pref');
 
   let value: string;
@@ -276,7 +287,7 @@ function newEntryLines(card: Card, kind: ListKind, entry: EntryInput | AddressIn
     value = kind === 'URL' ? raw : escapeText(raw);
   }
 
-  if (label === null || type) return [line(kind, params, value)];
+  if (label === null || types) return [line(kind, params, value)];
   // Labels go unescaped: Apple's readers don't unescape X-ABLabel, so input keeps out , ; \.
   const group = card.newGroup();
   const original = entry.label?.trim() ?? label;
@@ -307,6 +318,31 @@ function replaceList(card: Card, kind: ListKind, wanted: (EntryInput | AddressIn
     return card.withAux(kept.main);
   });
   card.replace(kind, block);
+}
+
+/**
+ * The new ORG line, or none once both the organization and department are cleared. Parts that don't
+ * change, including units below the department, keep their stored text.
+ */
+function orgLines(
+  card: Card,
+  before: Contact,
+  organization: string | null,
+  department: string | null,
+): Line[] {
+  if (organization === null && department === null) return [];
+  const stored = card.lines.find((l) => l.name === 'ORG');
+  // Split on semicolons that aren't escaped.
+  const units = stored ? (lineValue(stored.raw).match(/(?<=^|;)(?:\\.?|[^\\;])*/gs) ?? []) : [];
+  const part = (value: string | null, old: string | null, raw: string | undefined) =>
+    value === old && raw !== undefined ? raw : escapeText(value ?? '');
+  const next = [
+    part(organization, before.organization, units[0]),
+    part(department, before.department, units[1]),
+    ...units.slice(2),
+  ];
+  while (next.length > 1 && next.at(-1)?.trim() === '') next.pop();
+  return [line('ORG', [], next.join(';'))];
 }
 
 function formatName(parts: (string | null)[]): string | null {
@@ -345,18 +381,7 @@ export function applyFields(data: string, fields: ContactFields): string {
     ]);
   }
   if (orgChanged) {
-    card.replace(
-      'ORG',
-      organization === null && department === null
-        ? []
-        : [
-            line(
-              'ORG',
-              [],
-              structured(department === null ? [organization] : [organization, department]),
-            ),
-          ],
-    );
+    card.replace('ORG', orgLines(card, before, organization, department));
   }
   if (nameChanged || orgChanged || !card.lines.some((l) => l.name === 'FN')) {
     const display =
