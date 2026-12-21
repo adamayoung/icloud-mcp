@@ -3,6 +3,7 @@ import { parseVCard } from '../../src/tools/contacts/vcard.js';
 import {
   applyFields,
   createCard,
+  diffContacts,
   escapeText,
   stampCard,
 } from '../../src/tools/contacts/vcardWrite.js';
@@ -39,6 +40,70 @@ describe('vCard writing', () => {
       organization: 'Acme Ltd',
     });
     expect(contactOf(data)).toMatchObject({ name: 'Acme Ltd', organization: 'Acme Ltd' });
+  });
+
+  describe('organization units below the department', () => {
+    const withOrg = (org: string) => bob.replace('UID:', () => `ORG:${org}\r\nUID:`);
+    const deep = withOrg(String.raw`Acme\, Inc;Eng,R\;D;Team A;Squad\;1`);
+
+    it('keeps them when the department or organization changes', () => {
+      const ops = applyFields(deep, { department: 'Ops' });
+      expect(ops).toContain(String.raw`ORG:Acme\, Inc;Ops;Team A;Squad\;1` + '\r\n');
+      expect(contactOf(ops)).toMatchObject({
+        organization: 'Acme, Inc',
+        department: 'Ops',
+        subDepartments: ['Team A', 'Squad;1'],
+      });
+      expect(applyFields(deep, { organization: 'Globex' })).toContain(
+        String.raw`ORG:Globex;Eng,R\;D;Team A;Squad\;1` + '\r\n',
+      );
+      expect(applyFields(deep, { department: null })).toContain(
+        String.raw`ORG:Acme\, Inc;;Team A;Squad\;1` + '\r\n',
+      );
+    });
+
+    it('shows them going when both are cleared', () => {
+      const data = applyFields(deep, { organization: null, department: null });
+      expect(data).not.toContain('ORG:');
+      expect(diffContacts(contactOf(deep), contactOf(data)).subDepartments).toEqual({
+        from: ['Team A', 'Squad;1'],
+        to: [],
+      });
+    });
+
+    it('keeps parts holding a line separator or a stray backslash', () => {
+      expect(applyFields(withOrg('A\u2028B;Eng;T\\'), { department: 'Ops' })).toContain(
+        'ORG:A\u2028B;Ops;T\\\r\n',
+      );
+    });
+
+    it('drops empty trailing parts', () => {
+      expect(applyFields(withOrg('Acme;Eng;'), { department: null })).toContain('ORG:Acme\r\n');
+    });
+  });
+
+  it('round-trips semicolons and backslashes without adding more', () => {
+    const fields = { note: 'a; b\\; c\\', jobTitle: 'Dev; Ops', nickname: 'B;B' };
+    const once = applyFields(bob, fields);
+    expect(contactOf(once)).toMatchObject(fields);
+    expect(applyFields(once, fields)).toBe(once);
+    const edited = applyFields(once, { note: `${contactOf(once).note} d` });
+    expect(contactOf(edited).note).toBe('a; b\\; c\\ d');
+  });
+
+  it('writes fax labels as types and keeps stored fax lines', () => {
+    const stored = bob.replace('UID:', 'TEL;type=WORK;type=FAX;type=VOICE:1\r\nUID:');
+    const data = applyFields(stored, {
+      phones: [
+        { label: 'work fax', value: '1' },
+        { label: 'Home Fax', value: '2' },
+        { label: 'fax', value: '3' },
+      ],
+    });
+    expect(data).toContain('TEL;type=WORK;type=FAX;type=VOICE:1\r\n');
+    expect(data).toContain('TEL;type=HOME;type=FAX:2\r\n');
+    expect(data).toContain('TEL;type=FAX:3\r\n');
+    expect(contactOf(data).phones.map((p) => p.label)).toEqual(['work fax', 'home fax', 'fax']);
   });
 
   it('round-trips commas, newlines and long values through the reader', () => {

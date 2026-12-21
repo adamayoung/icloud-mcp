@@ -99,8 +99,8 @@ const label = z
   .max(50)
   .regex(/^[^\p{Cc},;\\]*$/u, 'Must not contain control characters , ; or \\')
   .describe(
-    'home, work, mobile (phones), iphone, main, pager, homepage (URLs), other, or any custom ' +
-      'label. Leave out for none.',
+    'home, work, mobile (phones), iphone, main, pager, fax, home fax, work fax, other fax, ' +
+      'homepage (URLs), other, or any custom label. Leave out for none.',
   );
 const primary = z.boolean().optional().describe('Mark as the preferred entry of its kind.');
 
@@ -137,7 +137,9 @@ function fieldShape(nullable: boolean) {
     suffix: opt(part(50, 'Name suffix, e.g. "Jr".')),
     nickname: opt(text(100, 'Nickname.')),
     organization: opt(part(200, 'Company or organization.')),
-    department: opt(part(200, 'Department.')),
+    department: opt(
+      part(200, 'Department. Units below it (subDepartments) are kept unless both are cleared.'),
+    ),
     jobTitle: opt(text(200, 'Job title.')),
     emails: entries(z.email().max(254).describe('Email address.'), 'Email addresses.').optional(),
     phones: entries(
