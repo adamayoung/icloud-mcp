@@ -27,6 +27,7 @@ import {
   NotFoundError,
   readMessage,
   searchMessages,
+  SearchRefusedError,
 } from './operations.js';
 import { searchAllFolders } from './searchAll.js';
 import {
@@ -225,7 +226,9 @@ export function createMailTools(
           title: 'Read a message',
           description:
             'Read one message: headers, the body as plain text (HTML-only mail is converted to ' +
-            'text), and attachment metadata. Does not mark the message as read.',
+            'text), and attachment metadata. `bodyTruncated` means some text is missing: it was cut at ' +
+            '`maxBodyChars`, or the message is too big to read whole. Does not mark the message ' +
+            'as read.',
           inputSchema: {
             folder,
             uid,
@@ -769,6 +772,14 @@ export function toToolError(context: ToolContext, tool: string, error: unknown):
     const code = (cause as ImapErrorShape | undefined)?.code;
     context.logger.error('IMAP write not confirmed', { tool, error: cause, code });
     return errorResult(error.message);
+  }
+
+  if (error instanceof SearchRefusedError) {
+    context.logger.error('iCloud refused a mail search', { tool, code: error.code });
+    return errorResult(
+      'iCloud refused the mail search, so there may be messages that are not shown. Try again ' +
+        'in a moment, or with simpler filters.',
+    );
   }
 
   const imap = (typeof error === 'object' && error !== null ? error : {}) as ImapErrorShape;

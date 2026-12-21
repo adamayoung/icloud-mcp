@@ -1,5 +1,6 @@
 import {
   listFolders,
+  searchUids,
   SUMMARY_FETCH,
   toSearchQuery,
   toSummary,
@@ -140,7 +141,7 @@ export async function searchAllFolders(
   const searchOne = async (worker: Worker, folder: Folder) => {
     const s = worker.session;
     const found = await withReadOnlyMailbox(s, folder.path, async () => {
-      const uids = ((await s.search(query, { uid: true })) || []).slice().sort((a, b) => b - a);
+      const uids = (await searchUids(s, query)).slice().sort((a, b) => b - a);
       const kept = uids.slice(0, MAX_MATCHES_PER_FOLDER);
       if (kept.length === 0) return { matches: 0, dated: [] as Hit[] };
       const fetched = await s.fetchAll(
@@ -235,9 +236,7 @@ export async function searchAllFolders(
       (a, b) => b.received - a.received || a.folder.localeCompare(b.folder) || b.uid - a.uid,
     );
     page = hits.slice(criteria.offset, criteria.offset + criteria.limit);
-    // Any connection can fetch the page; use one that hasn't been failing.
-    const live = workers.find((w) => !w.retired)?.session ?? session;
-    messages = await fetchSummaries(live, page);
+    messages = await fetchPage(workers, page);
   } finally {
     closeSessions(extras);
   }
@@ -373,6 +372,26 @@ function summarizeNotSearched(folders: Folder[]): NotSearched {
 function couldNotMatch(folder: Folder, criteria: Pick<SearchAllCriteria, 'unreadOnly'>): boolean {
   if (folder.messages === 0) return true;
   return criteria.unreadOnly === true && folder.unseen === 0;
+}
+
+/**
+ * Fetch the page on whichever connection works, healthiest first. One that dropped on its last
+ * folder has only failed once, so it isn't retired: if it fails here too, the next one takes over.
+ */
+async function fetchPage(workers: Worker[], page: Hit[]): Promise<FolderMessage[]> {
+  if (page.length === 0) return [];
+  let failure: unknown;
+  for (const { session } of workers.toSorted(
+    (a, b) => a.consecutiveFailures - b.consecutiveFailures,
+  )) {
+    try {
+      return await fetchSummaries(session, page);
+    } catch (error) {
+      if (isAuthFailure(error)) throw error;
+      failure = error;
+    }
+  }
+  throw failure;
 }
 
 /** Fetch summaries for one page of hits, grouped by folder, keeping the merged order. */
