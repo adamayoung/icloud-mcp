@@ -4,7 +4,7 @@ import { z } from 'zod';
 import type { ToolContext } from '../../mcp/context.js';
 import { errorResult, jsonResult } from '../result.js';
 import { confirmToken, confirmWrite, DESTRUCTIVE_WRITE, WRITE } from '../write.js';
-import type { CalDavClient, CalendarCollection } from './caldav.js';
+import { UnconfirmedWriteError, type CalDavClient, type CalendarCollection } from './caldav.js';
 import { calendarIdOf, eventUrl, holdsEvents, ownerEmails, run } from './common.js';
 import {
   CalendarEditError,
@@ -18,7 +18,14 @@ import {
   type EventView,
   type Reply,
 } from './edit.js';
-import { findEvent, type EventDetail, type EventSource, type FormatOptions } from './events.js';
+import {
+  findEvent,
+  parseCalendarObject,
+  personFrom,
+  type EventDetail,
+  type EventSource,
+  type FormatOptions,
+} from './events.js';
 import { isValidTimeZone } from './time.js';
 
 /**
@@ -143,20 +150,55 @@ async function loadEvent(
 
 const lower = (email: string | null) => email?.trim().toLowerCase() ?? '';
 
+/** Who sent an event (or one occurrence of it) and who it went to. */
+interface Invitation {
+  organizer: string | null;
+  attendees: string[];
+}
+
+const invitationOf = (detail: EventDetail): Invitation => ({
+  organizer: detail.organizer?.email ?? detail.organizer?.name ?? null,
+  attendees: detail.attendees.map((a) => lower(a.email)),
+});
+
+/**
+ * Every invitation a change to `load` touches: the event's own and, for a whole series, those of
+ * the occurrences changed on their own, which can have guests the series doesn't.
+ */
+function invitationsIn(load: LoadedEvent, recurrenceId: string | undefined): Invitation[] {
+  const own = invitationOf(load.detail);
+  if (recurrenceId !== undefined) return [own];
+  const overrides = (parseCalendarObject(load.ics)?.getAllSubcomponents('vevent') ?? [])
+    .filter((vevent) => vevent.hasProperty('recurrence-id'))
+    .map((vevent): Invitation => {
+      const sender = vevent.getFirstProperty('organizer');
+      const person = sender ? personFrom(sender.getFirstValue(), sender.getParameter('cn')) : null;
+      return {
+        organizer: person?.email ?? person?.name ?? own.organizer,
+        attendees: vevent
+          .getAllProperties('attendee')
+          .map((a) => lower(personFrom(a.getFirstValue(), a.getParameter('cn')).email)),
+      };
+    })
+    // Without an organizer anywhere it's nobody's invitation, and iCloud emails nobody.
+    .filter((invitation) => invitation.organizer !== null);
+  return [own, ...overrides];
+}
+
 /**
  * Who the event belongs to. `own`: no attendees. `organizer`: the user sent it, and iCloud
  * emails the other attendees about changes. `invited`: someone else's invitation.
  */
-async function roleOf(caldav: CalDavClient, detail: EventDetail, myEmails: string[] = []) {
-  if (detail.attendees.length === 0) return { kind: 'own' as const, me: new Set<string>() };
+async function roleOf(caldav: CalDavClient, touched: Invitation[], myEmails: string[] = []) {
+  const invitations = touched.filter((i) => i.attendees.length > 0);
+  if (invitations.length === 0) return { kind: 'own' as const, me: new Set<string>() };
   const me = await ownerEmails(caldav, myEmails);
-  if (me.has(lower(detail.organizer?.email ?? null))) {
-    const notifies = [
-      ...new Set(detail.attendees.map((a) => lower(a.email)).filter((e) => e !== '' && !me.has(e))),
-    ];
-    return { kind: 'organizer' as const, me, notifies };
-  }
-  return { kind: 'invited' as const, me };
+  const others = invitations.find((i) => !me.has(lower(i.organizer)));
+  if (others) return { kind: 'invited' as const, me, from: others.organizer };
+  const notifies = [
+    ...new Set(invitations.flatMap((i) => i.attendees).filter((e) => e !== '' && !me.has(e))),
+  ];
+  return { kind: 'organizer' as const, me, notifies };
 }
 
 const scopeOf = (detail: EventDetail, recurrenceId: string | undefined) =>
@@ -172,10 +214,9 @@ const notifiesJson = (notifies: string[]) =>
       }
     : {};
 
-function invitationRefusal(detail: EventDetail, what: string) {
-  const from = detail.organizer?.email ?? detail.organizer?.name ?? 'someone else';
+function invitationRefusal(from: string | null, what: string) {
   return new CalendarEditError(
-    `This is an invitation from ${from}, so only they can ${what} it. Use ` +
+    `This is an invitation from ${from ?? 'someone else'}, so only they can ${what} it. Use ` +
       'calendar_respond_to_invitation to accept, decline or reply maybe. If that address is ' +
       'yours but not on your iCloud account, pass it in myEmails.',
   );
@@ -279,7 +320,17 @@ export function registerCalendarWriteTools(
           },
           commit: async (preview) => {
             if (!planned) throw new CalendarEditError('Nothing to create');
-            await caldav.putObject(planned.url, planned.ics, { create: true });
+            try {
+              await caldav.putObject(planned.url, planned.ics, { create: true });
+            } catch (error) {
+              if (!(error instanceof UnconfirmedWriteError)) throw error;
+              // A retry gets a new UID, so iCloud can't tell it's the same event.
+              throw new UnconfirmedWriteError(
+                `${error.message} If it was saved, its id is ${planned.id}, and creating it again ` +
+                  'would add a second copy.',
+                error.status,
+              );
+            }
             return { created: { id: planned.id, ...preview.event } };
           },
           audit: (preview, result) => ({
@@ -360,8 +411,8 @@ export function registerCalendarWriteTools(
           confirmToken: token,
           preview: async () => {
             const load = await loadEvent(caldav, eventId, recurrenceId, floatingZone);
-            const role = await roleOf(caldav, load.detail, myEmails);
-            if (role.kind === 'invited') throw invitationRefusal(load.detail, 'change');
+            const role = await roleOf(caldav, invitationsIn(load, recurrenceId), myEmails);
+            if (role.kind === 'invited') throw invitationRefusal(role.from, 'change');
             const { ics, keptOccurrences } = updatedEventIcs(load.ics, fields, {
               recurrenceId,
               floatingZone,
@@ -449,8 +500,12 @@ export function registerCalendarWriteTools(
           confirmToken: token,
           preview: async () => {
             const load = await loadEvent(caldav, args.eventId, args.recurrenceId, floatingZone);
-            const role = await roleOf(caldav, load.detail, args.myEmails);
-            if (role.kind === 'invited') throw invitationRefusal(load.detail, 'delete');
+            const role = await roleOf(
+              caldav,
+              invitationsIn(load, args.recurrenceId),
+              args.myEmails,
+            );
+            if (role.kind === 'invited') throw invitationRefusal(role.from, 'delete');
             const ics =
               args.recurrenceId === undefined
                 ? null
@@ -534,7 +589,7 @@ export function registerCalendarWriteTools(
           confirmToken: token,
           preview: async () => {
             const load = await loadEvent(caldav, args.eventId, args.recurrenceId, floatingZone);
-            const role = await roleOf(caldav, load.detail, args.myEmails);
+            const role = await roleOf(caldav, [invitationOf(load.detail)], args.myEmails);
             if (role.kind === 'own') {
               throw new CalendarEditError(
                 'This event has no attendees, so there is nothing to reply to.',

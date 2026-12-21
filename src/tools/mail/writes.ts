@@ -22,6 +22,24 @@ export class WriteRefusedError extends Error {
   override readonly name = 'WriteRefusedError';
 }
 
+/**
+ * A write was sent but iCloud never answered (a timeout or dropped connection), so it may have
+ * been applied: it must not read as "nothing happened, try again".
+ */
+export class UnconfirmedWriteError extends Error {
+  override readonly name = 'UnconfirmedWriteError';
+}
+
+/** Whether a failed APPEND certainly saved nothing: iCloud refused it, or it was never sent. */
+function wasRefused(error: unknown): boolean {
+  const { responseStatus, serverResponseCode } = (
+    typeof error === 'object' && error !== null ? error : {}
+  ) as { responseStatus?: string; serverResponseCode?: string };
+  return (
+    responseStatus === 'NO' || responseStatus === 'BAD' || serverResponseCode === 'APPENDLIMIT'
+  );
+}
+
 /** The only flags write tools may set or clear. Never `\Deleted`. */
 export type SettableFlag = '\\Seen' | '\\Flagged';
 const SETTABLE: readonly string[] = ['\\Seen', '\\Flagged'];
@@ -173,7 +191,19 @@ export async function saveDraft(
   draftsFolder: string,
   spec: DraftSpec,
 ): Promise<MoveResult> {
-  const saved = await session.append(draftsFolder, buildDraft(spec), ['\\Draft', '\\Seen']);
+  const content = buildDraft(spec);
+  let saved: Awaited<ReturnType<ImapWriteSession['append']>>;
+  try {
+    saved = await session.append(draftsFolder, content, ['\\Draft', '\\Seen']);
+  } catch (error) {
+    if (wasRefused(error)) throw error;
+    throw new UnconfirmedWriteError(
+      `iCloud did not confirm the draft; it may or may not have been saved to "${draftsFolder}". ` +
+        'Look for it there with mail_search_messages before trying again, because saving it ' +
+        'again would add a second copy.',
+      { cause: error },
+    );
+  }
   if (saved === false) {
     throw new WriteRefusedError(
       'iCloud did not save the draft. Check Drafts with mail_search_messages before trying again.',

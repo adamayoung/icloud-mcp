@@ -47,6 +47,7 @@ import {
   replySource,
   saveDraft,
   setFlag,
+  UnconfirmedWriteError,
   WriteRefusedError,
   type MessageRef,
   type MoveResult,
@@ -761,6 +762,12 @@ export function toToolError(context: ToolContext, tool: string, error: unknown):
     error instanceof WriteRefusedError ||
     error instanceof AttachmentError
   ) {
+    return errorResult(error.message);
+  }
+  if (error instanceof UnconfirmedWriteError) {
+    const { cause } = error;
+    const code = (cause as ImapErrorShape | undefined)?.code;
+    context.logger.error('IMAP write not confirmed', { tool, error: cause, code });
     return errorResult(error.message);
   }
 
