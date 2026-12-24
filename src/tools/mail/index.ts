@@ -128,7 +128,7 @@ export function createMailTools(
         {
           title: 'Search or list messages',
           description:
-            'List messages in one folder, newest first, optionally filtered. With no filters it ' +
+            'List messages in one folder, newest first by received date, optionally filtered. With no filters it ' +
             'lists the folder. Dates are whole days (YYYY-MM-DD) compared against the received ' +
             'date: `since` is inclusive, `before` is exclusive. Text filters are case-insensitive ' +
             'substring matches done by iCloud. Page with `offset` and the returned `nextOffset`.',
