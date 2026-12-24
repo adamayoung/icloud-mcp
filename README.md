@@ -334,7 +334,8 @@ the principal, like calendar. Reads send only `PROPFIND` and `REPORT`; the two w
 - **Search runs on the server, not in iCloud.** iCloud ignores parts of CardDAV filters, so each
   search lists the address book with a `Depth: 1` `PROPFIND`, fetches the cards in batches of 100
   with `addressbook-multiget`, and matches locally. (An unfiltered `addressbook-query` returned
-  no contacts from iCloud.) Phone numbers also match on digits alone (`7700900123`).
+  no contacts from iCloud.) Case and accents are ignored, and phone
+  numbers match however they are written (`07700 900123` finds `+44 7700 900123`).
 - **Groups are left out**, photos are never returned (only `hasPhoto`), and notes are cut at
   10,000 characters. Apple's labels (`_$!<Mobile>!$_`, `X-ABLabel`) come back as plain lowercase
   labels such as `mobile`, `home` or a custom one.

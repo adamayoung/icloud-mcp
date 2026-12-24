@@ -12,7 +12,7 @@ import {
   writeErrorResult,
 } from '../write.js';
 import { CardDavClient, CardDavError, type FetchFn } from './carddav.js';
-import { matches, parseVCard, summarize, type Contact } from './vcard.js';
+import { matches, parseVCard, samePhone, summarize, type Contact } from './vcard.js';
 import {
   applyFields,
   ContactInputError,
@@ -204,19 +204,16 @@ function fieldsOf(args: Record<string, unknown>): ContactFields {
   return fields;
 }
 
-const digitsOf = (s: string) => s.replace(/\D/g, '');
-
 /** Existing contacts a new one might duplicate: same name, email or phone number. */
 function duplicatesOf(contact: Contact, existing: Contact[]) {
   const emails = new Set(contact.emails.map((e) => e.value.toLowerCase()));
-  const phones = new Set(contact.phones.map((p) => digitsOf(p.value)).filter((d) => d.length >= 7));
   const name = contact.name.toLowerCase();
   return existing
     .filter(
       (other) =>
         other.name.toLowerCase() === name ||
         other.emails.some((e) => emails.has(e.value.toLowerCase())) ||
-        other.phones.some((p) => phones.has(digitsOf(p.value))),
+        other.phones.some((p) => contact.phones.some((mine) => samePhone(mine.value, p.value))),
     )
     .sort((a, b) => a.id.localeCompare(b.id))
     .slice(0, 10)
@@ -236,8 +233,8 @@ export function createContactsTools(options: ContactsToolsOptions = {}): ToolMod
           title: 'Search contacts',
           description:
             'Find iCloud contacts whose name, nickname, organization, job title, email or phone ' +
-            'number contains every word of the query (case-insensitive; phone numbers also match ' +
-            'on digits alone). Returns names, emails and phones, sorted by name, with the id to ' +
+            'number contains every word of the query (ignoring case and accents; phone numbers ' +
+            'match however they are written, e.g. 07700 900123 finds +44 7700 900123). Returns names, emails and phones, sorted by name, with the id to ' +
             'pass to contacts_get_contact. Groups are left out. Changes nothing.',
           inputSchema: z.object({
             query: z

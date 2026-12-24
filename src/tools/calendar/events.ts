@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import ICAL from 'ical.js';
+import { foldText } from '../../util/fold.js';
 import { FeedError } from './feed.js';
 import {
   formatDate,
@@ -584,11 +585,12 @@ function searchableText(event: IcalEvent): string {
   for (const property of component.getAllProperties('categories')) {
     parts.push(...(property.getValues() as unknown[]));
   }
-  return parts
-    .filter((p): p is string => typeof p === 'string')
-    .join('\n')
-    .replace(/mailto:/gi, '')
-    .toLowerCase();
+  return foldText(
+    parts
+      .filter((p): p is string => typeof p === 'string')
+      .join('\n')
+      .replace(/mailto:/gi, ''),
+  );
 }
 
 function isBusy(event: IcalEvent): boolean {
@@ -668,7 +670,7 @@ function expandSeries(
   options: ExpandOptions,
   feedOwner: string | null,
 ): ExpandedEvent[] {
-  const needle = options.text?.toLowerCase();
+  const needle = options.text === undefined ? undefined : foldText(options.text);
   const results: ExpandedEvent[] = [];
   const onUnreadable = options.onUnreadable ?? (() => undefined);
   for (const series of all) {

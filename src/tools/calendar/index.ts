@@ -179,6 +179,26 @@ function parseRange(
 }
 
 /**
+ * The error for calendar ids that don't exist. Callers often pass a calendar's name, so a name
+ * that matches is answered with the id to use instead.
+ */
+const noEvent = (eventId: string) =>
+  `No event with id ${eventId}. Use calendar_list_events or calendar_search_events to find ids.`;
+
+function unknownCalendars(unknown: string[], all: CalendarCollection[]): string {
+  const hints = unknown.flatMap((given) =>
+    all
+      .filter((c) => c.displayName?.trim().toLowerCase() === given.trim().toLowerCase())
+      .map((c) => `"${c.displayName}" has the id ${calendarIdOf(c.url)}`),
+  );
+  return (
+    `Unknown calendar id(s): ${unknown.join(', ')}. ` +
+    (hints.length > 0 ? `calendarIds takes ids, not names: ${hints.join('; ')}. ` : '') +
+    'Use calendar_list_calendars to find the ids.'
+  );
+}
+
+/**
  * Every occurrence overlapping `[start, end)` in the chosen calendars (all by default), sorted by
  * start then title. Returns an error message for unknown calendar ids.
  */
@@ -195,7 +215,7 @@ async function collectEvents(
   let selected = all;
   if (calendarIds !== undefined) {
     const unknown = calendarIds.filter((id) => !byId.has(id));
-    if (unknown.length > 0) return `Unknown calendar id(s): ${unknown.join(', ')}`;
+    if (unknown.length > 0) return unknownCalendars(unknown, all);
     selected = all.filter((c) => calendarIds.includes(calendarIdOf(c.url)));
   }
 
@@ -632,11 +652,11 @@ export function createCalendarTools(options: CalendarToolsOptions = {}): ToolMod
                 format,
               );
               if (!event && args.recurrenceId === undefined) {
-                return errorResult(`No event with id ${args.eventId}`);
+                return errorResult(noEvent(args.eventId));
               }
             } else {
               const object = await caldav.getObject(url);
-              if (!object) return errorResult(`No event with id ${args.eventId}`);
+              if (!object) return errorResult(noEvent(args.eventId));
               event = findEvent(
                 object.data,
                 { id: args.eventId, calendarId, calendarName },
@@ -716,13 +736,13 @@ export function createCalendarTools(options: CalendarToolsOptions = {}): ToolMod
               });
             } else {
               const object = await caldav.getObject(url);
-              if (!object) return errorResult(`No event with id ${args.eventId}`);
+              if (!object) return errorResult(noEvent(args.eventId));
               component = findEventComponent(object.data, args.recurrenceId, format);
             }
             if (!component) {
               return errorResult(
                 args.recurrenceId === undefined
-                  ? `No event with id ${args.eventId}`
+                  ? noEvent(args.eventId)
                   : `Event ${args.eventId} has no occurrence ${args.recurrenceId}`,
               );
             }

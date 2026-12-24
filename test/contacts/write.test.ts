@@ -197,6 +197,17 @@ describe('contacts write tools', () => {
       });
     });
 
+    it('spots the same phone number written with a country code', async () => {
+      const { call } = await connect();
+      const preview = await call('contacts_create_contact', {
+        given: 'Someone',
+        phones: [{ value: '+44 800 123456' }],
+      });
+      expect(preview.structuredContent?.preview).toMatchObject({
+        possibleDuplicates: [{ id: 'card/acme.vcf', name: 'Acme Ltd' }],
+      });
+    });
+
     it('marks a card with only an organization as a company', async () => {
       const { call, cards } = await connect();
       const preview = await call('contacts_create_contact', { organization: 'Globex' });
