@@ -28,16 +28,34 @@ export function stripHiddenMarkup(html: string): string {
     .replace(/;base64,[a-z0-9+/=\r\n]+/gi, ';base64,');
 }
 
-/** Normalise line endings and collapse long runs of blank lines. */
+/**
+ * Characters that show nothing: zero-width spaces and joiners, the word joiner, soft hyphen,
+ * combining grapheme joiner and BOM. Marketing mail pads its preview line with hundreds of them.
+ */
+const INVISIBLE_RUN = /(?:\u00ad|\u034f|\u200b|\u200c|\u200d|\u2060|\ufeff)+/g;
+
+/**
+ * Normalise line endings, drop invisible padding and collapse long runs of blank lines. A lone
+ * zero-width joiner or non-joiner between visible characters stays: emoji and some scripts need it.
+ */
 export function tidy(text: string): string {
   return (
     text
       .replace(/\r\n?/g, '\n')
+      .replace(INVISIBLE_RUN, (run, at: number, all: string) =>
+        /^(?:\u200c|\u200d)$/.test(run) && isVisible(all[at - 1]) && isVisible(all[at + 1])
+          ? run
+          : '',
+      )
       // The lookbehind keeps this linear: without it a long run of spaces takes quadratic time.
-      .replace(/(?<![ \t])[ \t]+\n/g, '\n')
+      .replace(/(?<![ \t\u00a0])[ \t\u00a0]+\n/g, '\n')
       .replace(/\n{3,}/g, '\n\n')
       .trim()
   );
+}
+
+function isVisible(char: string | undefined): boolean {
+  return char !== undefined && !/\s/.test(char);
 }
 
 /** Cut `text` to at most `max` characters, without splitting a surrogate pair. */

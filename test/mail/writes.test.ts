@@ -445,7 +445,7 @@ describe('mail write tools', () => {
     });
     const draft = (preview.data.preview as { draft: { body: string } }).draft;
     expect(draft.body).toMatch(
-      /^Thursday it is\.\n\nOn .*, Alice wrote:\n\n> Shall we get lunch\?\n> Thursday works\.\n$/,
+      /^Thursday it is\.\n\nOn \d{1,2} \w{3} \d{4} at \d\d:\d\d UTC, Alice wrote:\n\n> Shall we get lunch\?\n> Thursday works\.\n$/,
     );
     const raw = appended[0] ?? '';
     expect(raw).toContain('In-Reply-To: <1@example.com>\r\n');
