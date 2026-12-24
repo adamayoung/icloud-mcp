@@ -44,10 +44,10 @@ server.registerTool(
   {
     title: 'Short title',
     description: 'What it returns, how ids/dates work, and that it changes nothing.',
-    inputSchema: {
+    inputSchema: z.object({
       folder, // reuse shared zod fields where they exist
       limit: z.number().int().min(1).max(100).default(25),
-    },
+    }),
     annotations: READ_ONLY, // readOnlyHint: true, destructiveHint: false, openWorldHint: true
   },
   (args) => run('mail_<verb>_<noun>', async (s) => ({ ...(await yourOperation(s, args)) })),

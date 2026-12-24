@@ -1,5 +1,4 @@
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { AppleCredentials } from '../../src/auth/credentials.js';
@@ -30,7 +29,7 @@ function fakeNotes() {
         'notes_rename_note',
         {
           description: 'Rename a note',
-          inputSchema: { id: z.number().int(), text: z.string(), confirmToken },
+          inputSchema: z.object({ id: z.number().int(), text: z.string(), confirmToken }),
           annotations: WRITE,
         },
         async ({ confirmToken: token, ...args }) => {

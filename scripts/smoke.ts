@@ -9,8 +9,7 @@
  * sent as HTTP Basic auth; this script never prints them. Output contains real mail and calendar
  * data, so don't paste it into commits, PRs or issues.
  */
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 
 const out = (line = '') => process.stdout.write(`${line}\n`);
 const fail = (message: string): never => {

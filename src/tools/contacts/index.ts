@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import type { CallToolResult } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import type { ToolContext } from '../../mcp/context.js';
 import { errorResult, jsonResult } from '../result.js';
@@ -239,7 +239,7 @@ export function createContactsTools(options: ContactsToolsOptions = {}): ToolMod
             'number contains every word of the query (case-insensitive; phone numbers also match ' +
             'on digits alone). Returns names, emails and phones, sorted by name, with the id to ' +
             'pass to contacts_get_contact. Groups are left out. Changes nothing.',
-          inputSchema: {
+          inputSchema: z.object({
             query: z
               .string()
               .trim()
@@ -253,7 +253,7 @@ export function createContactsTools(options: ContactsToolsOptions = {}): ToolMod
               .max(MAX_LIMIT)
               .default(DEFAULT_LIMIT)
               .describe(`Maximum contacts to return (default ${DEFAULT_LIMIT}).`),
-          },
+          }),
           annotations: { title: 'Search contacts', ...READ_ONLY },
         },
         (args) =>
@@ -286,13 +286,13 @@ export function createContactsTools(options: ContactsToolsOptions = {}): ToolMod
             'Get one iCloud contact in full: names, organization, emails, phones, postal ' +
             'addresses, URLs, birthday and other dates, related names and note. Photos are not ' +
             'returned. Changes nothing.',
-          inputSchema: {
+          inputSchema: z.object({
             contactId: z
               .string()
               .min(3)
               .max(600)
               .describe('The contact id from contacts_search_contacts.'),
-          },
+          }),
           annotations: { title: 'Get contact', ...READ_ONLY },
         },
         (args) =>
@@ -320,7 +320,7 @@ export function createContactsTools(options: ContactsToolsOptions = {}): ToolMod
             'will be saved, plus any existing contacts with the same name, email or phone, so ' +
             'you can offer contacts_update_contact instead) and a confirmToken. Call again with ' +
             'the same arguments and the token, once the user agrees, to save it.',
-          inputSchema: { ...fieldShape(false), confirmToken },
+          inputSchema: z.object({ ...fieldShape(false), confirmToken }),
           annotations: { title: 'Create contact', ...WRITE },
         },
         ({ confirmToken: token, ...args }) =>
@@ -384,7 +384,7 @@ export function createContactsTools(options: ContactsToolsOptions = {}): ToolMod
             'nothing and returns a preview of each changed field (from, to) and a confirmToken. ' +
             'Call again with the same arguments and the token, once the user agrees, to save. ' +
             'Contact groups cannot be changed.',
-          inputSchema: {
+          inputSchema: z.object({
             contactId: z
               .string()
               .min(3)
@@ -392,7 +392,7 @@ export function createContactsTools(options: ContactsToolsOptions = {}): ToolMod
               .describe('The contact id from contacts_search_contacts.'),
             ...fieldShape(true),
             confirmToken,
-          },
+          }),
           annotations: { title: 'Update contact', ...DESTRUCTIVE_WRITE },
         },
         ({ confirmToken: token, ...args }) =>

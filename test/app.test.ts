@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { loadConfig } from '../src/config.js';
 import { createApp } from '../src/http/app.js';
-import { jsonResult } from '../src/tools/result.js';
+import { errorResult, jsonResult } from '../src/tools/result.js';
 import type { ToolModule } from '../src/tools/types.js';
 import { createLogger } from '../src/util/logger.js';
 
@@ -27,7 +27,7 @@ const probeTools: ToolModule = {
       'stamp',
       {
         description: 'Issue or check a confirm token',
-        inputSchema: { token: z.string().optional() },
+        inputSchema: z.object({ token: z.string().optional() }),
       },
       ({ token }) =>
         jsonResult(
@@ -38,13 +38,13 @@ const probeTools: ToolModule = {
     );
     server.registerTool(
       'reject',
-      { description: 'Simulate iCloud rejecting the password', inputSchema: { n: z.number() } },
+      {
+        description: 'Simulate iCloud rejecting the password',
+        inputSchema: z.object({ n: z.number() }),
+      },
       () => {
         context.reportAuthFailure();
-        return {
-          content: [{ type: 'text', text: 'iCloud rejected the credentials' }],
-          isError: true,
-        };
+        return errorResult('iCloud rejected the credentials');
       },
     );
   },
@@ -121,6 +121,7 @@ describe('HTTP app', () => {
     expect(init.status).toBe(200);
     expect(init.body.result.serverInfo.name).toBe('icloud-mcp');
     expect(init.headers['mcp-session-id']).toBeUndefined(); // stateless
+    expect(init.headers['content-type']).toMatch(/^application\/json/); // never an SSE stream
 
     const list = await request(app)
       .post('/mcp')
@@ -132,6 +133,24 @@ describe('HTTP app', () => {
       'stamp',
       'reject',
     ]);
+  });
+
+  it('answers tool calls with plain JSON, and unknown tools with a JSON-RPC error', async () => {
+    const { app } = setup();
+    const call = (name: string, args: Record<string, unknown>) =>
+      request(app)
+        .post('/mcp')
+        .set(MCP_HEADERS)
+        .set('Authorization', AUTH)
+        .send(rpc('tools/call', { name, arguments: args }));
+    const ok = await call('whoami', {});
+    expect(ok.headers['content-type']).toMatch(/^application\/json/);
+    expect(ok.body.result.isError).toBeUndefined();
+    const invalid = await call('reject', { n: 'one' });
+    expect(invalid.body.result.isError).toBe(true);
+    expect(invalid.body.result.content[0].text).toContain('Input validation error');
+    const unknown = await call('nope', {});
+    expect(unknown.body.error).toMatchObject({ code: -32602, message: 'Tool nope not found' });
   });
 
   it('gives tool handlers the credentials of their own request only', async () => {
@@ -333,6 +352,11 @@ describe('HTTP app', () => {
       .set('Authorization', AUTH)
       .send(initialize);
     expect(bad.status).toBe(403);
+    expect(bad.body).toEqual({
+      jsonrpc: '2.0',
+      error: { code: -32000, message: 'Invalid Host: evil.example.com' },
+      id: null,
+    });
     const good = await request(app)
       .post('/mcp')
       .set(MCP_HEADERS)

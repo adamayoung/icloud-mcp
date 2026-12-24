@@ -1,5 +1,4 @@
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import type { ToolAnnotations } from '@modelcontextprotocol/sdk/types.js';
+import { McpServer, type ToolAnnotations } from '@modelcontextprotocol/server';
 import { callRefusalMessage, type ToolCallLimiter } from '../auth/callLimiter.js';
 import { errorResult } from '../tools/result.js';
 import { defaultToolModules, type ToolModule } from '../tools/index.js';

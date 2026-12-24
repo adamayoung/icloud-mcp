@@ -20,7 +20,7 @@ client ──POST /mcp──▶ request log ─▶ ALLOWED_HOSTS check ─▶ mc
           └─ every registerTool is wrapped: ToolCallLimiter.take(appleId, read|write)
                      │
                      ▼
-        StreamableHTTPServerTransport (no session id, JSON response)
+        NodeStreamableHTTPServerTransport (no session id, JSON response)
           └─ tool handler ─▶ one IMAP / CalDAV / CardDAV connection ─▶ closed in finally
                      │
         res 'close' ─▶ transport.close(), server.close()
@@ -52,7 +52,9 @@ client ──POST /mcp──▶ request log ─▶ ALLOWED_HOSTS check ─▶ mc
 ### OAuth without a token store
 
 `src/oauth/` implements the SDK's `OAuthServerProvider` (dynamic client registration, PKCE,
-RFC 9207 `iss`). Every artifact is an AES-256-GCM envelope from `TokenSealer`
+RFC 9207 `iss`). SDK v2 dropped its authorization server, so this comes from
+`@modelcontextprotocol/server-legacy/auth`, a frozen copy of v1's that goes away in v3: the endpoints
+need a home of their own before then. Every artifact is an AES-256-GCM envelope from `TokenSealer`
 (`src/oauth/sealer.ts`) keyed by `OAUTH_TOKEN_KEY`, with a purpose label so one kind can't be
 replayed as another:
 

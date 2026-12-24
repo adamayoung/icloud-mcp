@@ -1,4 +1,4 @@
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import type { CallToolResult } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import type { ToolContext } from '../../mcp/context.js';
 import { CalDavClient, CalDavError, ICLOUD_CALDAV_URL, type FetchFn } from '../calendar/caldav.js';
@@ -95,7 +95,7 @@ export function createAccountTools(options: AccountToolsOptions = {}): ToolModul
             'flag; never bodies) and, per calendar, events added, changed or removed. Every call ' +
             'returns a fresh cursor to use next. A folder or calendar in state "reset" could not ' +
             'be compared (iCloud rebuilt its ids) and starts again from now. Never marks mail read.',
-          inputSchema: {
+          inputSchema: z.object({
             cursor: z
               .string()
               .min(1)
@@ -125,7 +125,7 @@ export function createAccountTools(options: AccountToolsOptions = {}): ToolModul
               .refine(isValidTimeZone, 'Must be an IANA time zone such as Europe/London')
               .optional()
               .describe('IANA time zone to show event times in. Defaults to each event’s own.'),
-          },
+          }),
           annotations: READ_ONLY,
         },
         (args) =>

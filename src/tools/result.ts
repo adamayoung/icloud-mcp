@@ -1,4 +1,4 @@
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import type { CallToolResult } from '@modelcontextprotocol/server';
 
 /** A successful tool result carrying JSON (pretty-printed text plus structured content). */
 export function jsonResult(data: Record<string, unknown>): CallToolResult {

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import type { ToolContext } from '../../mcp/context.js';
 import { errorResult, jsonResult } from '../result.js';
@@ -255,7 +255,7 @@ export function registerCalendarWriteTools(
         'only returns a preview of the event and a confirmToken; call again with the same ' +
         'arguments plus the token, once the user agrees, to create it. A date-only start ' +
         '(2026-12-03) makes an all-day event.',
-      inputSchema: {
+      inputSchema: z.object({
         calendarId: z
           .string()
           .max(255)
@@ -287,7 +287,7 @@ export function registerCalendarWriteTools(
         alarmMinutesBefore: alarmsArg.optional(),
         recurrenceRule: recurrenceRuleArg.optional(),
         confirmToken,
-      },
+      }),
       annotations: WRITE,
     },
     ({ confirmToken: token, ...args }) =>
@@ -357,7 +357,7 @@ export function registerCalendarWriteTools(
         'attendees, iCloud emails them the change; the preview lists them under notifies. ' +
         'Called without confirmToken it only returns a preview; call again with the same ' +
         'arguments plus the token, once the user agrees, to apply it.',
-      inputSchema: {
+      inputSchema: z.object({
         eventId: eventIdArg,
         recurrenceId: recurrenceIdArg,
         title: titleArg.optional().describe('New title.'),
@@ -392,7 +392,7 @@ export function registerCalendarWriteTools(
           ),
         myEmails: organizerEmailsArg,
         confirmToken,
-      },
+      }),
       annotations: DESTRUCTIVE_WRITE,
     },
     ({ confirmToken: token, ...args }) =>
@@ -480,13 +480,13 @@ export function registerCalendarWriteTools(
         'organized it with attendees, iCloud emails them a cancellation; the preview lists ' +
         'them under notifies. Called without confirmToken it only returns a preview; call again ' +
         'with the same arguments plus the token, once the user agrees, to delete it.',
-      inputSchema: {
+      inputSchema: z.object({
         eventId: eventIdArg,
         recurrenceId: recurrenceIdArg,
         timeZone: timeZoneArg.describe(listedTimeZoneDescription),
         myEmails: organizerEmailsArg,
         confirmToken,
-      },
+      }),
       annotations: DESTRUCTIVE_WRITE,
     },
     ({ confirmToken: token, ...args }) =>
@@ -558,7 +558,7 @@ export function registerCalendarWriteTools(
         'call again with the same arguments plus the token, once the user agrees, to reply. ' +
         'Invitations in subscribed calendars (e.g. a work Google Calendar) can’t be answered ' +
         'here: reply in that calendar.',
-      inputSchema: {
+      inputSchema: z.object({
         eventId: eventIdArg,
         recurrenceId: recurrenceIdArg,
         response: z
@@ -574,7 +574,7 @@ export function registerCalendarWriteTools(
           ),
         timeZone: timeZoneArg.describe(listedTimeZoneDescription),
         confirmToken,
-      },
+      }),
       annotations: WRITE,
     },
     ({ confirmToken: token, ...args }) =>
