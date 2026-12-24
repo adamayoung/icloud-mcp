@@ -451,8 +451,8 @@ the source for any other path to a permanent delete. iCloud itself empties Trash
 
 iCloud IMAP has no cross-folder search (no `MULTISEARCH`), so `mail_search_all_folders` opens
 each folder with `EXAMINE`, runs `SEARCH`, and fetches only the received date of the matches.
-For more than a few folders it opens up to four extra connections with the same credentials
-(one per 8 folders, five in all) that take folders from a shared queue, and closes them before
+For more than a few folders it opens up to nine extra connections with the same credentials
+(one per 8 folders, ten in all) that take folders from a shared queue, and closes them before
 the result is returned; if iCloud refuses an extra connection the search carries on with fewer.
 Inbox, Sent and Archive go first, then the largest folders, so running out of time loses the
 least likely ones. It then merges the matches and fetches full summaries for the requested
