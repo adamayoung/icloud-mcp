@@ -29,11 +29,11 @@ iCloud account (see `.claude/skills/icloud-smoke-test`).
 
 ## Endpoints
 
-| Method & path     | Auth            | Purpose                                                       |
-| ----------------- | --------------- | ------------------------------------------------------------- |
-| `POST /mcp`       | Basic or Bearer | MCP Streamable HTTP endpoint (stateless, JSON responses)      |
-| `GET/DELETE /mcp` | n/a             | `405`: no standalone SSE stream or sessions in stateless mode |
-| `GET /healthz`    | none            | Liveness: `{"status":"ok","version":"…"}`                     |
+| Method & path     | Auth            | Purpose                                                                                                     |
+| ----------------- | --------------- | ----------------------------------------------------------------------------------------------------------- |
+| `POST /mcp`       | Basic or Bearer | MCP Streamable HTTP endpoint (stateless, JSON responses), for protocol revision 2026-07-28 and earlier ones |
+| `GET/DELETE /mcp` | n/a             | `405`: no standalone SSE stream or sessions in stateless mode                                               |
+| `GET /healthz`    | none            | Liveness: `{"status":"ok","version":"…"}`                                                                   |
 
 With OAuth on (`PUBLIC_URL` and `OAUTH_TOKEN_KEY` set), the server is also its own OAuth 2.1
 authorization server:

@@ -16,16 +16,24 @@ client ──POST /mcp──▶ request log ─▶ ALLOWED_HOSTS check ─▶ mc
                       confirmations (bound to this Apple ID), client }
                      │
                      ▼
+        serveMcp(req, res, createServer): which protocol does the client speak?
+                     │
+                     ▼
         createMcpServer(context, defaultToolModules, { limiter })
           └─ every registerTool is wrapped: ToolCallLimiter.take(appleId, read|write)
                      │
                      ▼
-        NodeStreamableHTTPServerTransport (no session id, JSON response)
+        createMcpHandler (2026-07-28) or NodeStreamableHTTPServerTransport (earlier)
           └─ tool handler ─▶ one IMAP / CalDAV / CardDAV connection ─▶ closed in finally
                      │
         res 'close' ─▶ transport.close(), server.close()
 ```
 
+- **Two protocol generations.** `src/http/serveMcp.ts` serves MCP 2026-07-28, where each request
+  describes itself, and the earlier revisions that begin with `initialize`. Both get plain JSON
+  responses. `subscriptions/listen` is refused: nothing here notifies, and the SDK would hold the
+  stream open for as long as the client liked. SDK error messages quote headers and bodies, so only
+  their name and code are logged.
 - **Stateless.** `src/http/app.ts` builds a new `McpServer` and transport for every `POST /mcp`
   and drops them when the response closes. `GET`/`DELETE /mcp` return 405: there are no sessions
   and no standalone SSE stream. Nothing keyed by account survives a request except the two

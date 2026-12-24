@@ -28,7 +28,11 @@ export function createMcpServer(
 ): McpServer {
   const server = new McpServer(
     { name: SERVER_NAME, version: SERVER_VERSION },
-    { instructions: SERVER_INSTRUCTIONS },
+    {
+      instructions: SERVER_INSTRUCTIONS,
+      // The tools only change with a deploy, and there is no stream to announce it on.
+      capabilities: { tools: { listChanged: false } },
+    },
   );
   if (options.onToolCall !== undefined) trackToolCalls(server, options.onToolCall);
   if (options.limiter !== undefined) limitToolCalls(server, context, options.limiter);
