@@ -79,12 +79,11 @@ interface Hit {
 /**
  * Most IMAP connections one search uses, the caller's own included. iCloud searches one folder at
  * a time per connection and each folder costs a few round trips, so a handful of connections in
- * parallel cuts a ~170-folder search from about a minute to seconds. Nearly all of the time is
- * iCloud opening and searching each folder, so more connections shorten it almost in proportion
- * (15 at once were measured working). Kept well below that because iCloud caps connections per
- * account, and the user's own Mail apps hold some of them.
+ * parallel cuts a ~170-folder search from about a minute to seconds. Ten were tried against
+ * real iCloud and a full search took as long as with five. Kept small because iCloud caps
+ * connections per account, and the user's own Mail apps hold some of them.
  */
-export const MAX_CONNECTIONS = 10;
+export const MAX_CONNECTIONS = 5;
 
 /**
  * Default time budget. Long enough for a slow day at iCloud, with room left to connect and fetch

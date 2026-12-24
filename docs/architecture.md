@@ -98,7 +98,7 @@ iCloud" message). Errors go back as tool results (`isError: true`), not protocol
 - **IMAP**: `withImapSession` opens one connection (`logger: false`) and logs out in `finally`.
   `ImapSession` is a `Pick` of read-only `ImapFlow` methods; folders open with
   `withReadOnlyMailbox` (EXAMINE) and bodies use BODY.PEEK, so reads can't set `\Seen`.
-  `mail_search_all_folders` (`searchAll.ts`) is the one tool allowed up to 10 connections.
+  `mail_search_all_folders` (`searchAll.ts`) is the one tool allowed up to 5 connections.
 - **CalDAV / CardDAV**: `#send` in each client sends `PROPFIND`/`REPORT`, follows redirects by
   hand and checks every hop against `*.icloud.com` over HTTPS before attaching credentials.
 - **Subscribed calendars** (`feed.ts`): the only uncredentialed fetch, to a URL iCloud gave us.
@@ -157,7 +157,7 @@ return { status: 'preview', preview,          binding differs? ── return { s
 | Tool calls (read/write) | `src/auth/callLimiter.ts` | hash of the Apple ID | 120/min 1500/h, 30/min 300/h |
 | Request body            | `express.json`            | per request          | 1 MB                         |
 | Attachment content      | `attachment/content.ts`   | per call             | 10 MB                        |
-| IMAP connections        | `searchAll.ts`            | per call             | 10                           |
+| IMAP connections        | `searchAll.ts`            | per call             | 5                            |
 
 The call limiter wraps `server.registerTool` in `createMcpServer`, so every tool is counted
 without opting in. A write's preview call counts as a write.
