@@ -1,5 +1,4 @@
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { callRefusalMessage, ToolCallLimiter } from '../src/auth/callLimiter.js';
@@ -97,7 +96,11 @@ describe('createMcpServer with a call limiter', () => {
       register(server) {
         server.registerTool(
           'fake_read',
-          { description: 'read', inputSchema: { n: z.number().int() }, annotations: READ_ONLY },
+          {
+            description: 'read',
+            inputSchema: z.object({ n: z.number().int() }),
+            annotations: READ_ONLY,
+          },
           ({ n }) => {
             ran.push(`read ${n}`);
             return jsonResult({ n });

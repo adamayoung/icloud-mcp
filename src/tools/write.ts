@@ -1,4 +1,4 @@
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import type { CallToolResult } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import { auditWrite, type AuditTarget } from '../audit/audit.js';
 import type { ToolContext } from '../mcp/context.js';

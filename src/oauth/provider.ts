@@ -1,4 +1,8 @@
-import type { OAuthRegisteredClientsStore } from '@modelcontextprotocol/sdk/server/auth/clients.js';
+import type {
+  AuthInfo,
+  OAuthClientInformationFull,
+  OAuthTokens,
+} from '@modelcontextprotocol/server';
 import {
   InvalidClientMetadataError,
   InvalidGrantError,
@@ -6,16 +10,12 @@ import {
   InvalidTargetError,
   InvalidTokenError,
   ServerError,
-} from '@modelcontextprotocol/sdk/server/auth/errors.js';
+} from '@modelcontextprotocol/server-legacy/auth';
 import type {
+  OAuthRegisteredClientsStore,
   AuthorizationParams,
   OAuthServerProvider,
-} from '@modelcontextprotocol/sdk/server/auth/provider.js';
-import type { AuthInfo } from '@modelcontextprotocol/sdk/server/auth/types.js';
-import type {
-  OAuthClientInformationFull,
-  OAuthTokens,
-} from '@modelcontextprotocol/sdk/shared/auth.js';
+} from '@modelcontextprotocol/server-legacy/auth';
 import type { Response } from 'express';
 import { z } from 'zod';
 import { AppleCredentials } from '../auth/credentials.js';

@@ -1,8 +1,8 @@
-import { metadataHandler } from '@modelcontextprotocol/sdk/server/auth/handlers/metadata.js';
 import {
+  metadataHandler,
   createOAuthMetadata,
   mcpAuthRouter,
-} from '@modelcontextprotocol/sdk/server/auth/router.js';
+} from '@modelcontextprotocol/server-legacy/auth';
 import express, { type Request, type RequestHandler, type Response, Router } from 'express';
 import { z } from 'zod';
 import type { ToolCallLimiter } from '../auth/callLimiter.js';
@@ -45,7 +45,8 @@ const LoginForm = z.object({
  * The server's own OAuth 2.1 authorization server, so Claude.ai, Desktop and mobile (which only
  * speak OAuth to custom connectors) can use it. The user signs in with their Apple ID and an
  * app-specific password on our page; we check them with iCloud and hand Claude sealed tokens that
- * carry them. The MCP SDK's router supplies the standard endpoints and metadata.
+ * carry them. The MCP SDK's v1 router, kept in its server-legacy package, supplies the standard
+ * endpoints and metadata, and adds the RFC 9207 `iss` to /authorize redirects.
  */
 export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
   const { config, allowedAppleIds, limiter, callLimiter, verifier, logger } = options;
@@ -74,13 +75,6 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
   const metadata = createOAuthMetadata({ provider, issuerUrl: issuer });
 
   const router = Router();
-  // RFC 9207: we send `iss` on every authorization response (see withIssuer), and say so. ChatGPT
-  // only uses its stable callback URL for servers that do. Served ahead of the SDK's copy.
-  router.use(
-    '/.well-known/oauth-authorization-server',
-    metadataHandler({ ...metadata, authorization_response_iss_parameter_supported: true }),
-  );
-  router.use('/authorize', withIssuer(issuer.href));
   router.use('/token', basicClientAuth);
   router.post(
     '/login',
@@ -120,25 +114,6 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
     router,
     provider,
     resourceMetadataUrl: new URL('/.well-known/oauth-protected-resource/mcp', issuer).href,
-  };
-}
-
-/**
- * The SDK's /authorize sends error redirects without `iss`. RFC 9207 wants it on every response,
- * so add it to any redirect that lacks it.
- */
-function withIssuer(issuer: string): RequestHandler {
-  return (_req, res, next) => {
-    const redirect = res.redirect.bind(res) as (status: number, url: string) => void;
-    res.redirect = ((status: number, url: string) => {
-      if (URL.canParse(url)) {
-        const target = new URL(url);
-        if (!target.searchParams.has('iss')) target.searchParams.set('iss', issuer);
-        url = target.href;
-      }
-      redirect(status, url);
-    }) as Response['redirect'];
-    next();
   };
 }
 

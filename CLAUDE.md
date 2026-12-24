@@ -1,7 +1,8 @@
 # CLAUDE.md
 
 MCP server for iCloud Mail (IMAP), Calendar (CalDAV) and Contacts (CardDAV), served over the MCP
-Streamable HTTP transport. TypeScript, ESM, Node >= 22, official `@modelcontextprotocol/sdk`,
+Streamable HTTP transport. TypeScript, ESM, Node >= 22, official MCP SDK v2
+(`@modelcontextprotocol/server`, `/node`, `/server-legacy` for OAuth; `/client` in tests),
 Express 5, zod 4, vitest.
 
 - `README.md`: user-facing docs (endpoints, config, auth design, tool tables).
@@ -127,6 +128,7 @@ src/config.ts                env vars, validated with zod (HOST, PORT, LOG_LEVEL
                              TRUST_PROXY, PUBLIC_URL, OAUTH_*)
 src/version.ts               SERVER_NAME / SERVER_VERSION (shown by /healthz)
 src/util/logger.ts           JSON line logger (the only way to log; no-console is a lint error)
+src/http/hostCheck.ts        ALLOWED_HOSTS check for /mcp
 src/http/app.ts              Express: /healthz, POST /mcp (stateless), request log, error handler
 src/auth/                    credentials.ts (AppleCredentials + Basic parser), middleware.ts
                              (mcpAuth: Basic or bearer, 401/403/429), rateLimiter.ts
@@ -185,7 +187,7 @@ infra/                       Bicep for Azure App Service (app.bicep, incl. Log A
   The default export (`mailTools`, `calendarTools`) is listed in `src/tools/index.ts`.
 - `register(server, context)` runs once per request and calls `server.registerTool` with a name,
   a config (`title`, `description`, `inputSchema`, `annotations`) and a handler. `inputSchema` is
-  a raw zod shape with `.describe()` on every field; bound sizes (`.max()`) and give defaults.
+  a `z.object({...})` with `.describe()` on every field; bound sizes (`.max()`) and give defaults.
 - Tool names are `<area>_<verb>_<noun>` in snake case (`mail_search_messages`,
   `calendar_get_event`).
 - Keep the upstream logic in plain functions (`operations.ts`, `caldav.ts`, `events.ts`) and the

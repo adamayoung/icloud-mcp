@@ -1,4 +1,4 @@
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import type { CallToolResult } from '@modelcontextprotocol/server';
 import { extractText, getDocumentProxy } from 'unpdf';
 import { htmlToPlainText, tidy, truncate } from '../mail/text.js';
 

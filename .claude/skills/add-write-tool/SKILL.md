@@ -58,7 +58,7 @@ server.registerTool(
     description:
       'What it changes. Two steps: without confirmToken it returns a preview and a ' +
       'confirmToken and changes nothing.',
-    inputSchema: { ...ids, field: z.string().max(200).describe('…'), confirmToken },
+    inputSchema: z.object({ ...ids, field: z.string().max(200).describe('…'), confirmToken }),
     annotations: WRITE, // DESTRUCTIVE_WRITE if it removes or replaces something
   },
   ({ confirmToken: token, ...args }) =>

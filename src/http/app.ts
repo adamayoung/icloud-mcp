@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { hostHeaderValidation } from '@modelcontextprotocol/sdk/server/middleware/hostHeaderValidation.js';
-import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import { NodeStreamableHTTPServerTransport } from '@modelcontextprotocol/node';
 import express, {
   type ErrorRequestHandler,
   type Express,
@@ -19,6 +18,7 @@ import { defaultToolModules, type ToolModule } from '../tools/index.js';
 import type { Logger } from '../util/logger.js';
 import { SERVER_VERSION } from '../version.js';
 import { WriteConfirmer } from '../write/confirm.js';
+import { hostCheck } from './hostCheck.js';
 
 const minute = 60_000;
 const hour = 60 * minute;
@@ -115,7 +115,7 @@ export function createApp(config: Config, deps: AppDependencies): Express {
 
   const mcp = express.Router();
   if (config.allowedHosts.length > 0) {
-    mcp.use(hostHeaderValidation([...config.allowedHosts]));
+    mcp.use(hostCheck(config.allowedHosts));
   }
   mcp.post(
     '/',
@@ -157,7 +157,7 @@ export function createApp(config: Config, deps: AppDependencies): Express {
         // tool has heard back from iCloud.
         onToolCall: scheme === 'basic' ? () => limiter.hold(clientKey, credentials) : undefined,
       });
-      const transport = new StreamableHTTPServerTransport({
+      const transport = new NodeStreamableHTTPServerTransport({
         sessionIdGenerator: undefined,
         enableJsonResponse: true,
       });
