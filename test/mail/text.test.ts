@@ -27,7 +27,8 @@ describe('tidy', () => {
   });
 
   it('drops invisible padding but keeps joiners inside emoji', () => {
-    const padding = '\ufeff\u034f '.repeat(50);
+    // Zero-width characters mixed with plain, no-break and figure spaces.
+    const padding = '\ufeff\u034f \u00a0\u2007'.repeat(50);
     expect(tidy(`Thanks for your order. ${padding}\n\n\u200d\n\u200d\nHey\u00ad there\u200b`)).toBe(
       'Thanks for your order.\n\nHey there',
     );
