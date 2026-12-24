@@ -8,6 +8,7 @@ import {
   messagesInUidRange,
   NotFoundError,
   readMessage,
+  MAX_DATE_SORTED,
   searchMessages,
   SearchRefusedError,
   StatusFailedError,
@@ -140,6 +141,38 @@ describe('searchMessages', () => {
       size: 1000,
       messageId: '<5@example.com>',
     });
+  });
+
+  it('orders by received date, not UID, so filed mail comes newest first', async () => {
+    // UIDs follow the order mail was moved into a folder, not when it arrived.
+    const day = (d: number) => new Date(Date.UTC(2026, 6, d));
+    const { session } = createFakeSession({
+      INBOX: {
+        messages: [
+          message(1, { internalDate: day(21) }),
+          message(2, { internalDate: day(30) }),
+          message(3, { internalDate: day(24) }),
+          message(4, { internalDate: day(24) }),
+        ],
+      },
+    });
+
+    const first = await searchMessages(session, criteria({ limit: 3 }));
+    expect(first.messages.map((m) => m.uid)).toEqual([2, 4, 3]);
+    expect(first.nextOffset).toBe(3);
+    const rest = await searchMessages(session, criteria({ limit: 3, offset: 3 }));
+    expect(rest.messages.map((m) => m.uid)).toEqual([1]);
+  });
+
+  it('falls back to UID order past the date-sorting limit', async () => {
+    const uids = Array.from({ length: MAX_DATE_SORTED + 1 }, (_, i) => i + 1);
+    const { session } = createFakeSession({
+      INBOX: { messages: [message(1), message(2)], searchResult: uids },
+    });
+    const page = await searchMessages(session, criteria({ limit: 2, offset: MAX_DATE_SORTED - 1 }));
+    expect(page.total).toBe(MAX_DATE_SORTED + 1);
+    expect(page.messages.map((m) => m.uid)).toEqual([2, 1]);
+    expect(session.fetchAll).toHaveBeenCalledTimes(1);
   });
 
   it('pages to the end', async () => {

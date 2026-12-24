@@ -7,6 +7,7 @@ import type {
 } from 'imapflow';
 import { assertWithinLimit, MAX_ATTACHMENT_BYTES } from '../attachment/content.js';
 import { analyseStructure, type AttachmentInfo, type BodySection, type TextPart } from './mime.js';
+import { toSequenceSet } from './searchAll.js';
 import { withReadOnlyMailbox, type ImapSession } from './session.js';
 import { htmlToPlainText, stripHiddenMarkup, tidy, truncate } from './text.js';
 
@@ -173,20 +174,52 @@ export const SUMMARY_FETCH = {
   bodyStructure: true,
 } as const;
 
-/** Newest first (highest UID first), paged with `offset`/`limit`. */
+/** Most matches `searchMessages` reads the received date of to put them in order. */
+export const MAX_DATE_SORTED = 5000;
+
+/**
+ * Order matching UIDs newest first by received date (INTERNALDATE). UID order alone is wrong for
+ * filed mail: a folder's UIDs follow the order messages were moved into it, not when they arrived.
+ * Past `MAX_DATE_SORTED` matches it falls back to UID order rather than read every date.
+ */
+async function newestFirst(session: ImapSession, found: number[]): Promise<number[]> {
+  const byUid = found.slice().sort((a, b) => b - a);
+  if (byUid.length < 2 || byUid.length > MAX_DATE_SORTED) return byUid;
+  const fetched = await session.fetchAll(
+    toSequenceSet(byUid),
+    { uid: true, internalDate: true },
+    { uid: true },
+  );
+  const received = new Map<number, number>();
+  for (const m of fetched) {
+    const time = m.internalDate === undefined ? NaN : new Date(m.internalDate).getTime();
+    if (!Number.isNaN(time)) received.set(m.uid, time);
+  }
+  // A message without a date sorts as the oldest; ties keep UID order.
+  const timeOf = (uid: number) => received.get(uid) ?? -Infinity;
+  return byUid.sort((a, b) => {
+    const [ta, tb] = [timeOf(a), timeOf(b)];
+    return ta === tb ? b - a : tb > ta ? 1 : -1;
+  });
+}
+
+/** Newest first by received date, paged with `offset`/`limit`. */
 export async function searchMessages(
   session: ImapSession,
   criteria: SearchCriteria,
 ): Promise<SearchPage> {
   return withReadOnlyMailbox(session, criteria.folder, async () => {
     const found = await searchUids(session, toSearchQuery(criteria));
-    const uids = found.slice().sort((a, b) => b - a);
+    const uids = await newestFirst(session, found);
     const page = uids.slice(criteria.offset, criteria.offset + criteria.limit);
 
     let messages: MessageSummary[] = [];
     if (page.length > 0) {
       const fetched = await session.fetchAll(page.join(','), SUMMARY_FETCH, { uid: true });
-      messages = fetched.map(toSummary).sort((a, b) => b.uid - a.uid);
+      const order = new Map(page.map((uid, i) => [uid, i]));
+      messages = fetched
+        .map(toSummary)
+        .sort((a, b) => (order.get(a.uid) ?? 0) - (order.get(b.uid) ?? 0));
     }
 
     const end = criteria.offset + page.length;

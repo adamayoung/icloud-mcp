@@ -80,10 +80,29 @@ export function quoteReply(
   original: { date: string | null; from: string | null; body: string },
 ): string {
   const who = original.from ?? 'someone';
-  const when = original.date === null ? '' : `On ${original.date}, `;
+  const when = original.date === null ? '' : `On ${readableDate(original.date)}, `;
   const quoted = original.body
     .split('\n')
     .map((line) => (line === '' ? '>' : `> ${line}`))
     .join('\n');
   return `${text.replace(/\s+$/, '')}\n\n${when}${who} wrote:\n\n${quoted}\n`;
+}
+
+const QUOTE_DATE = new Intl.DateTimeFormat('en-GB', {
+  day: 'numeric',
+  month: 'short',
+  year: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+  timeZone: 'UTC',
+});
+
+/** An ISO date as a person would write it in a reply, e.g. "14 Dec 2026 at 16:30 UTC". */
+function readableDate(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  const part = (type: Intl.DateTimeFormatPartTypes) =>
+    QUOTE_DATE.formatToParts(date).find((p) => p.type === type)?.value ?? '';
+  return `${part('day')} ${part('month')} ${part('year')} at ${part('hour')}:${part('minute')} UTC`;
 }

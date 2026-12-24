@@ -28,7 +28,7 @@ import {
   searchMessages,
   SearchRefusedError,
 } from './operations.js';
-import { searchAllFolders } from './searchAll.js';
+import { DEFAULT_TIME_BUDGET_SECONDS, searchAllFolders } from './searchAll.js';
 import {
   connectToICloud,
   withImapSession,
@@ -128,7 +128,7 @@ export function createMailTools(
         {
           title: 'Search or list messages',
           description:
-            'List messages in one folder, newest first, optionally filtered. With no filters it ' +
+            'List messages in one folder, newest first by received date, optionally filtered. With no filters it ' +
             'lists the folder. Dates are whole days (YYYY-MM-DD) compared against the received ' +
             'date: `since` is inclusive, `before` is exclusive. Text filters are case-insensitive ' +
             'substring matches done by iCloud. Page with `offset` and the returned `nextOffset`.',
@@ -178,7 +178,7 @@ export function createMailTools(
               .int()
               .min(5)
               .max(120)
-              .default(25)
+              .default(DEFAULT_TIME_BUDGET_SECONDS)
               .describe('Stop searching new folders after this many seconds.'),
             limit: z.number().int().min(1).max(50).default(25).describe('Messages per page.'),
             offset: z.number().int().min(0).max(1000).default(0).describe('Messages to skip.'),

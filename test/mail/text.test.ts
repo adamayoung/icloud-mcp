@@ -26,6 +26,16 @@ describe('tidy', () => {
     expect(tidy('a  \r\n\r\n\r\n\r\nb\r  c\n')).toBe('a\n\nb\n  c');
   });
 
+  it('drops invisible padding but keeps joiners inside emoji', () => {
+    const padding = '\ufeff\u034f '.repeat(50);
+    expect(tidy(`Thanks for your order. ${padding}\n\n\u200d\n\u200d\nHey\u00ad there\u200b`)).toBe(
+      'Thanks for your order.\n\nHey there',
+    );
+    expect(tidy('family \u{1f468}\u200d\u{1f469}\u200d\u{1f467} here')).toBe(
+      'family \u{1f468}\u200d\u{1f469}\u200d\u{1f467} here',
+    );
+  });
+
   it('copes with a huge run of spaces', () => {
     expect(tidy(`a${' '.repeat(1_000_000)}b`)).toHaveLength(1_000_002);
   });

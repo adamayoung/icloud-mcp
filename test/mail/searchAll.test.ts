@@ -1,6 +1,7 @@
 import type { ListResponse } from 'imapflow';
 import { describe, expect, it, vi } from 'vitest';
 import {
+  MAX_CONNECTIONS,
   MAX_MATCHES_PER_FOLDER,
   searchAllFolders,
   selectFolders,
@@ -320,6 +321,54 @@ describe('searchAllFolders in parallel', () => {
     expect(primary.session.logout).not.toHaveBeenCalled();
     const searched = [primary, ...extras].flatMap((e) => e.opens.map((o) => o.path));
     expect(new Set(searched).size).toBe(40);
+  });
+
+  it('never uses more than the connection limit, the main one included', async () => {
+    const { boxes, list } = many(200);
+    const primary = createFakeSession(boxes, list);
+    slow(primary.session);
+    const openSession = vi.fn(() =>
+      Promise.resolve(slow(createFakeSession(boxes, list).session) as ImapSession),
+    );
+    const result = await searchAllFolders(primary.session, criteria(), { openSession });
+    expect(openSession).toHaveBeenCalledTimes(MAX_CONNECTIONS - 1);
+    expect(result).toMatchObject({
+      complete: true,
+      foldersSearched: 200,
+      connections: MAX_CONNECTIONS,
+    });
+  });
+
+  it('spreads fetching the results over the connections, keeping the merged order', async () => {
+    const { boxes, list } = many(20);
+    const primary = createFakeSession(boxes, list);
+    slow(primary.session);
+    const extra = createFakeSession(boxes, list);
+    slow(extra.session);
+    const result = await searchAllFolders(primary.session, criteria(), {
+      openSession: () => Promise.resolve(extra.session),
+      maxConnections: 2,
+    });
+    const summaryFetches = (fake: typeof primary) =>
+      fake.session.fetchAll.mock.calls.filter(
+        (args) => 'envelope' in ((args as unknown[])[1] as object),
+      ).length;
+    expect(summaryFetches(primary)).toBeGreaterThan(0);
+    expect(summaryFetches(extra)).toBeGreaterThan(0);
+    expect(summaryFetches(primary) + summaryFetches(extra)).toBe(20);
+    expect(result.messages.map((m) => m.uid)).toEqual(Array.from({ length: 20 }, (_, i) => 20 - i));
+  });
+
+  it('reports an auth failure while fetching the results', async () => {
+    const { boxes, list } = many(5);
+    const { session } = createFakeSession(boxes, list);
+    const fetchAll = session.fetchAll.getMockImplementation();
+    session.fetchAll.mockImplementation((...args) =>
+      'envelope' in ((args as unknown[])[1] as object)
+        ? Promise.reject(Object.assign(new Error('auth'), { authenticationFailed: true }))
+        : fetchAll!(...args),
+    );
+    await expect(searchAllFolders(session, criteria())).rejects.toThrow('auth');
   });
 
   it('opens no extra connections for a handful of folders', async () => {
