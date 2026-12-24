@@ -116,7 +116,7 @@ every PR. Run `npm run check` locally before pushing anyway, and say in the PR t
 5. **One upstream connection per service per tool call.** Open it with the request's credentials
    and close it before returning (`withImapSession` does logout/close in `finally`). Nothing
    pooled or shared. The one exception is `mail_search_all_folders`, which opens at most
-   `MAX_CONNECTIONS` (5) IMAP connections in all for the same call, to search folders in
+   `MAX_CONNECTIONS` (10) IMAP connections in all for the same call, to search folders in
    parallel, and logs them all out when it finishes; never across calls.
 
 ## Layout
@@ -153,7 +153,7 @@ src/tools/write.ts           confirmWrite (preview -> commit), confirmToken fiel
 src/write/confirm.ts         WriteConfirmer: sealed single-use confirm tokens (HKDF of the OAuth key)
 src/tools/mail/              index.ts (tool registration + error mapping), operations.ts (IMAP
                              logic), session.ts (connect, read-only session), searchAll.ts
-                             (parallel all-folders search, <= 5 connections), mime.ts, text.ts,
+                             (parallel all-folders search, <= 10 connections), mime.ts, text.ts,
                              writes.ts (flags, move, drafts), writeSession.ts (ImapWriteSession,
                              withWritableMailbox), compose.ts (draft MIME, reply threading)
 src/tools/calendar/          index.ts (read tools), writeTools.ts (create/update/delete/RSVP),

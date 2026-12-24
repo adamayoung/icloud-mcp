@@ -79,10 +79,18 @@ interface Hit {
 /**
  * Most IMAP connections one search uses, the caller's own included. iCloud searches one folder at
  * a time per connection and each folder costs a few round trips, so a handful of connections in
- * parallel cuts a ~170-folder search from about a minute to seconds. Kept small because iCloud
- * caps connections per account, and the user's own Mail apps hold some of them.
+ * parallel cuts a ~170-folder search from about a minute to seconds. Nearly all of the time is
+ * iCloud opening and searching each folder, so more connections shorten it almost in proportion
+ * (15 at once were measured working). Kept well below that because iCloud caps connections per
+ * account, and the user's own Mail apps hold some of them.
  */
-export const MAX_CONNECTIONS = 5;
+export const MAX_CONNECTIONS = 10;
+
+/**
+ * Default time budget. Long enough for a slow day at iCloud, with room left to connect and fetch
+ * the page before MCP clients give up on a call (60 seconds in the official SDKs).
+ */
+export const DEFAULT_TIME_BUDGET_SECONDS = 40;
 
 /** Only open another connection for every this many folders still to search. */
 const FOLDERS_PER_EXTRA_CONNECTION = 8;
@@ -375,40 +383,52 @@ function couldNotMatch(folder: Folder, criteria: Pick<SearchAllCriteria, 'unread
 }
 
 /**
- * Fetch the page on whichever connection works, healthiest first. One that dropped on its last
- * folder has only failed once, so it isn't retired: if it fails here too, the next one takes over.
+ * Fetch the page's summaries, folders spread over every connection that works, keeping the merged
+ * order. Opening a folder is the slow part, and a page can span as many folders as it has
+ * messages. A connection that fails hands its folder back for the others and isn't used again; one
+ * that dropped on its last search has only failed once, so it isn't known to be gone until then.
  */
 async function fetchPage(workers: Worker[], page: Hit[]): Promise<FolderMessage[]> {
   if (page.length === 0) return [];
-  let failure: unknown;
-  for (const { session } of workers.toSorted(
-    (a, b) => a.consecutiveFailures - b.consecutiveFailures,
-  )) {
-    try {
-      return await fetchSummaries(session, page);
-    } catch (error) {
-      if (isAuthFailure(error)) throw error;
-      failure = error;
-    }
-  }
-  throw failure;
-}
-
-/** Fetch summaries for one page of hits, grouped by folder, keeping the merged order. */
-async function fetchSummaries(session: ImapSession, page: Hit[]): Promise<FolderMessage[]> {
   const byFolder = new Map<string, number[]>();
   for (const hit of page) {
     const uids = byFolder.get(hit.folder) ?? [];
     uids.push(hit.uid);
     byFolder.set(hit.folder, uids);
   }
+  const pending = [...byFolder];
   const summaries = new Map<string, MessageSummary>();
-  for (const [folder, uids] of byFolder) {
-    await withReadOnlyMailbox(session, folder, async () => {
-      const fetched = await session.fetchAll(toSequenceSet(uids), SUMMARY_FETCH, { uid: true });
-      for (const m of fetched) summaries.set(`${folder}\u0000${m.uid}`, toSummary(m));
-    });
+  let failure: unknown;
+
+  const drain = async (session: ImapSession): Promise<ImapSession | undefined> => {
+    for (let next = pending.shift(); next !== undefined; next = pending.shift()) {
+      const [folder, uids] = next;
+      try {
+        await withReadOnlyMailbox(session, folder, async () => {
+          const fetched = await session.fetchAll(toSequenceSet(uids), SUMMARY_FETCH, { uid: true });
+          for (const m of fetched) summaries.set(`${folder}\u0000${m.uid}`, toSummary(m));
+        });
+      } catch (error) {
+        if (isAuthFailure(error)) throw error;
+        failure = error;
+        pending.push(next);
+        return undefined;
+      }
+    }
+    return session;
+  };
+
+  // Healthiest first, so a short page doesn't start on a connection that just failed.
+  let sessions = workers
+    .toSorted((a, b) => a.consecutiveFailures - b.consecutiveFailures)
+    .map((w) => w.session);
+  // Usually one round. Another is needed when a connection fails after the others ran out of work.
+  while (pending.length > 0) {
+    if (sessions.length === 0) throw failure;
+    const working = await Promise.all(sessions.map(drain));
+    sessions = working.filter((s) => s !== undefined);
   }
+
   const messages: FolderMessage[] = [];
   for (const hit of page) {
     // A message deleted between the two passes just drops out of the page.
