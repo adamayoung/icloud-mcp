@@ -129,6 +129,8 @@ src/config.ts                env vars, validated with zod (HOST, PORT, LOG_LEVEL
 src/version.ts               SERVER_NAME / SERVER_VERSION (shown by /healthz)
 src/util/logger.ts           JSON line logger (the only way to log; no-console is a lint error)
 src/http/hostCheck.ts        ALLOWED_HOSTS check for /mcp
+src/http/serveMcp.ts         answers one POST /mcp in MCP 2026-07-28 or an earlier revision; never log
+                             SDK error messages here, they quote headers and bodies
 src/http/app.ts              Express: /healthz, POST /mcp (stateless), request log, error handler
 src/auth/                    credentials.ts (AppleCredentials + Basic parser), middleware.ts
                              (mcpAuth: Basic or bearer, 401/403/429), rateLimiter.ts

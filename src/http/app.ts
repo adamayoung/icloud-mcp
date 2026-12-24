@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { NodeStreamableHTTPServerTransport } from '@modelcontextprotocol/node';
 import express, {
   type ErrorRequestHandler,
   type Express,
@@ -19,6 +18,7 @@ import type { Logger } from '../util/logger.js';
 import { SERVER_VERSION } from '../version.js';
 import { WriteConfirmer } from '../write/confirm.js';
 import { hostCheck } from './hostCheck.js';
+import { serveMcp } from './serveMcp.js';
 
 const minute = 60_000;
 const hour = 60 * minute;
@@ -150,25 +150,17 @@ export function createApp(config: Config, deps: AppDependencies): Express {
         client,
       };
 
-      // Stateless: a fresh server + transport per request, so credentials never outlive it.
-      const server = createMcpServer(context, toolModules, {
-        limiter: callLimiter,
-        // The request's own place is given up when its connection closes, which can be before a
-        // tool has heard back from iCloud.
-        onToolCall: scheme === 'basic' ? () => limiter.hold(clientKey, credentials) : undefined,
-      });
-      const transport = new NodeStreamableHTTPServerTransport({
-        sessionIdGenerator: undefined,
-        enableJsonResponse: true,
-      });
-      res.on('close', () => {
-        void transport.close();
-        void server.close();
-      });
+      // Stateless: a fresh server per request, so credentials never outlive it.
+      const createServer = () =>
+        createMcpServer(context, toolModules, {
+          limiter: callLimiter,
+          // The request's own place is given up when its connection closes, which can be before a
+          // tool has heard back from iCloud.
+          onToolCall: scheme === 'basic' ? () => limiter.hold(clientKey, credentials) : undefined,
+        });
 
       try {
-        await server.connect(transport);
-        await transport.handleRequest(req, res, req.body);
+        await serveMcp(req, res, createServer, requestLogger);
       } catch (error) {
         requestLogger.error('mcp request failed', { error });
         if (!res.headersSent) sendJsonRpcError(res, 500, -32603, 'Internal server error');
