@@ -48,7 +48,7 @@ export function tidy(text: string): string {
           : '',
       )
       // The lookbehind keeps this linear: without it a long run of spaces takes quadratic time.
-      .replace(/(?<![ \t\u00a0])[ \t\u00a0]+\n/g, '\n')
+      .replace(/(?<![^\S\n])[^\S\n]+\n/g, '\n')
       .replace(/\n{3,}/g, '\n\n')
       .trim()
   );
