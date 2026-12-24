@@ -129,7 +129,10 @@ async function loadEvent(
   const { calendarId, url } = eventUrl(await caldav.calendarHome(), eventId);
   const calendar = await writableCalendar(caldav, calendarId);
   const object = await caldav.getObject(url);
-  if (!object) throw new CalendarEditError(`No event with id ${eventId}`);
+  if (!object)
+    throw new CalendarEditError(
+      `No event with id ${eventId}. Use calendar_list_events or calendar_search_events to find ids.`,
+    );
   if (object.etag === null) {
     throw new CalendarEditError(
       'iCloud did not return a version for this event, so it can’t be changed safely',

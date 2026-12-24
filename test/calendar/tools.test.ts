@@ -162,6 +162,20 @@ describe('calendar tools', () => {
     ]);
   });
 
+  it('answers a calendar name with the id to use', async () => {
+    const { call } = await connect([calendarData(objects)]);
+    const result = await call('calendar_list_events', {
+      start: '2026-12-01',
+      end: '2026-12-02',
+      calendarIds: ['home', 'HOME ', 'nope'],
+    });
+    expect(result.isError).toBe(true);
+    expect(result.content[0]?.text).toBe(
+      'Unknown calendar id(s): HOME , nope. calendarIds takes ids, not names: "Home" has the id ' +
+        'home. Use calendar_list_calendars to find the ids.',
+    );
+  });
+
   it.each([
     [{ start: 'tomorrow', end: '2026-12-07' }, /ISO 8601/],
     [{ start: '2026-12-07', end: '2026-12-01' }, /end must be after start/],
@@ -243,6 +257,7 @@ describe('calendar tools', () => {
     expect((await search('room 4')).events!.map((e) => e.title)).toEqual(['Design review']);
     expect((await search('jo bloggs')).events!.map((e) => e.title)).toEqual(['Design review']);
     expect((await search('design')).events!.map((e) => e.title)).toEqual(['Design review']);
+    expect((await search('DÉSIGN')).events!.map((e) => e.title)).toEqual(['Design review']);
     // Only the moved occurrence of the weekly series has "(moved)" in its title.
     expect((await search('moved')).events!.map((e) => e.recurrenceId)).toEqual([
       '2026-11-23T09:30:00Z',

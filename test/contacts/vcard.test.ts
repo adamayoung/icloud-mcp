@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { matches, parseVCard, summarize } from '../../src/tools/contacts/vcard.js';
+import { matches, samePhone, parseVCard, summarize } from '../../src/tools/contacts/vcard.js';
 import { acme, bob, group, jane } from './fixtures.js';
 
 describe('parseVCard', () => {
@@ -132,11 +132,42 @@ describe('matches', () => {
     '7700 900123',
     '7700900123',
     'jd',
+    'Doe, Jane',
+    'JANÉ',
+    '07700 900123',
+    '07700900123',
+    '(07700) 900-123',
+    '+44 7700 900123',
+    '+447700900123',
+    '00447700900123',
+    '+44 20 7946 0000',
+    '02079460000',
   ])('matches %s', (query) => {
     expect(matches(contact, query)).toBe(true);
   });
 
-  it.each(['bob', 'jane bob', '999', 'london'])('does not match %s', (query) => {
-    expect(matches(contact, query)).toBe(false);
+  it.each(['bob', 'jane bob', '999', 'london', '07700 900124', '+44 7700 900999', '+1 7700 900'])(
+    'does not match %s',
+    (query) => {
+      expect(matches(contact, query)).toBe(false);
+    },
+  );
+});
+
+describe('samePhone', () => {
+  it.each([
+    ['+44 7700 900123', '07700 900123'],
+    ['07700900123', '(07700) 900-123'],
+    ['0800 123 456', '0800123456'],
+  ])('%s is %s', (a, b) => {
+    expect(samePhone(a, b)).toBe(true);
+  });
+
+  it.each([
+    ['+44 7700 900123', '07700 900124'],
+    ['123', '0123'],
+    ['', ''],
+  ])('%s is not %s', (a, b) => {
+    expect(samePhone(a, b)).toBe(false);
   });
 });

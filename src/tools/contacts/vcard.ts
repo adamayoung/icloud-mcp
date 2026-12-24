@@ -1,4 +1,5 @@
 import ICAL from 'ical.js';
+import { foldText } from '../../util/fold.js';
 
 type IcalComponent = InstanceType<typeof ICAL.Component>;
 type IcalProperty = InstanceType<typeof ICAL.Property>;
@@ -310,40 +311,70 @@ export function summarize(contact: Contact): ContactSummary {
 }
 
 const digits = (s: string) => s.replace(/\D/g, '');
+/** Digits without the leading 0 of a national number (07700 900123 -> 7700900123). */
+const significant = (d: string) => d.replace(/^0+/, '');
+
+/**
+ * Whether the digits `wanted` find the stored number `stored` (both digits only). The same number
+ * is written with a country code (+44 7700 900123) or nationally (07700 900123), so a leading 0
+ * on either side is ignored.
+ */
+function phoneContains(stored: string, wanted: string): boolean {
+  if (stored.includes(wanted)) return true;
+  const wantedSignificant = significant(wanted);
+  if (wantedSignificant.length >= 3 && stored.includes(wantedSignificant)) return true;
+  const storedSignificant = significant(stored);
+  return storedSignificant.length >= 7 && wanted.endsWith(storedSignificant);
+}
+
+/** Whether two phone numbers are the same, however each is written. */
+export function samePhone(a: string, b: string): boolean {
+  const x = significant(digits(a));
+  const y = significant(digits(b));
+  if (x.length < 7 || y.length < 7) return false;
+  return x.endsWith(y) || y.endsWith(x);
+}
 
 /**
  * Whether every word of `query` appears in the contact's names, organization, emails or phone
- * numbers (case-insensitive). Phone numbers also match on digits alone, ignoring spaces and
- * punctuation.
+ * numbers, ignoring case and accents. Words are split on spaces and commas ("Doe, Jane"). Phone
+ * numbers also match on digits alone, ignoring spaces, punctuation and whether the number is
+ * written with a country code or a leading 0.
  */
 export function matches(contact: Contact, query: string): boolean {
   const n = contact.structuredName;
-  const haystack = [
-    contact.name,
-    n.prefix,
-    n.given,
-    n.middle,
-    n.family,
-    n.suffix,
-    contact.nickname,
-    contact.organization,
-    contact.department,
-    contact.jobTitle,
-    ...contact.emails.map((e) => e.value),
-    ...contact.phones.map((p) => p.value),
-  ]
-    .filter((s): s is string => s !== null)
-    .join('\n')
-    .toLowerCase();
+  const haystack = foldText(
+    [
+      contact.name,
+      n.prefix,
+      n.given,
+      n.middle,
+      n.family,
+      n.suffix,
+      contact.nickname,
+      contact.organization,
+      contact.department,
+      contact.jobTitle,
+      ...contact.emails.map((e) => e.value),
+      ...contact.phones.map((p) => p.value),
+    ]
+      .filter((s): s is string => s !== null)
+      .join('\n'),
+  );
   const phoneDigits = contact.phones.map((p) => digits(p.value));
 
-  return query
-    .toLowerCase()
-    .split(/\s+/)
+  // A whole phone number, e.g. "+44 7700 900123": its parts ("+44") needn't match on their own.
+  const whole = digits(query);
+  if (/^[\d\s+().\-/#*]+$/.test(query) && whole.length >= 7) {
+    return phoneDigits.some((p) => phoneContains(p, whole));
+  }
+
+  return foldText(query)
+    .split(/[\s,;]+/)
     .filter(Boolean)
     .every((word) => {
       if (haystack.includes(word)) return true;
       const wanted = digits(word);
-      return wanted.length >= 3 && phoneDigits.some((p) => p.includes(wanted));
+      return wanted.length >= 3 && phoneDigits.some((p) => phoneContains(p, wanted));
     });
 }
