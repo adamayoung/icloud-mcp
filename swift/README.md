@@ -83,6 +83,42 @@ has to sign in again at cutover. `Tests/ServerSupportTests` holds that to the ve
 `test/fixtures/tokens`, which the TypeScript tests read too: they stand for tokens people already
 hold, so never mint new ones to make a test pass.
 
+## Sign-in
+
+`OAuthServer` is the server's own OAuth 2.1 authorization server: the metadata documents,
+`/register`, `/authorize`, the sign-in page and `POST /login`, and `/token`, with the limits on them.
+It is written by hand, because neither the MCP Swift SDK nor Hummingbird has one.
+
+- It takes an `OAuthRequest` and gives an `OAuthResponse`, both plain values, so it imports no HTTP
+  framework. `App` asks `handles(path:)`, calls `handle(_:)` and writes the answer; nil means the
+  path (or a method `/login` doesn't take) is not its own.
+- What it needs from outside comes in as protocols: `CredentialVerifying` (the IMAP login check),
+  `SignInFailureLimiting` (the per-IP failed-auth limiter shared with `/mcp`),
+  `SignInAttemptLimiting` (attempts per Apple ID) and `OAuthLogging`. It never sees mail or MCP.
+- For `/mcp`, `credentials(forAccessToken:)` and `client(forAccessToken:)` read a bearer token, and
+  `resourceMetadataURL` goes in the `WWW-Authenticate` challenge.
+- Nothing is stored. Client ids, pending sign-ins, codes and tokens are sealed envelopes; the
+  memory it keeps is the ids of spent codes and refresh tokens and the per-IP request counts.
+
+Its answers are the TypeScript server's, byte for byte, because Claude, ChatGPT and Meta Muse were
+all tested against those. `Tests/Fixtures/OAuthServer/exchanges.jsonl` holds 147 requests with what
+the TypeScript server answered (status, headers, body and log lines), and
+`TypeScriptExchangeTests` sends the same requests to the Swift code and compares.
+`npx tsx swift/Tests/Fixtures/OAuthServer/generate.mjs` rewrites the file from the TypeScript
+server; don't edit it by hand. `FlowTests` are the TypeScript flow tests, plus a sign-in that the
+TypeScript server began (the tokens in `test/fixtures/tokens`) and the Swift code finishes.
+
+Known differences, all on input no real client sends:
+
+- URLs are read by a small strict parser, not a browser's. A redirect URI or resource with a user
+  name, a space, a backslash, or a loopback address written another way (`http://127.1/`) is
+  refused where the TypeScript server would normalise it.
+- A registration with a wrong `logo_uri` or `tos_uri` is refused with the same error code but a
+  simpler description.
+- Responses carry no `ETag`, and a compressed request body is read as it is.
+- The limits on `/authorize`, `/token` and `/register` count each address in its own 15-minute
+  window from its first request. The TypeScript ones share one timer.
+
 ## Test-only targets
 
 - `TestSupport`: helpers for tests. `RepoPaths.fixtures` is `test/fixtures/` at the repository
