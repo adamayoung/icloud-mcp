@@ -13,6 +13,12 @@ Express 5, zod 4, vitest.
   (anything that changes iCloud), `icloud-smoke-test` (real iCloud, `npm run smoke`), `ship-pr`
   (check, PR, CI, merge, verify the deploy).
 
+`swift/` holds the Swift port, built beside this code and not deployed (plan approved by Adam
+2026-12-27; the tag `typescript-reference` marks the TypeScript-only starting point). Its rules,
+module layers and gate (`swift/scripts/check.sh`) are in `swift/README.md`. The TypeScript server
+stays the one in production until cutover: merges that only touch `swift/` skip CI on `main`, so
+they don't deploy. Everything below is about the TypeScript server.
+
 The repo is public: no real domains, Apple IDs, emails, Azure ids or local paths in files,
 commits or PRs. Use placeholders (`mcp.example.com`, `<owner>`, `you@icloud.com`).
 

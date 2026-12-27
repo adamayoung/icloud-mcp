@@ -1,0 +1,114 @@
+// swift-tools-version: 6.2
+import PackageDescription
+
+// The Swift port of the iCloud MCP server, built beside the TypeScript code until cutover.
+//
+// Targets are grouped in layers. A target may depend on targets in the layers below it, never on
+// its own layer or above. The one exception is inside the MCP layer, where the four tool targets
+// use MCPToolKit. `Tests/BoundaryTests` holds the same table and fails when a source file imports
+// something its target is not allowed to see, so change both together and say why in the PR.
+
+// Set by scripts/check.sh and CI so warnings fail the build there but not while editing.
+let strict = Context.environment["ICLOUD_MCP_STRICT"] == "1"
+
+let settings: [SwiftSetting] =
+    [
+        .enableUpcomingFeature("ExistentialAny"),
+        .enableUpcomingFeature("InternalImportsByDefault"),
+        .enableUpcomingFeature("MemberImportVisibility"),
+    ] + (strict ? [.treatAllWarnings(as: .error)] : [])
+
+/// A library target with its own test target, `<name>Tests`.
+func library(_ name: String, _ dependencies: [Target.Dependency] = []) -> [Target] {
+    [
+        .target(name: name, dependencies: dependencies, swiftSettings: settings),
+        .testTarget(
+            name: "\(name)Tests",
+            dependencies: [.target(name: name), "TestSupport"],
+            swiftSettings: settings
+        ),
+    ]
+}
+
+// MARK: Layer 1, shared libraries. No MCP, no HTTP server.
+
+let shared: [Target] =
+    // Credentials that redact themselves, error types, the *.icloud.com host rule.
+    library("ICloudCore")
+    // WebDAV client used by calendar and contacts.
+    + library("DAVKit", ["ICloudCore"])
+    // iCalendar and vCard content-line parser and serialiser.
+    + library("ContentLineKit")
+    // Dates, durations, time zones and recurrence rules. Foundation only.
+    + library("ICalRecurrence")
+    // Token sealer, limiters, JSON line logger, audit log.
+    + library("ServerSupport")
+
+// MARK: Layer 2, iCloud modules. Plain Swift APIs that know nothing about MCP or each other.
+
+let iCloud: [Target] =
+    library("ICloudMail", ["ICloudCore"])
+    + library("ICloudCalendar", ["ICloudCore", "DAVKit", "ContentLineKit", "ICalRecurrence"])
+    + library("ICloudContacts", ["ICloudCore", "DAVKit", "ContentLineKit"])
+    // Turns attachment bytes into images, text and PDF text.
+    + library("AttachmentContent")
+
+// MARK: Layer 3, MCP tools and sign-in. No HTTP framework.
+
+let mcp: [Target] =
+    // Tool registry, argument validation, confirmWrite, audit labels.
+    library("MCPToolKit", ["ICloudCore", "ServerSupport"])
+    // Sign-in logic and tokens. Takes the credential check as a protocol, so it never sees mail.
+    + library("OAuthServer", ["ICloudCore", "ServerSupport"])
+    + library("MailTools", ["MCPToolKit", "ICloudCore", "ICloudMail", "AttachmentContent"])
+    + library("CalendarTools", ["MCPToolKit", "ICloudCore", "ICloudCalendar", "AttachmentContent"])
+    + library("ContactsTools", ["MCPToolKit", "ICloudCore", "ICloudContacts"])
+    // Tools that span areas: changes feed, identity, diagnostics.
+    + library(
+        "AccountTools",
+        ["MCPToolKit", "ICloudCore", "ICloudMail", "ICloudCalendar", "ICloudContacts"]
+    )
+
+// MARK: Layer 4, the HTTP edge. The only target that may import the HTTP framework.
+
+let app: [Target] = [
+    .executableTarget(
+        name: "App",
+        dependencies: [
+            "ICloudCore", "ServerSupport", "ICloudMail", "MCPToolKit", "OAuthServer",
+            "MailTools", "CalendarTools", "ContactsTools", "AccountTools",
+        ],
+        swiftSettings: settings
+    ),
+    .testTarget(name: "AppTests", dependencies: ["App", "TestSupport"], swiftSettings: settings),
+]
+
+// MARK: Test-only targets. Never part of the server image, which copies the `icloud-mcp` binary only.
+
+let testOnly: [Target] = [
+    // Helpers shared by the test targets, such as the path of the repo's test/fixtures folder.
+    .target(name: "TestSupport", path: "Tests/TestSupport", swiftSettings: settings),
+    // Answers one JSON request per line so the Node runner can diff the two implementations.
+    .executableTarget(
+        name: "ParityRunner",
+        dependencies: [
+            "ICloudCore", "DAVKit", "ContentLineKit", "ICalRecurrence",
+            "ICloudMail", "ICloudCalendar", "ICloudContacts", "AttachmentContent",
+        ],
+        swiftSettings: settings
+    ),
+    // Compares the recurrence engine with ical.js.
+    .executableTarget(name: "RecurParity", dependencies: ["ICalRecurrence"], swiftSettings: settings),
+    .testTarget(name: "BoundaryTests", dependencies: ["TestSupport"], swiftSettings: settings),
+]
+
+let package = Package(
+    name: "icloud-mcp",
+    platforms: [.macOS(.v15)],
+    products: [
+        .executable(name: "icloud-mcp", targets: ["App"]),
+        .executable(name: "parity-runner", targets: ["ParityRunner"]),
+        .executable(name: "recur-parity", targets: ["RecurParity"]),
+    ],
+    targets: shared + iCloud + mcp + app + testOnly
+)

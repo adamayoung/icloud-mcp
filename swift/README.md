@@ -1,0 +1,44 @@
+# Swift port
+
+The Swift port of the server, built beside the TypeScript code in `src/`. The TypeScript server is
+the one in production until cutover; nothing in this folder is deployed, and a merge that only
+touches `swift/` does not run the deploy.
+
+```sh
+cd swift
+scripts/check.sh     # format lint, build with warnings as errors, tests. THE gate for swift/
+swift build
+swift test
+swift format --in-place --recursive --configuration .swift-format Package.swift Sources Tests
+```
+
+Swift 6.4.4, language mode 6. CI (`.github/workflows/swift.yml`) runs `scripts/check.sh` in the
+`swift:6.4.4-noble` image. `Package.swift` opens in Xcode as it is.
+
+## Modules
+
+A target may import from any layer below it and never from its own layer or above. The exception
+is inside the MCP layer, where the tool targets use `MCPToolKit`.
+
+| Layer            | Targets                                                                                    | Rule                                                                  |
+| ---------------- | ------------------------------------------------------------------------------------------ | --------------------------------------------------------------------- |
+| HTTP edge        | `App`                                                                                      | The only target that imports the HTTP framework                       |
+| MCP and sign-in  | `MailTools`, `CalendarTools`, `ContactsTools`, `AccountTools`, `MCPToolKit`, `OAuthServer` | No HTTP framework. `OAuthServer` sees no iCloud module and no MCP SDK |
+| iCloud modules   | `ICloudMail`, `ICloudCalendar`, `ICloudContacts`, `AttachmentContent`                      | No MCP, no HTTP server, no knowledge of each other                    |
+| Shared libraries | `ICloudCore`, `DAVKit`, `ContentLineKit`, `ICalRecurrence`, `ServerSupport`                | `ICalRecurrence` imports Foundation only                              |
+
+Every target has its own test target, `<Target>Tests`.
+
+The boundaries are held twice: by the dependencies in `Package.swift`, and by
+`Tests/BoundaryTests`, which reads the imports of every source file and fails when a target
+imports something its row does not allow. SwiftPM alone lets an undeclared import through when the
+module happens to be built, so the test is the one to trust. It also fails on `print(` in server
+code. To change a boundary, change `Package.swift` and the table in the test together, and say why
+in the PR.
+
+## Test-only targets
+
+- `TestSupport`: helpers for tests. `RepoPaths.fixtures` is `test/fixtures/` at the repository
+  root, shared with the TypeScript tests.
+- `ParityRunner` (`parity-runner`) and `RecurParity` (`recur-parity`): executables the Node
+  comparison runners start. They are separate products and are never in the server image.
