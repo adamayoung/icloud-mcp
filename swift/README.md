@@ -17,8 +17,18 @@ Swift 6.4.4, language mode 6. CI (`.github/workflows/swift.yml`) runs `scripts/c
 
 ## Server and image
 
-`App` is an empty server so far: Hummingbird, answering `/healthz` with the same JSON as the
-TypeScript server, on `HOST` and `PORT` (default `0.0.0.0:3000`).
+`App` reads the same environment variables as the TypeScript server (see `ServerConfig`) and serves
+`/healthz` and `POST /mcp`, in protocol version 2026-07-28 and the earlier ones that start with
+`initialize`. Every request to `/mcp` goes through these steps, each in its own file:
+
+1. `HostCheck` (in `Endpoints.swift`): the `Host` must be in `ALLOWED_HOSTS`, when that is set.
+2. `Authenticator`: Basic credentials or an access token, and the limit on failed sign-ins. This is
+   before the body is read.
+3. `MCPEndpoint`: reads up to 1 MB, then makes an MCP server for this one request with its
+   credentials. Nothing is kept when it has been answered.
+
+Add a tool area to the server in `Modules.swift`. In debug builds only, `ICLOUD_DAV_URL` points
+calendar and contacts at a test server.
 
 ```sh
 swift run icloud-mcp                    # http://localhost:3000/healthz
@@ -67,8 +77,60 @@ in the PR.
   `MailWriteSession` adds only flags, move and save draft. Calendar and contacts writes are
   plan, then commit: a plan changes nothing, and planning twice gives an equal plan for the
   confirm token to bind to.
-- Event times and recurrence ids are still the strings the tools show. They become typed when
-  `ICalRecurrence` has its date types.
+- Event times and recurrence ids are still the strings the tools show. `ICalRecurrence` now has
+  the date types (`ICalTime`, `ICalDuration`, `ICalZone`) for them to become typed.
+
+## Tokens
+
+`ServerSupport` holds the sealed tokens: `TokenSealer` (OAuth client ids, codes, access and refresh
+tokens), `WriteConfirmer` (confirm tokens for writes, behind the `WriteConfirmations` protocol) and
+`UsedTokens` (ids of single-use tokens already spent, the only thing kept in memory). Layout, keys
+and hashes are those of the TypeScript server, so each server opens the other's tokens and nobody
+has to sign in again at cutover. `Tests/ServerSupportTests` holds that to the vectors in
+`test/fixtures/tokens`, which the TypeScript tests read too: they stand for tokens people already
+hold, so never mint new ones to make a test pass.
+
+## Tokens
+
+`ServerSupport` holds the sealed tokens: `TokenSealer` (OAuth client ids, codes, access and refresh
+tokens), `WriteConfirmer` (confirm tokens for writes, behind the `WriteConfirmations` protocol) and
+`UsedTokens` (ids of single-use tokens already spent, the only thing kept in memory). Layout, keys
+and hashes are those of the TypeScript server, so each server opens the other's tokens and nobody
+has to sign in again at cutover. `Tests/ServerSupportTests` holds that to the vectors in
+`test/fixtures/tokens`, which the TypeScript tests read too: they stand for tokens people already
+hold, so never mint new ones to make a test pass.
+
+## Writing tools
+
+A tool area is a `ToolModule` made with the iCloud module it uses, so tests pass a fake. It lists
+`ToolDefinition`s and imports `MCPToolKit` and `JSONKit`, never the MCP SDK.
+`Tests/MCPToolKitTests/SampleTools.swift` is a complete small area.
+
+```swift
+static let folder = Parameter.required("folder", .string(min: 1, max: 512), "Folder path.")
+static let limit = Parameter.defaulted("limit", .integer(1...100), 25, "Messages per page.")
+
+.read("mail_search_messages", title: "...", description: "...", parameters: [folder, limit]) { arguments, context in
+    let page = try await search(try arguments[folder], limit: try arguments[limit], context.credentials)
+    return .json(["count": JSON(page.count), "nextOffset": JSON(page.nextOffset)])
+}
+```
+
+- A `Parameter` is an argument's schema, check, default and Swift type in one place: `required`,
+  `defaulted`, `optional` (nil when left out) and `clearable` (a `Change`: left out keeps, null clears).
+- `.write` tools get a `WriteContext`, and `confirm(plan:preview:commit:audit:)` is the only way they
+  can answer. It makes the preview, checks and uses up the confirm token, commits and writes the audit
+  line. The `confirmToken` argument is added for them.
+- In a `JSONObject` literal a nil value leaves the key out and `.null` is null. `JSON(optional)` gives
+  null for nil. Keys keep their order in the text a model reads.
+- Throw `ICloudError` as it comes, or `ToolError` for a message of the tool's own. The registry reports
+  rejected credentials, logs what needs logging and answers. `message(for:)` on the module replaces the
+  words. Never catch `authenticationRejected` without calling `reportAuthFailure()`.
+- The registry checks arguments and counts calls against the account's limits before a handler runs.
+
+Tests use `ToolTester`, which calls tools through the registry and records the log, the audit lines and
+reported sign-in failures. Compare each tool's `listing` with `GoldenTools.listing(of:)`, what the
+TypeScript server says about it.
 
 ## Writing tools
 
@@ -112,6 +174,43 @@ TypeScript server says about it.
   top of it, holding the shared vCard fixtures (`Cards`).
 - `ParityRunner` (`parity-runner`) and `RecurParity` (`recur-parity`): executables the Node
   comparison runners start. They are separate products and are never in the server image.
+- `RecurParityTests` runs the stored recurrence cases through `RecurParity`, so `swift test`
+  needs no Node.
+
+## ICalRecurrence
+
+Dates, durations, time zones built from a VTIMEZONE, RRULE and the expansion of a repeating event
+with its excluded dates, extra dates and overrides. It is a port of ical.js 2.2.1 and gives its
+answers, right or wrong: `docs/recurrence-parity.md` lists the wrong ones and how the port is
+checked against ical.js. It imports Foundation only and knows nothing of content lines: the
+calendar module reads properties with `ContentLineKit` and builds `ICalEventTimes` from them.
+
+- `ICalTime(icalendar:type:zone:)`, `ICalDuration(icalendar:)`, `ICalRecurrenceRule(icalendar:)`,
+  `ICalPeriod(icalendar:zone:)` and `ICalObservance.offsetSeconds(icalendar:)` read values the way
+  ical.js does, and throw where it throws.
+- `ICalZone.resolve(tzid:definitions:)` picks the zone of a time as ical.js does. A TZID with no
+  VTIMEZONE in the file is floating.
+- `ICalSeries(master:)`, `relate(override:)`, `iterator()` and `details(for:)` stand for
+  `ICAL.Event`, `relateException`, `iterator` and `getOccurrenceDetails`.
+- `ICalRecurrenceRule.iterator(start:)` steps through one rule.
+
+Every file in `Sources/ICalRecurrence`, and `Sources/RecurParity/MiniCalendar.swift`, is ported
+from ical.js, carries its MPL-2.0 header and stays under that licence (`LICENSES/MPL-2.0.txt`).
+
+## HTMLText
+
+`PlainText` turns HTML into the text a model reads, for mail bodies and HTML attachments. It has its
+own parser and layout instead of a library: they follow htmlparser2 and html-to-text, which the
+TypeScript server uses, so both servers give the same text for the same mail, broken markup included.
+`EntityTable.swift` is the HTML standard's list of character references.
+
+It differs from the TypeScript server on purpose in these places:
+
+- Elements nested more than 100 deep are read as plain text, and spans, padding and indents stop
+  growing at a fixed budget. The TypeScript code runs out of stack or memory on such mail.
+- A list with a `start` that isn't a number counts from 1, not `NaN`.
+- A tag cut off by the end of the mail leaves nothing behind, where htmlparser2 sometimes leaves part of
+  its name.
 
 ## DAVKit
 

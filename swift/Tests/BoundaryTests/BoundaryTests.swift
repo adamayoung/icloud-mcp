@@ -65,9 +65,10 @@ enum Boundaries {
     /// The HTTP framework's modules start with this. Only `App` may import them.
     static let httpFrameworkPrefix = "Hummingbird"
 
-    /// Targets whose sources may import nothing but Foundation.
+    /// Targets whose sources may import nothing but Foundation, and `Synchronization` from the
+    /// standard library for `Mutex` (a time zone caches its expanded changes behind one).
     static let foundationOnly: Set<String> = ["ICalRecurrence"]
-    static let foundationModules: Set<String> = ["Foundation", "FoundationEssentials"]
+    static let foundationModules: Set<String> = ["Foundation", "FoundationEssentials", "Synchronization"]
 
     /// Targets that may write to stdout, because that is how the Node runner reads them.
     static let mayPrint: Set<String> = ["ParityRunner", "RecurParity"]

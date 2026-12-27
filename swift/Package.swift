@@ -129,15 +129,23 @@ let app: [Target] = [
             "ICloudCore", "JSONKit", "ServerSupport", "ICloudMail", "MCPToolKit", "OAuthServer",
             "MailTools", "CalendarTools", "ContactsTools", "AccountTools",
             .product(name: "Hummingbird", package: "hummingbird"),
+            .product(name: "HTTPTypes", package: "swift-http-types"),
+            .product(name: "Logging", package: "swift-log"),
+            .product(name: "NIOCore", package: "swift-nio"),
+            .product(name: "ServiceLifecycle", package: "swift-service-lifecycle"),
+            .product(name: "UnixSignals", package: "swift-service-lifecycle"),
+            mcpSDK,
         ],
         swiftSettings: settings
     ),
     .testTarget(
         name: "AppTests",
         dependencies: [
-            "App", "TestSupport",
+            "App", "ICloudCore", "JSONKit", "MCPToolKit", "ServerSupport", "TestSupport",
             .product(name: "Hummingbird", package: "hummingbird"),
             .product(name: "HummingbirdTesting", package: "hummingbird"),
+            .product(name: "HTTPTypes", package: "swift-http-types"),
+            .product(name: "NIOCore", package: "swift-nio"),
         ],
         swiftSettings: settings
     ),
@@ -173,6 +181,12 @@ let testOnly: [Target] = [
     ),
     // Compares the recurrence engine with ical.js.
     .executableTarget(name: "RecurParity", dependencies: ["ICalRecurrence"], swiftSettings: settings),
+    // Runs the stored comparison cases through RecurParity, so `swift test` needs no Node.
+    .testTarget(
+        name: "RecurParityTests",
+        dependencies: ["RecurParity", "TestSupport"],
+        swiftSettings: settings
+    ),
     .testTarget(name: "BoundaryTests", dependencies: ["TestSupport"], swiftSettings: settings),
 ]
 
@@ -187,9 +201,12 @@ let package = Package(
     dependencies: [
         .package(url: "https://github.com/hummingbird-project/hummingbird.git", from: "2.30.0"),
         .package(url: "https://github.com/swift-server/async-http-client.git", from: "1.37.1"),
-        .package(url: "https://github.com/apple/swift-nio.git", from: "2.80.0"),
         .package(url: "https://github.com/modelcontextprotocol/swift-sdk.git", from: "1.0.0"),
         .package(url: "https://github.com/apple/swift-crypto.git", from: "5.4.0"),
+        .package(url: "https://github.com/apple/swift-http-types.git", from: "1.5.0"),
+        .package(url: "https://github.com/apple/swift-log.git", from: "1.18.0"),
+        .package(url: "https://github.com/apple/swift-nio.git", from: "2.106.0"),
+        .package(url: "https://github.com/swift-server/swift-service-lifecycle.git", from: "2.13.0"),
     ],
     targets: shared + iCloud + mcp + app + testOnly
 )
