@@ -1,0 +1,4 @@
+{
+  "read": "Rate limit reached: this account is allowed 1 read tool calls per minute, so account_get_identity was not run and nothing was changed. Try again in <n> seconds. If you are repeating the same call in a loop, stop and check with the user instead.",
+  "write": "Rate limit reached: this account is allowed 1 write tool calls per minute, so calendar_delete_event was not run and nothing was changed. Try again in <n> seconds. If you are repeating the same call in a loop, stop and check with the user instead."
+}

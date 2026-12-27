@@ -1,0 +1,79 @@
+{
+  "baseline": {
+    "baseline": true,
+    "calendar": {
+      "calendars": [
+        {
+          "calendarId": "home",
+          "changed": [],
+          "changedCount": 0,
+          "name": "Home",
+          "removed": [],
+          "removedCount": 0,
+          "state": "baseline",
+          "truncated": false
+        },
+        {
+          "calendarId": "ABC-DEF",
+          "changed": [],
+          "changedCount": 0,
+          "name": "Shared & Work",
+          "removed": [],
+          "removedCount": 0,
+          "state": "baseline",
+          "truncated": false
+        }
+      ],
+      "changedCount": 0,
+      "removedCalendars": [],
+      "removedCount": 0
+    },
+    "cursor": "<cursor>",
+    "since": null
+  },
+  "changes": {
+    "baseline": false,
+    "calendar": {
+      "calendars": [
+        {
+          "calendarId": "home",
+          "changed": [
+            {
+              "allDay": false,
+              "change": "updated",
+              "end": "2026-12-03T14:45:00+00:00",
+              "id": "home/new.ics",
+              "lastModified": null,
+              "recurring": false,
+              "start": "2026-12-03T14:00:00+00:00",
+              "title": "Call with Tokyo"
+            }
+          ],
+          "changedCount": 1,
+          "name": "Home",
+          "removed": [
+            "home/allday.ics"
+          ],
+          "removedCount": 1,
+          "state": "ok",
+          "truncated": false
+        },
+        {
+          "calendarId": "ABC-DEF",
+          "changed": [],
+          "changedCount": 0,
+          "name": "Shared & Work",
+          "removed": [],
+          "removedCount": 0,
+          "state": "ok",
+          "truncated": false
+        }
+      ],
+      "changedCount": 1,
+      "removedCalendars": [],
+      "removedCount": 1
+    },
+    "cursor": "<cursor>",
+    "since": "<time>"
+  }
+}

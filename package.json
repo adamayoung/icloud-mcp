@@ -21,6 +21,7 @@
     "test:watch": "vitest",
     "smoke": "tsx scripts/smoke.ts",
     "parity": "tsx test/parity/run.ts",
+    "blackbox": "vitest run test/blackbox",
     "check": "npm run typecheck && npm run lint && npm run format:check && npm test"
   },
   "dependencies": {

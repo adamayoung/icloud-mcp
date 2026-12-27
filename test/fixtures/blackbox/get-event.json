@@ -1,0 +1,57 @@
+{
+  "result": {
+    "event": {
+      "alarms": [
+        {
+          "action": "display",
+          "at": null,
+          "minutesBefore": 15,
+          "relativeTo": "start"
+        }
+      ],
+      "allDay": false,
+      "attachments": [],
+      "attendees": [
+        {
+          "email": "alex@example.com",
+          "name": "Alex",
+          "role": "req-participant",
+          "status": "accepted"
+        },
+        {
+          "email": "sam@example.com",
+          "name": null,
+          "role": "opt-participant",
+          "status": "needs-action"
+        }
+      ],
+      "availability": "busy",
+      "calendarId": "ABC-DEF",
+      "calendarName": "Shared & Work",
+      "categories": [
+        "Work",
+        "Design"
+      ],
+      "created": "2026-11-01T12:00:00Z",
+      "description": "Bring the mocks.\nAnd coffee.",
+      "end": "2026-12-03T10:00:00-05:00",
+      "id": "ABC-DEF/single.ics",
+      "lastModified": "2026-11-02T08:00:00Z",
+      "location": "Room 4",
+      "myResponse": "needs-action",
+      "organizer": {
+        "email": "jo@example.com",
+        "name": "Jo Bloggs"
+      },
+      "recurrenceId": null,
+      "recurrenceRule": null,
+      "recurring": false,
+      "start": "2026-12-03T09:00:00-05:00",
+      "status": "confirmed",
+      "timeZone": "America/New_York",
+      "title": "Design review",
+      "uid": "single-1",
+      "url": "https://example.com/meet"
+    }
+  }
+}

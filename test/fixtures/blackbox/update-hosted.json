@@ -1,0 +1,145 @@
+{
+  "again": "That would not change anything.",
+  "audit": {
+    "audit": "write",
+    "client": {
+      "auth": "basic"
+    },
+    "outcome": "done",
+    "target": {
+      "eventId": "home/hosted.ics",
+      "fields": "title",
+      "notified": 2,
+      "recurrenceId": null,
+      "title": "Moved"
+    },
+    "tool": "calendar_update_event"
+  },
+  "done": {
+    "status": "done",
+    "updated": {
+      "alarms": [
+        {
+          "action": "display",
+          "at": null,
+          "minutesBefore": 15,
+          "relativeTo": "start"
+        }
+      ],
+      "allDay": false,
+      "availability": "busy",
+      "description": "Bring the mocks.\nAnd coffee.",
+      "end": "2026-12-03T10:00:00-05:00",
+      "id": "home/hosted.ics",
+      "location": "Room 4",
+      "recurrenceId": null,
+      "recurrenceRule": null,
+      "start": "2026-12-03T09:00:00-05:00",
+      "timeZone": "America/New_York",
+      "title": "Moved"
+    }
+  },
+  "preview": {
+    "confirmToken": "<confirmToken>",
+    "expiresAt": "<time>",
+    "next": "Nothing has changed yet. Show this preview to the user. If they agree, call calendar_update_event again with the same arguments plus this confirmToken.",
+    "preview": {
+      "action": "update",
+      "calendar": {
+        "id": "home",
+        "name": "Home"
+      },
+      "changes": {
+        "title": {
+          "from": "Design review",
+          "to": "Moved"
+        }
+      },
+      "event": {
+        "alarms": [
+          {
+            "action": "display",
+            "at": null,
+            "minutesBefore": 15,
+            "relativeTo": "start"
+          }
+        ],
+        "allDay": false,
+        "availability": "busy",
+        "description": "Bring the mocks.\nAnd coffee.",
+        "end": "2026-12-03T10:00:00-05:00",
+        "location": "Room 4",
+        "recurrenceRule": null,
+        "start": "2026-12-03T09:00:00-05:00",
+        "timeZone": "America/New_York",
+        "title": "Moved"
+      },
+      "eventId": "home/hosted.ics",
+      "notifies": {
+        "attendees": [
+          "alex@example.com",
+          "sam@example.com"
+        ],
+        "note": "You organized this event, so iCloud emails these attendees about the change."
+      },
+      "recurrenceId": null,
+      "scope": "event",
+      "version": "\"v2\""
+    },
+    "status": "preview"
+  },
+  "sent": {
+    "body": [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "PRODID:-//Apple Inc.//iCloud//EN",
+      "BEGIN:VTIMEZONE",
+      "TZID:America/New_York",
+      "BEGIN:DAYLIGHT",
+      "TZOFFSETFROM:-0500",
+      "TZOFFSETTO:-0400",
+      "DTSTART:20070311T020000",
+      "RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=2SU",
+      "TZNAME:EDT",
+      "END:DAYLIGHT",
+      "BEGIN:STANDARD",
+      "TZOFFSETFROM:-0400",
+      "TZOFFSETTO:-0500",
+      "DTSTART:20071104T020000",
+      "RRULE:FREQ=YEARLY;BYMONTH=11;BYDAY=1SU",
+      "TZNAME:EST",
+      "END:STANDARD",
+      "END:VTIMEZONE",
+      "BEGIN:VEVENT",
+      "UID:hosted-1",
+      "DTSTAMP:<now>",
+      "CREATED:20261101T120000Z",
+      "LAST-MODIFIED:<now>",
+      "DTSTART;TZID=America/New_York:20261203T090000",
+      "DTEND;TZID=America/New_York:20261203T100000",
+      "LOCATION:Room 4",
+      "DESCRIPTION:Bring the mocks.\\nAnd coffee.",
+      "URL:https://example.com/meet",
+      "STATUS:CONFIRMED",
+      "CATEGORIES:Work,Design",
+      "ORGANIZER;CN=Jo Bloggs:mailto:owner@example.com",
+      "ATTENDEE;CN=Alex;PARTSTAT=ACCEPTED;ROLE=REQ-PARTICIPANT:mailto:alex@example",
+      " .com",
+      "ATTENDEE;PARTSTAT=NEEDS-ACTION;ROLE=OPT-PARTICIPANT:mailto:sam@example.com",
+      "SUMMARY:Moved",
+      "SEQUENCE:1",
+      "BEGIN:VALARM",
+      "ACTION:DISPLAY",
+      "TRIGGER:-PT15M",
+      "DESCRIPTION:Reminder",
+      "END:VALARM",
+      "END:VEVENT",
+      "END:VCALENDAR",
+      ""
+    ],
+    "contentType": "text/calendar; charset=utf-8",
+    "ifMatch": "\"v2\"",
+    "method": "PUT",
+    "path": "/123456/calendars/home/hosted.ics"
+  }
+}

@@ -1,0 +1,129 @@
+{
+  "again": "That would not change anything.",
+  "audit": {
+    "audit": "write",
+    "client": {
+      "auth": "basic"
+    },
+    "outcome": "done",
+    "target": {
+      "eventId": "home/weekly.ics",
+      "fields": "start,end",
+      "notified": 0,
+      "recurrenceId": "2026-12-07T09:30:00Z",
+      "title": "Standup"
+    },
+    "tool": "calendar_update_event"
+  },
+  "done": {
+    "status": "done",
+    "updated": {
+      "alarms": [],
+      "allDay": false,
+      "availability": "busy",
+      "description": null,
+      "end": "2026-12-07T15:30:00+00:00",
+      "id": "home/weekly.ics",
+      "location": null,
+      "recurrenceId": "2026-12-07T09:30:00Z",
+      "recurrenceRule": null,
+      "start": "2026-12-07T15:00:00+00:00",
+      "timeZone": "Europe/London",
+      "title": "Standup"
+    }
+  },
+  "preview": {
+    "confirmToken": "<confirmToken>",
+    "expiresAt": "<time>",
+    "next": "Nothing has changed yet. Show this preview to the user. If they agree, call calendar_update_event again with the same arguments plus this confirmToken.",
+    "preview": {
+      "action": "update",
+      "calendar": {
+        "id": "home",
+        "name": "Home"
+      },
+      "changes": {
+        "end": {
+          "from": "2026-12-07T10:00:00+00:00",
+          "to": "2026-12-07T15:30:00+00:00"
+        },
+        "start": {
+          "from": "2026-12-07T09:30:00+00:00",
+          "to": "2026-12-07T15:00:00+00:00"
+        }
+      },
+      "event": {
+        "alarms": [],
+        "allDay": false,
+        "availability": "busy",
+        "description": null,
+        "end": "2026-12-07T15:30:00+00:00",
+        "location": null,
+        "recurrenceRule": null,
+        "start": "2026-12-07T15:00:00+00:00",
+        "timeZone": "Europe/London",
+        "title": "Standup"
+      },
+      "eventId": "home/weekly.ics",
+      "recurrenceId": "2026-12-07T09:30:00Z",
+      "scope": "occurrence",
+      "version": "\"v1\""
+    },
+    "status": "preview"
+  },
+  "sent": {
+    "body": [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "PRODID:-//Apple Inc.//iCloud//EN",
+      "BEGIN:VTIMEZONE",
+      "TZID:Europe/London",
+      "BEGIN:DAYLIGHT",
+      "TZOFFSETFROM:+0000",
+      "TZOFFSETTO:+0100",
+      "DTSTART:20250330T010000",
+      "RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=-1SU",
+      "END:DAYLIGHT",
+      "BEGIN:STANDARD",
+      "TZOFFSETFROM:+0100",
+      "TZOFFSETTO:+0000",
+      "DTSTART:20251026T020000",
+      "RRULE:FREQ=YEARLY;BYMONTH=10;BYDAY=-1SU",
+      "END:STANDARD",
+      "END:VTIMEZONE",
+      "BEGIN:VEVENT",
+      "UID:weekly-1",
+      "DTSTAMP:20261101T120000Z",
+      "DTSTART;TZID=Europe/London:20261102T093000",
+      "DTEND;TZID=Europe/London:20261102T100000",
+      "RRULE:FREQ=WEEKLY;BYDAY=MO;COUNT=10",
+      "EXDATE;TZID=Europe/London:20261116T093000",
+      "SUMMARY:Standup",
+      "END:VEVENT",
+      "BEGIN:VEVENT",
+      "UID:weekly-1",
+      "DTSTAMP:20261101T120000Z",
+      "RECURRENCE-ID;TZID=Europe/London:20261123T093000",
+      "DTSTART;TZID=Europe/London:20261123T110000",
+      "DTEND;TZID=Europe/London:20261123T113000",
+      "SUMMARY:Standup (moved)",
+      "END:VEVENT",
+      "BEGIN:VEVENT",
+      "UID:weekly-1",
+      "DTSTAMP:<now>",
+      "SUMMARY:Standup",
+      "RECURRENCE-ID;TZID=Europe/London:20261207T093000",
+      "DTSTART;TZID=Europe/London:20261207T150000",
+      "DTEND;TZID=Europe/London:20261207T153000",
+      "LAST-MODIFIED:<now>",
+      "SEQUENCE:1",
+      "END:VEVENT",
+      "END:VCALENDAR",
+      ""
+    ],
+    "contentType": "text/calendar; charset=utf-8",
+    "ifMatch": "\"v1\"",
+    "method": "PUT",
+    "path": "/123456/calendars/home/weekly.ics"
+  }
+}

@@ -1,0 +1,64 @@
+{
+  "again": "No event with id home/allday.ics. Use calendar_list_events or calendar_search_events to find ids.",
+  "audit": {
+    "audit": "write",
+    "client": {
+      "auth": "basic"
+    },
+    "outcome": "done",
+    "target": {
+      "eventId": "home/allday.ics",
+      "notified": 0,
+      "recurrenceId": null,
+      "scope": "event",
+      "title": "Weekend away"
+    },
+    "tool": "calendar_delete_event"
+  },
+  "done": {
+    "deleted": {
+      "id": "home/allday.ics",
+      "recurrenceId": null,
+      "scope": "event",
+      "title": "Weekend away"
+    },
+    "status": "done"
+  },
+  "preview": {
+    "confirmToken": "<confirmToken>",
+    "expiresAt": "<time>",
+    "next": "Nothing has changed yet. Show this preview to the user. If they agree, call calendar_delete_event again with the same arguments plus this confirmToken.",
+    "preview": {
+      "action": "delete",
+      "calendar": {
+        "id": "home",
+        "name": "Home"
+      },
+      "event": {
+        "alarms": [],
+        "allDay": true,
+        "availability": "free",
+        "description": null,
+        "end": "2026-12-07",
+        "location": null,
+        "recurrenceRule": null,
+        "start": "2026-12-05",
+        "timeZone": null,
+        "title": "Weekend away"
+      },
+      "eventId": "home/allday.ics",
+      "recurrenceId": null,
+      "scope": "event",
+      "version": "\"v1\""
+    },
+    "status": "preview"
+  },
+  "sent": {
+    "body": [
+      ""
+    ],
+    "ifMatch": "\"v1\"",
+    "method": "DELETE",
+    "path": "/123456/calendars/home/allday.ics"
+  }
+}

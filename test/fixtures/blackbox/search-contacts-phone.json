@@ -1,0 +1,37 @@
+{
+  "result": {
+    "contacts": [
+      {
+        "emails": [
+          {
+            "label": "other",
+            "primary": true,
+            "value": "jane@example.com"
+          },
+          {
+            "label": "work",
+            "primary": false,
+            "value": "jane.doe@acme.example"
+          }
+        ],
+        "id": "card/jane.vcf",
+        "name": "Dr Jane Q Doe",
+        "organization": "Acme Ltd",
+        "phones": [
+          {
+            "label": "mobile",
+            "primary": true,
+            "value": "+44 7700 900123"
+          },
+          {
+            "label": "studio",
+            "primary": false,
+            "value": "020 7946 0000"
+          }
+        ]
+      }
+    ],
+    "count": 1,
+    "truncated": false
+  }
+}

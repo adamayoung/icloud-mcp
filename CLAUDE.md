@@ -32,6 +32,7 @@ npm run format       # prettier --write (format:check fails otherwise)
 npm run dev          # tsx watch src/index.ts, listens on 0.0.0.0:3000
 npm run build        # tsc -> dist/ (src only)
 npm run parity       # compare the Swift port with this code, see docs/parity.md
+npm run blackbox     # the running server against a fake iCloud; BLACKBOX_SERVER=<program> tests another
 npm run smoke        # real-iCloud smoke test against a running server, see .claude/skills
 ```
 
@@ -181,9 +182,12 @@ test/                        mirrors src; test/mail/fakeSession.ts, test/calenda
                              test/contacts/fakeICloud.ts are the fakes for IMAP, CalDAV, CardDAV
 test/parity/                 differential runner for the Swift port (docs/parity.md); its stored cases
                              are in test/fixtures/parity, read by the Swift tests too
+test/blackbox/               starts a server as a process, over HTTP, against a fake iCloud DAV server;
+                             runs against the TypeScript or the Swift one (docs/parity.md)
 test/fixtures/               plain files both test suites read: iCloud answers (ical, vcard, attachment),
                              tokens and cursors to keep opening (tokens), and what clients are told
-                             about the server and its tools (mcp, checked by test/golden.test.ts)
+                             about the server and its tools (mcp, checked by test/golden.test.ts),
+                             and tool answers over HTTP (blackbox)
 scripts/smoke.ts             manual smoke test against real iCloud (not part of `check`); never
                              sends a confirmToken, so it changes nothing
 docs/                        architecture.md (how it fits together), deploy.md

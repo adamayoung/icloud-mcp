@@ -1,0 +1,157 @@
+{
+  "again": "Nothing to change: the contact already has those values.",
+  "audit": {
+    "audit": "write",
+    "client": {
+      "auth": "basic"
+    },
+    "outcome": "done",
+    "target": {
+      "contactId": "card/jane.vcf",
+      "fields": "jobTitle,note",
+      "name": "Dr Jane Q Doe"
+    },
+    "tool": "contacts_update_contact"
+  },
+  "done": {
+    "contact": {
+      "addresses": [
+        {
+          "city": "London",
+          "country": "United Kingdom",
+          "extended": null,
+          "label": "home",
+          "poBox": null,
+          "postalCode": "N1 1AA",
+          "primary": true,
+          "region": null,
+          "street": "1 High St"
+        }
+      ],
+      "birthday": "1980-02-29",
+      "dates": [
+        {
+          "label": "anniversary",
+          "primary": true,
+          "value": "2010-06-12"
+        }
+      ],
+      "department": "Research",
+      "emails": [
+        {
+          "label": "other",
+          "primary": true,
+          "value": "jane@example.com"
+        },
+        {
+          "label": "work",
+          "primary": false,
+          "value": "jane.doe@acme.example"
+        }
+      ],
+      "hasPhoto": true,
+      "id": "card/jane.vcf",
+      "jobTitle": "Director",
+      "name": "Dr Jane Q Doe",
+      "nickname": "JD",
+      "note": null,
+      "organization": "Acme Ltd",
+      "phones": [
+        {
+          "label": "mobile",
+          "primary": true,
+          "value": "+44 7700 900123"
+        },
+        {
+          "label": "studio",
+          "primary": false,
+          "value": "020 7946 0000"
+        }
+      ],
+      "relatedNames": [
+        {
+          "label": "spouse",
+          "primary": true,
+          "value": "John Doe"
+        }
+      ],
+      "structuredName": {
+        "family": "Doe",
+        "given": "Jane",
+        "middle": "Q",
+        "prefix": "Dr",
+        "suffix": null
+      },
+      "subDepartments": [],
+      "uid": "jane-uid",
+      "updated": "<now>",
+      "urls": [
+        {
+          "label": "homepage",
+          "primary": true,
+          "value": "https://jane.example.com"
+        }
+      ]
+    },
+    "contactId": "card/jane.vcf",
+    "status": "done"
+  },
+  "preview": {
+    "confirmToken": "<confirmToken>",
+    "expiresAt": "<time>",
+    "next": "Nothing has changed yet. Show this preview to the user. If they agree, call contacts_update_contact again with the same arguments plus this confirmToken.",
+    "preview": {
+      "action": "update contact",
+      "changes": {
+        "jobTitle": {
+          "from": "Chief Scientist",
+          "to": "Director"
+        },
+        "note": {
+          "from": "Met at the conference\nLikes tea",
+          "to": null
+        }
+      },
+      "contactId": "card/jane.vcf",
+      "name": "Dr Jane Q Doe",
+      "version": "\"v1\""
+    },
+    "status": "preview"
+  },
+  "sent": {
+    "body": [
+      "BEGIN:VCARD",
+      "VERSION:3.0",
+      "PRODID:-//Apple Inc.//iPhone OS 18.0//EN",
+      "N:Doe;Jane;Q;Dr;",
+      "FN:Dr Jane Q Doe",
+      "NICKNAME:JD",
+      "ORG:Acme Ltd;Research;",
+      "TITLE:Director",
+      "item1.EMAIL;type=INTERNET;type=pref:jane@example.com",
+      "item1.X-ABLabel:_$!<Other>!$_",
+      "EMAIL;type=INTERNET;type=WORK:jane.doe@acme.example",
+      "TEL;type=CELL;type=VOICE;type=pref:+44 7700 900123",
+      "item2.TEL:020 7946 0000",
+      "item2.X-ABLabel:Studio",
+      "item3.ADR;type=HOME;type=pref:;;1 High St;London;;N1 1AA;United Kingdom",
+      "item3.X-ABADR:gb",
+      "item4.URL;type=pref:https://jane.example.com",
+      "item4.X-ABLabel:_$!<HomePage>!$_",
+      "BDAY;VALUE=date:1980-02-29",
+      "item5.X-ABDATE;type=pref:2010-06-12",
+      "item5.X-ABLabel:_$!<Anniversary>!$_",
+      "item6.X-ABRELATEDNAMES;type=pref:John Doe",
+      "item6.X-ABLabel:_$!<Spouse>!$_",
+      "PHOTO;ENCODING=b;TYPE=JPEG:/9j/4AAQSkZJRgABAQAAAQABAAD",
+      "UID:jane-uid",
+      "REV:<now>",
+      "END:VCARD",
+      ""
+    ],
+    "contentType": "text/vcard; charset=utf-8",
+    "ifMatch": "\"v1\"",
+    "method": "PUT",
+    "path": "/123456/carddav/card/jane.vcf"
+  }
+}
