@@ -22,42 +22,42 @@ comparison would then report it as a difference.
 
 ## Rules
 
-| Rule | What ical.js does | RFC 5545 |
-| --- | --- | --- |
-| `FREQ=YEARLY;BYWEEKNO=n` | No occurrences at all, not even the start | Every day of that week (with the start's weekday) |
-| `FREQ=YEARLY;BYWEEKNO=a,b;BYDAY=MO` | Every Monday of the year except in the first listed week | Mondays of the listed weeks |
-| `BYSETPOS` | Used only for `MONTHLY` with `BYDAY` and `YEARLY` with `BYDAY` and `BYMONTH`; ignored elsewhere (`WEEKLY`, `DAILY`, `HOURLY`, ...) | Applies to every frequency |
-| `BYDAY=12MO`, `BYDAY=-12MO` | Read by the last digit, as positive: the 2nd Monday | 12th Monday, 12th from the end |
-| `FREQ=DAILY` or faster with `BYDAY=2MO` | Never matches: only the start comes back | Not allowed with these frequencies |
-| `FREQ=MONTHLY;BYDAY=6MO` and other impossible positions | Error | No occurrences |
-| `FREQ=MONTHLY;BYYEARDAY`, `BYYEARDAY` with `BYMONTH`, some other part mixes | Error | Allowed (the parts limit each other) |
-| `FREQ=YEARLY` on 29 February | 1 March in other years | Skipped in other years |
-| `COUNT=0` | No limit | Not allowed |
-| Negative `COUNT` | No occurrences at all | Not allowed |
-| `INTERVAL` below 1 | Read as 1 | Not allowed |
-| Numbers such as `BYHOUR=3x` | Read as 3 (`parseInt`); `1e3` is refused | Not allowed |
-| Repeated values (`BYDAY=MO,MO`) | Dropped | Allowed, no meaning |
-| `UNTIL` without a zone, start with a zone | `UNTIL` is compared as if it were UTC | Must be UTC or match the start |
-| Start that doesn't fit the rule | Returned first all the same | Start should fit the rule |
-| Start with fields out of range (`20261340T250000`) | Steps from the fields as written | Not a valid date |
-| Week numbers of a time in a zone | Worked out from the instant with the zone's offset, not from the local date alone | Local date decides |
-| Years up to 1752 | Julian leap years | Proleptic Gregorian |
-| Years 0 to 99 | Read as 1900 to 1999 when turned into an instant | Not used |
+| Rule                                                                        | What ical.js does                                                                                                                  | RFC 5545                                          |
+| --------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
+| `FREQ=YEARLY;BYWEEKNO=n`                                                    | No occurrences at all, not even the start                                                                                          | Every day of that week (with the start's weekday) |
+| `FREQ=YEARLY;BYWEEKNO=a,b;BYDAY=MO`                                         | Every Monday of the year except in the first listed week                                                                           | Mondays of the listed weeks                       |
+| `BYSETPOS`                                                                  | Used only for `MONTHLY` with `BYDAY` and `YEARLY` with `BYDAY` and `BYMONTH`; ignored elsewhere (`WEEKLY`, `DAILY`, `HOURLY`, ...) | Applies to every frequency                        |
+| `BYDAY=12MO`, `BYDAY=-12MO`                                                 | Read by the last digit, as positive: the 2nd Monday                                                                                | 12th Monday, 12th from the end                    |
+| `FREQ=DAILY` or faster with `BYDAY=2MO`                                     | Never matches: only the start comes back                                                                                           | Not allowed with these frequencies                |
+| `FREQ=MONTHLY;BYDAY=6MO` and other impossible positions                     | Error                                                                                                                              | No occurrences                                    |
+| `FREQ=MONTHLY;BYYEARDAY`, `BYYEARDAY` with `BYMONTH`, some other part mixes | Error                                                                                                                              | Allowed (the parts limit each other)              |
+| `FREQ=YEARLY` on 29 February                                                | 1 March in other years                                                                                                             | Skipped in other years                            |
+| `COUNT=0`                                                                   | No limit                                                                                                                           | Not allowed                                       |
+| Negative `COUNT`                                                            | No occurrences at all                                                                                                              | Not allowed                                       |
+| `INTERVAL` below 1                                                          | Read as 1                                                                                                                          | Not allowed                                       |
+| Numbers such as `BYHOUR=3x`                                                 | Read as 3 (`parseInt`); `1e3` is refused                                                                                           | Not allowed                                       |
+| Repeated values (`BYDAY=MO,MO`)                                             | Dropped                                                                                                                            | Allowed, no meaning                               |
+| `UNTIL` without a zone, start with a zone                                   | `UNTIL` is compared as if it were UTC                                                                                              | Must be UTC or match the start                    |
+| Start that doesn't fit the rule                                             | Returned first all the same                                                                                                        | Start should fit the rule                         |
+| Start with fields out of range (`20261340T250000`)                          | Steps from the fields as written                                                                                                   | Not a valid date                                  |
+| Week numbers of a time in a zone                                            | Worked out from the instant with the zone's offset, not from the local date alone                                                  | Local date decides                                |
+| Years up to 1752                                                            | Julian leap years                                                                                                                  | Proleptic Gregorian                               |
+| Years 0 to 99                                                               | Read as 1900 to 1999 when turned into an instant                                                                                   | Not used                                          |
 
 ## Whole events
 
-| Case | What ical.js does | RFC 5545 |
-| --- | --- | --- |
-| `RDATE` equal to an occurrence of the rule | Listed twice | Listed once |
-| `RDATE` and no `RRULE` | The start is left out when it is not itself an `RDATE` | Start is the first occurrence |
-| `RDATE` with a `PERIOD` value | Error when the list reaches it (`ICalRecurrenceError.periodOccurrence`) | An occurrence with its own length |
-| `EXDATE` earlier than the dates before it in the list | Can be missed: exclusions are read in order | Order has no meaning |
-| More than 500 excluded occurrences in a row | Error | No limit |
-| More than one `RRULE` | Occurrences can be doubled or dropped | Union of the rules (deprecated) |
-| No `DTSTART` | The engine lists from year 0. The TypeScript server refuses such a series before it gets here, and the calendar module must do the same | Not valid |
-| Override with `RANGE=THISANDFUTURE` | Later occurrences move by the override's shift and take its length | As ical.js |
-| `TZOFFSETFROM`/`TZOFFSETTO` with seconds | Seconds dropped | Seconds kept |
-| `TZID` with no matching `VTIMEZONE` | Floating time (the server then handles named zones itself) | Up to the reader |
+| Case                                                  | What ical.js does                                                                                                                       | RFC 5545                          |
+| ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- |
+| `RDATE` equal to an occurrence of the rule            | Listed twice                                                                                                                            | Listed once                       |
+| `RDATE` and no `RRULE`                                | The start is left out when it is not itself an `RDATE`                                                                                  | Start is the first occurrence     |
+| `RDATE` with a `PERIOD` value                         | Error when the list reaches it (`ICalRecurrenceError.periodOccurrence`)                                                                 | An occurrence with its own length |
+| `EXDATE` earlier than the dates before it in the list | Can be missed: exclusions are read in order                                                                                             | Order has no meaning              |
+| More than 500 excluded occurrences in a row           | Error                                                                                                                                   | No limit                          |
+| More than one `RRULE`                                 | Occurrences can be doubled or dropped                                                                                                   | Union of the rules (deprecated)   |
+| No `DTSTART`                                          | The engine lists from year 0. The TypeScript server refuses such a series before it gets here, and the calendar module must do the same | Not valid                         |
+| Override with `RANGE=THISANDFUTURE`                   | Later occurrences move by the override's shift and take its length                                                                      | As ical.js                        |
+| `TZOFFSETFROM`/`TZOFFSETTO` with seconds              | Seconds dropped                                                                                                                         | Seconds kept                      |
+| `TZID` with no matching `VTIMEZONE`                   | Floating time (the server then handles named zones itself)                                                                              | Up to the reader                  |
 
 ## Limits that are ours, not ical.js's
 
