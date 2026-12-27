@@ -19,16 +19,23 @@ let settings: [SwiftSetting] =
     ] + (strict ? [.treatAllWarnings(as: .error)] : [])
 
 /// A library target with its own test target, `<name>Tests`.
-func library(_ name: String, _ dependencies: [Target.Dependency] = []) -> [Target] {
+func library(
+    _ name: String,
+    _ dependencies: [Target.Dependency] = [],
+    tests: [Target.Dependency] = []
+) -> [Target] {
     [
         .target(name: name, dependencies: dependencies, swiftSettings: settings),
         .testTarget(
             name: "\(name)Tests",
-            dependencies: [.target(name: name), "TestSupport"],
+            dependencies: [.target(name: name), "TestSupport"] + tests,
             swiftSettings: settings
         ),
     ]
 }
+
+let crypto = Target.Dependency.product(name: "Crypto", package: "swift-crypto")
+let mcpSDK = Target.Dependency.product(name: "MCP", package: "swift-sdk")
 
 // MARK: Layer 1, shared libraries. No MCP, no HTTP server.
 
@@ -43,8 +50,10 @@ let shared: [Target] =
     + library("ICalRecurrence")
     // HTML to readable text, for mail bodies and HTML attachments.
     + library("HTMLText")
+    // One JSON value type that keeps the order of keys, and its text as JavaScript writes it.
+    + library("JSONKit")
     // Token sealer, limiters, JSON line logger, audit log.
-    + library("ServerSupport")
+    + library("ServerSupport", ["JSONKit", crypto], tests: ["JSONKit"])
 
 // MARK: Layer 2, iCloud modules. Plain Swift APIs that know nothing about MCP or each other.
 
@@ -57,18 +66,36 @@ let iCloud: [Target] =
 
 // MARK: Layer 3, MCP tools and sign-in. No HTTP framework.
 
+let toolTests: [Target.Dependency] = ["ICloudCore", "JSONKit", "MCPToolKit", "ToolTestSupport"]
+
 let mcp: [Target] =
     // Tool registry, argument validation, confirmWrite, audit labels.
-    library("MCPToolKit", ["ICloudCore", "ServerSupport"])
+    library(
+        "MCPToolKit", ["ICloudCore", "JSONKit", "ServerSupport", crypto, mcpSDK],
+        tests: ["ICloudCore", "JSONKit", "ServerSupport", "ToolTestSupport"]
+    )
     // Sign-in logic and tokens. Takes the credential check as a protocol, so it never sees mail.
     + library("OAuthServer", ["ICloudCore", "ServerSupport"])
-    + library("MailTools", ["MCPToolKit", "ICloudCore", "ICloudMail", "AttachmentContent"])
-    + library("CalendarTools", ["MCPToolKit", "ICloudCore", "ICloudCalendar", "AttachmentContent"])
-    + library("ContactsTools", ["MCPToolKit", "ICloudCore", "ICloudContacts"])
+    + library(
+        "MailTools",
+        ["MCPToolKit", "JSONKit", "ICloudCore", "ICloudMail", "AttachmentContent"],
+        tests: toolTests
+    )
+    + library(
+        "CalendarTools",
+        ["MCPToolKit", "JSONKit", "ICloudCore", "ICloudCalendar", "AttachmentContent"],
+        tests: toolTests
+    )
+    + library(
+        "ContactsTools",
+        ["MCPToolKit", "JSONKit", "ICloudCore", "ICloudContacts"],
+        tests: toolTests
+    )
     // Tools that span areas: changes feed, identity, diagnostics.
     + library(
         "AccountTools",
-        ["MCPToolKit", "ICloudCore", "ICloudMail", "ICloudCalendar", "ICloudContacts"]
+        ["MCPToolKit", "JSONKit", "ICloudCore", "ICloudMail", "ICloudCalendar", "ICloudContacts"],
+        tests: toolTests
     )
 
 // MARK: Layer 4, the HTTP edge. The only target that may import the HTTP framework.
@@ -77,7 +104,7 @@ let app: [Target] = [
     .executableTarget(
         name: "App",
         dependencies: [
-            "ICloudCore", "ServerSupport", "ICloudMail", "MCPToolKit", "OAuthServer",
+            "ICloudCore", "JSONKit", "ServerSupport", "ICloudMail", "MCPToolKit", "OAuthServer",
             "MailTools", "CalendarTools", "ContactsTools", "AccountTools",
             .product(name: "Hummingbird", package: "hummingbird"),
         ],
@@ -99,6 +126,13 @@ let app: [Target] = [
 let testOnly: [Target] = [
     // Helpers shared by the test targets, such as the path of the repo's test/fixtures folder.
     .target(name: "TestSupport", path: "Tests/TestSupport", swiftSettings: settings),
+    // Calls tools without HTTP, and the golden tools/list, for the tests of the tool targets.
+    .target(
+        name: "ToolTestSupport",
+        dependencies: ["ICloudCore", "JSONKit", "MCPToolKit", "ServerSupport", "TestSupport"],
+        path: "Tests/ToolTestSupport",
+        swiftSettings: settings
+    ),
     // Answers one JSON request per line so the Node runner can diff the two implementations.
     .executableTarget(
         name: "ParityRunner",
@@ -122,7 +156,9 @@ let package = Package(
         .executable(name: "recur-parity", targets: ["RecurParity"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/hummingbird-project/hummingbird.git", from: "2.30.0")
+        .package(url: "https://github.com/hummingbird-project/hummingbird.git", from: "2.30.0"),
+        .package(url: "https://github.com/modelcontextprotocol/swift-sdk.git", from: "1.0.0"),
+        .package(url: "https://github.com/apple/swift-crypto.git", from: "5.4.0"),
     ],
     targets: shared + iCloud + mcp + app + testOnly
 )

@@ -15,7 +15,8 @@ enum Boundaries {
         "ContentLineKit": [],
         "ICalRecurrence": [],
         "HTMLText": [],
-        "ServerSupport": [],
+        "JSONKit": [],
+        "ServerSupport": ["JSONKit"],
     ]
 
     static let iCloud: [String: Set<String>] = [
@@ -26,17 +27,19 @@ enum Boundaries {
     ]
 
     static let mcp: [String: Set<String>] = [
-        "MCPToolKit": ["ICloudCore", "ServerSupport"],
+        "MCPToolKit": ["ICloudCore", "JSONKit", "ServerSupport"],
         "OAuthServer": ["ICloudCore", "ServerSupport"],
-        "MailTools": ["MCPToolKit", "ICloudCore", "ICloudMail", "AttachmentContent"],
-        "CalendarTools": ["MCPToolKit", "ICloudCore", "ICloudCalendar", "AttachmentContent"],
-        "ContactsTools": ["MCPToolKit", "ICloudCore", "ICloudContacts"],
-        "AccountTools": ["MCPToolKit", "ICloudCore", "ICloudMail", "ICloudCalendar", "ICloudContacts"],
+        "MailTools": ["MCPToolKit", "JSONKit", "ICloudCore", "ICloudMail", "AttachmentContent"],
+        "CalendarTools": ["MCPToolKit", "JSONKit", "ICloudCore", "ICloudCalendar", "AttachmentContent"],
+        "ContactsTools": ["MCPToolKit", "JSONKit", "ICloudCore", "ICloudContacts"],
+        "AccountTools": [
+            "MCPToolKit", "JSONKit", "ICloudCore", "ICloudMail", "ICloudCalendar", "ICloudContacts",
+        ],
     ]
 
     static let app: [String: Set<String>] = [
         "App": [
-            "ICloudCore", "ServerSupport", "ICloudMail", "MCPToolKit", "OAuthServer",
+            "ICloudCore", "JSONKit", "ServerSupport", "ICloudMail", "MCPToolKit", "OAuthServer",
             "MailTools", "CalendarTools", "ContactsTools", "AccountTools",
         ]
     ]
@@ -55,9 +58,9 @@ enum Boundaries {
         .merging(app) { a, _ in a }
         .merging(testOnly) { a, _ in a }
 
-    /// The MCP SDK's module. Only the MCP layer (not sign-in) and the HTTP edge may see it.
+    /// The MCP SDK's module. Tools are written against MCPToolKit, so only it and the HTTP edge see it.
     static let mcpSDK = "MCP"
-    static let mayImportMCPSDK: Set<String> = Set(mcp.keys).subtracting(["OAuthServer"]).union(["App"])
+    static let mayImportMCPSDK: Set<String> = ["MCPToolKit", "App"]
 
     /// The HTTP framework's modules start with this. Only `App` may import them.
     static let httpFrameworkPrefix = "Hummingbird"
@@ -159,7 +162,7 @@ struct SourceFile {
         }
     }
 
-    @Test func onlyTheMCPLayerImportsTheMCPSDK() {
+    @Test func onlyTheToolkitAndTheHTTPEdgeImportTheMCPSDK() {
         for file in files where !Boundaries.mayImportMCPSDK.contains(file.target) {
             #expect(
                 !file.imports.contains(Boundaries.mcpSDK),
