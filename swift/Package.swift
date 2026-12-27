@@ -79,10 +79,19 @@ let app: [Target] = [
         dependencies: [
             "ICloudCore", "ServerSupport", "ICloudMail", "MCPToolKit", "OAuthServer",
             "MailTools", "CalendarTools", "ContactsTools", "AccountTools",
+            .product(name: "Hummingbird", package: "hummingbird"),
         ],
         swiftSettings: settings
     ),
-    .testTarget(name: "AppTests", dependencies: ["App", "TestSupport"], swiftSettings: settings),
+    .testTarget(
+        name: "AppTests",
+        dependencies: [
+            "App", "TestSupport",
+            .product(name: "Hummingbird", package: "hummingbird"),
+            .product(name: "HummingbirdTesting", package: "hummingbird"),
+        ],
+        swiftSettings: settings
+    ),
 ]
 
 // MARK: Test-only targets. Never part of the server image, which copies the `icloud-mcp` binary only.
@@ -111,6 +120,9 @@ let package = Package(
         .executable(name: "icloud-mcp", targets: ["App"]),
         .executable(name: "parity-runner", targets: ["ParityRunner"]),
         .executable(name: "recur-parity", targets: ["RecurParity"]),
+    ],
+    dependencies: [
+        .package(url: "https://github.com/hummingbird-project/hummingbird.git", from: "2.30.0")
     ],
     targets: shared + iCloud + mcp + app + testOnly
 )

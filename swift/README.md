@@ -15,6 +15,21 @@ swift format --in-place --recursive --configuration .swift-format Package.swift 
 Swift 6.4.4, language mode 6. CI (`.github/workflows/swift.yml`) runs `scripts/check.sh` in the
 `swift:6.4.4-noble` image. `Package.swift` opens in Xcode as it is.
 
+## Server and image
+
+`App` is an empty server so far: Hummingbird, answering `/healthz` with the same JSON as the
+TypeScript server, on `HOST` and `PORT` (default `0.0.0.0:3000`).
+
+```sh
+swift run icloud-mcp                    # http://localhost:3000/healthz
+scripts/build-release.sh                # Linux: stripped release binary in .build/image/
+docker build -f Dockerfile -t icloud-mcp-swift .build/image
+```
+
+The image is `ubuntu:noble` plus `libcurl4`, `ca-certificates`, `tzdata` and `poppler-utils`, with
+the one binary, run as a non-root user. CI builds it and checks `/healthz` in a running container.
+It is not pushed or deployed anywhere.
+
 ## Modules
 
 A target may import from any layer below it and never from its own layer or above. The exception
