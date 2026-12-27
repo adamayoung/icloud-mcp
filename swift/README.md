@@ -59,9 +59,13 @@ in the PR.
   types. `ICloudEndpoints.testing(dav:)` and `HostRule.testServer(_:)` only exist in debug builds,
   so a release build cannot be pointed away from iCloud.
 - `ICloudMail`, `ICloudCalendar`, `ICloudContacts`, `AttachmentContent` and `DAVKit` have their
-  public types and protocols, with no implementation yet. Tool targets depend on the protocols
-  (`MailConnecting`, `CalendarProviding`, `ContactsProviding`, `AttachmentConverting`) and tests
-  pass fakes, as the TypeScript factories do.
+  public types and protocols. Only the vCard part of `ICloudContacts` is implemented so far. Tool
+  targets depend on the protocols (`MailConnecting`, `CalendarProviding`, `ContactsProviding`,
+  `AttachmentConverting`) and tests pass fakes, as the TypeScript factories do.
+- `ICloudContacts` reads, matches and edits vCards (`VCardReader`, `ContactMatching`, `VCardEditor`).
+  Edits work on `ContentLine`, so every line an edit isn't about goes back as it was stored, and
+  text is compared by its bytes (`ExactText`), because Swift's `==` calls two encodings of é equal.
+  Its connection to iCloud is still to come.
 - Reads and writes are separate types. `MailReadSession` has no write method and
   `MailWriteSession` adds only flags, move and save draft. Calendar and contacts writes are
   plan, then commit: a plan changes nothing, and planning twice gives an equal plan for the
