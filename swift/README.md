@@ -77,8 +77,10 @@ in the PR.
   `MailWriteSession` adds only flags, move and save draft. Calendar and contacts writes are
   plan, then commit: a plan changes nothing, and planning twice gives an equal plan for the
   confirm token to bind to.
-- Event times and recurrence ids are still the strings the tools show. `ICalRecurrence` now has
-  the date types (`ICalTime`, `ICalDuration`, `ICalZone`) for them to become typed.
+- What a calendar read returns keeps event times and recurrence ids as the text the tools show,
+  because that text depends on the zone the caller asked for; `ExpandedEvent` carries the instants
+  as `Date`. Inside `ICloudCalendar` times are `ICalRecurrence` types (`ICalTime`, `ICalDuration`,
+  `ICalZone`). The times a write takes become typed with the write code.
 
 ## Tokens
 
@@ -154,6 +156,28 @@ calendar module reads properties with `ContentLineKit` and builds `ICalEventTime
 
 Every file in `Sources/ICalRecurrence`, and `Sources/RecurParity/MiniCalendar.swift`, is ported
 from ical.js, carries its MPL-2.0 header and stays under that licence (`LICENSES/MPL-2.0.txt`).
+
+## ICloudCalendar
+
+The calendar module. Its reading half is in: plain functions over iCalendar text that give what the
+TypeScript `events.ts`, `time.ts` and `freeSlots.ts` give. The iCloud connection, subscribed feeds
+and writes are still to come.
+
+- `EventReader.expand` lists the occurrences of one `.ics` resource in a range, with the titles of
+  events it had to leave out; `expandFeed` does the same for a subscribed calendar's feed and works
+  out whose feed it is. `find` and `findInFeed` describe one event or occurrence in full.
+- `CalendarDocument` is the glue between `ContentLineKit` and `ICalRecurrence`: it reads each
+  property the parser kept into the engine's date types, with the file's VTIMEZONEs as zones. A
+  file the parser refuses is read again without the VEVENTs that broke it. That is for reading
+  only: never write such a document back.
+- `ZoneClock` does time zone arithmetic in milliseconds on the system's zone data, as the
+  TypeScript code does on `Intl`. A TZID with no VTIMEZONE in the file is looked up there.
+- `FreeSlotFinder.find` returns the free gaps inside working hours.
+
+`Tests/ICloudCalendarTests/ParityCorpusTests.swift` holds it to the stored TypeScript answers
+(`calendar.expand`, and `recur.series` through the real parser), and `parity-runner` answers
+`calendar.expand` for generated cases: `npm run parity -- --candidate "$BIN/parity-runner" --op
+calendar.expand --count 5000`.
 
 ## DAVKit
 

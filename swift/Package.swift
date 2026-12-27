@@ -75,7 +75,7 @@ let iCloud: [Target] =
     library("ICloudMail", ["ICloudCore", "HTMLText"])
     + library(
         "ICloudCalendar",
-        ["ICloudCore", "DAVKit", "ContentLineKit", "ICalRecurrence"],
+        ["ICloudCore", "DAVKit", "ContentLineKit", "ICalRecurrence", crypto],
         tests: ["DAVTestSupport"]
     )
     + library(

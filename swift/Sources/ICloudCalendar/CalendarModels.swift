@@ -137,7 +137,8 @@ public struct EventSummary: Sendable, Equatable {
     public var id: EventID
     public var calendarID: String
     public var calendarName: String?
-    public var uid: String
+    /// Nil for an event that has no UID, which a broken file can hold.
+    public var uid: String?
     /// Identifies one occurrence of a recurring event. Pass it back to read or change that occurrence.
     public var recurrenceID: String?
     public var recurring: Bool
@@ -154,7 +155,7 @@ public struct EventSummary: Sendable, Equatable {
         id: EventID,
         calendarID: String,
         calendarName: String? = nil,
-        uid: String,
+        uid: String?,
         recurrenceID: String? = nil,
         recurring: Bool,
         title: String? = nil,
@@ -213,8 +214,8 @@ public struct EventAlarm: Sendable, Hashable {
     /// `display`, `audio`, `email`... lower case, or nil when the alarm does not say.
     public var action: String?
     /// For a relative trigger, minutes before `relativeTo` (negative means after it). Nil for an
-    /// absolute trigger.
-    public var minutesBefore: Int?
+    /// absolute trigger. A trigger counted in seconds gives a fraction.
+    public var minutesBefore: Double?
     /// What a relative trigger counts from.
     public var relativeTo: Anchor?
     /// For an absolute trigger, the instant it fires.
@@ -227,7 +228,7 @@ public struct EventAlarm: Sendable, Hashable {
 
     public init(
         action: String? = nil,
-        minutesBefore: Int? = nil,
+        minutesBefore: Double? = nil,
         relativeTo: Anchor? = nil,
         at: Date? = nil
     ) {
