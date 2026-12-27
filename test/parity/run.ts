@@ -39,6 +39,11 @@ const CORPUS_SIZE: Readonly<Record<string, number>> = {
   'recur.rule': 300,
   'recur.series': 150,
   'calendar.expand': 100,
+  'calendar.edit': 150,
+  'contacts.read': 150,
+  'contacts.write': 200,
+  'mail.html': 200,
+  'mail.tidy': 100,
 };
 const CORPUS_SEED = 20261227;
 

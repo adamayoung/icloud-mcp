@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+
 /** Small real files for attachment tests. */
 
 /** A one-page PDF whose page shows `text` (plain ASCII, no parentheses). */
@@ -26,10 +28,7 @@ export function makePdf(text: string): Buffer {
 }
 
 /** A 1x1 transparent PNG. */
-export const PNG = Buffer.from(
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
-  'base64',
-);
+export const PNG = readFileSync(new URL('../fixtures/attachment/dot.png', import.meta.url));
 
 /** The start of a JPEG file; enough for sniffing. */
 export const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46]);

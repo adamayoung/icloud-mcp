@@ -1,0 +1,136 @@
+{
+  "fingerprint": [
+    {
+      "value": "",
+      "hash": "47DEQpj8HBSa-_TImW-5JC"
+    },
+    {
+      "value": "a",
+      "hash": "ypeBEsobvcr6wjGzmiPcTa"
+    },
+    {
+      "value": "account:me@icloud.com",
+      "hash": "wE95EfWAPsjhwY7eYVvKvD"
+    },
+    {
+      "value": "ünïcode 🎉",
+      "hash": "G88559RcAz1zxDt5HhlYXQ"
+    },
+    {
+      "value": "ASvQYnpqJ3Fl_OAsgV4dAwqT1YF9a55Z5ZlZOfTKPHGWcLveWcKLj0ztmGExjVtXcmQP-mqCz2-TWLYvLgEDJosfhk0SPM6PEqleBkCbd52XsFBvRVZxCTsAWkgbDsNL1oABS_G3rVOUxLzsfeS9r2pBy6ayd8gkGVZmvoNk0oS_0W-013swge4MrJXd",
+      "hash": "SDR5TD1Hqh-Mlnf8EvNT3t"
+    }
+  ],
+  "binding": [
+    {
+      "value": null,
+      "canonical": "null",
+      "hash": "dCNOmK_nSY-12vHzasLXiswzlGT5UHA7jAGYkvmCuQs"
+    },
+    {
+      "value": true,
+      "canonical": "true",
+      "hash": "tb6kG2xiP3wJ8b8k3K5Y66s8DN2QrZZrxDpFtEhn4Ss"
+    },
+    {
+      "value": "text",
+      "canonical": "\"text\"",
+      "hash": "Hh0PJR06dvorG_yBFkB4VyYjQDiH2wKYi1BLBJLp8HY"
+    },
+    {
+      "value": 0,
+      "canonical": "0",
+      "hash": "X-zrZv_IbzjZUnhsbWlsecLbwjndTpG0ZynXOif7V-k"
+    },
+    {
+      "value": -1,
+      "canonical": "-1",
+      "hash": "G61rjPlxMfzquFQ-gfd1cZX7sdNrN27plK0c8XaZxGQ"
+    },
+    {
+      "value": 1.5,
+      "canonical": "1.5",
+      "hash": "nymhMEOLgRcLkqQmUPmpQpHsrWC9R68qOIbnX39yhyU"
+    },
+    {
+      "value": 1e+21,
+      "canonical": "1e+21",
+      "hash": "JBxGQ_pwsdzeEgW3G-TjvrsX6fiAyOGjPQ6tbCcnHTw"
+    },
+    {
+      "value": 1e-7,
+      "canonical": "1e-7",
+      "hash": "WzPgLyxRA6BdMva6nLBYKURSv785OWf2i7MMG9y7qyI"
+    },
+    {
+      "value": 9007199254740991,
+      "canonical": "9007199254740991",
+      "hash": "9AtCPC3ZX_Ky8CfiIgj0OM9yQoYuXnRoYOaXMIya3SY"
+    },
+    {
+      "value": [],
+      "canonical": "[]",
+      "hash": "T1PNoYwrqgwDVLtfmj7L5e0Sq02OEbqHPC8RFhICuUU"
+    },
+    {
+      "value": {},
+      "canonical": "{}",
+      "hash": "RBNvo1WzZ4oRRq0W9-hknpT7T8If536DEMBg9hyq_4o"
+    },
+    {
+      "value": {
+        "b": 1,
+        "a": {
+          "d": [
+            3,
+            "x",
+            null
+          ],
+          "c": false
+        }
+      },
+      "canonical": "{\"a\":{\"c\":false,\"d\":[3,\"x\",null]},\"b\":1}",
+      "hash": "oVEV-n51PPh5fYAWZp25zNH1EuCh1RZbLc42MAn8mEk"
+    },
+    {
+      "value": {
+        "Ａ": 1,
+        "🎉": 2,
+        "é": 3,
+        "z": 4,
+        "Z": 5,
+        "a10": 6,
+        "a9": 7,
+        "": 8
+      },
+      "canonical": "{\"\":8,\"Z\":5,\"a10\":6,\"a9\":7,\"z\":4,\"é\":3,\"🎉\":2,\"Ａ\":1}",
+      "hash": "9T0NwvXLfPBe65ZpXhbTX85hX3zLJUbtt51-yUyH-tY"
+    },
+    {
+      "value": "quotes \" \\ / tab \t newline \n bell \u0007 delete  line separator   ünï 🎉",
+      "canonical": "\"quotes \\\" \\\\ / tab \\t newline \\n bell \\u0007 delete  line separator   ünï 🎉\"",
+      "hash": "T0zC1oXVhm0xC-fgr7TC0mk0VbCAFMYutyZ4mF1N9Ok"
+    },
+    {
+      "value": {
+        "tool": "mail_mark_read",
+        "args": {
+          "folder": "INBOX",
+          "uid": 42,
+          "read": true
+        },
+        "preview": {
+          "folder": "INBOX",
+          "uid": 42,
+          "subject": "Lunch?",
+          "read": {
+            "from": false,
+            "to": true
+          }
+        }
+      },
+      "canonical": "{\"args\":{\"folder\":\"INBOX\",\"read\":true,\"uid\":42},\"preview\":{\"folder\":\"INBOX\",\"read\":{\"from\":false,\"to\":true},\"subject\":\"Lunch?\",\"uid\":42},\"tool\":\"mail_mark_read\"}",
+      "hash": "eCe_gQYxmoVKvbxVRp-Facylmjneg2z6PhQtvmyait8"
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+BEGIN:VCARD
+VERSION:3.0
+N:Builder;Bob;;;
+FN:Bob Builder
+EMAIL;type=INTERNET;type=HOME:bob@example.org
+BDAY:1604-03-15
+UID:bob-uid
+END:VCARD

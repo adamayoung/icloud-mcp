@@ -1,0 +1,13 @@
+{
+  "protocolVersion": "2025-11-25",
+  "capabilities": {
+    "tools": {
+      "listChanged": false
+    }
+  },
+  "serverInfo": {
+    "name": "icloud-mcp",
+    "version": "<version>"
+  },
+  "instructions": "Access to the iCloud Mail, Calendar and Contacts of the Apple ID in the request credentials. Mail is never sent and never permanently deleted. Tools that change anything work in two steps: called without confirmToken they only return a preview of exactly what would change and a confirmToken. Show the preview to the user and call the same tool again with the same arguments plus that confirmToken only once they agree. To follow new mail and calendar changes, call account_list_changes and pass back the cursor it returns."
+}
