@@ -43,7 +43,21 @@ let shared: [Target] =
     // Credentials that redact themselves, error types, the *.icloud.com host rule.
     library("ICloudCore")
     // WebDAV client used by calendar and contacts.
-    + library("DAVKit", ["ICloudCore"])
+    + library(
+        "DAVKit",
+        [
+            "ICloudCore",
+            .product(name: "AsyncHTTPClient", package: "async-http-client"),
+            .product(name: "NIOCore", package: "swift-nio"),
+            .product(name: "NIOHTTP1", package: "swift-nio"),
+        ],
+        tests: [
+            "DAVTestSupport",
+            .product(name: "NIOCore", package: "swift-nio"),
+            .product(name: "NIOPosix", package: "swift-nio"),
+            .product(name: "NIOHTTP1", package: "swift-nio"),
+        ]
+    )
     // iCalendar and vCard content-line parser and serialiser.
     + library("ContentLineKit")
     // Dates, durations, time zones and recurrence rules. Foundation only.
@@ -61,8 +75,12 @@ let shared: [Target] =
 
 let iCloud: [Target] =
     library("ICloudMail", ["ICloudCore", "HTMLText"])
-    + library("ICloudCalendar", ["ICloudCore", "DAVKit", "ContentLineKit", "ICalRecurrence"])
-    + library("ICloudContacts", ["ICloudCore", "DAVKit", "ContentLineKit"])
+    + library(
+        "ICloudCalendar",
+        ["ICloudCore", "DAVKit", "ContentLineKit", "ICalRecurrence"],
+        tests: ["DAVTestSupport"]
+    )
+    + library("ICloudContacts", ["ICloudCore", "DAVKit", "ContentLineKit"], tests: ["DAVTestSupport"])
     // Turns attachment bytes into images, text and PDF text.
     + library(
         "AttachmentContent",
@@ -144,6 +162,13 @@ let app: [Target] = [
 let testOnly: [Target] = [
     // Helpers shared by the test targets, such as the path of the repo's test/fixtures folder.
     .target(name: "TestSupport", path: "Tests/TestSupport", swiftSettings: settings),
+    // A fake iCloud for the DAV transport seam, shared by the DAV, calendar and contacts tests.
+    .target(
+        name: "DAVTestSupport",
+        dependencies: ["DAVKit", "ICloudCore"],
+        path: "Tests/DAVTestSupport",
+        swiftSettings: settings
+    ),
     // Calls tools without HTTP, and the golden tools/list, for the tests of the tool targets.
     .target(
         name: "ToolTestSupport",
@@ -181,6 +206,7 @@ let package = Package(
     ],
     dependencies: [
         .package(url: "https://github.com/hummingbird-project/hummingbird.git", from: "2.30.0"),
+        .package(url: "https://github.com/swift-server/async-http-client.git", from: "1.37.1"),
         .package(url: "https://github.com/modelcontextprotocol/swift-sdk.git", from: "1.0.0"),
         .package(url: "https://github.com/apple/swift-crypto.git", from: "5.4.0"),
         .package(url: "https://github.com/swiftlang/swift-subprocess.git", from: "1.0.3"),
