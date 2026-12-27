@@ -1,5 +1,6 @@
 import Foundation
 import ICloudCalendar
+import ICloudCore
 
 /// The calendar operations of `test/parity/recurrence.ts`.
 let calendarOperations: [Operation] = [
@@ -17,8 +18,139 @@ let calendarOperations: [Operation] = [
             format: EventFormat(displayTimeZone: input.displayTimeZone, rangeTimeZone: input.rangeTimeZone)
         )
         return ExpandOutput(events: result.events.map(ExpandedJSON.init), unreadable: result.unreadable)
-    }
+    },
+    Operation("calendar.edit") { (input: EditInput) in EditOutput(outcome: input.outcome()) },
 ]
+
+/// `calendar.edit` of `test/parity/calendarEdit.ts`.
+private struct EditInput: Decodable {
+    var change: String
+    var ics: String?
+    var fields: Fields?
+    var recurrenceId: String?
+    var reply: String?
+    var zone: String
+    var now: String
+
+    /// The caller's fields, where `null` clears and a missing key leaves alone.
+    struct Fields: Decodable {
+        var title: String?
+        var start: String?
+        var end: String?
+        var allDay: Bool?
+        var timeZone: String?
+        var location: Change<String> = .keep
+        var description: Change<String> = .keep
+        var availability: EventAvailability?
+        var alarmMinutesBefore: [Int]?
+        var recurrenceRule: Change<String> = .keep
+
+        enum Keys: String, CodingKey {
+            case title, start, end, allDay, timeZone, location, description, availability, alarmMinutesBefore
+            case recurrenceRule
+        }
+
+        init() {}
+
+        init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: Keys.self)
+            func change(_ key: Keys) throws -> Change<String> {
+                guard container.contains(key) else { return .keep }
+                return try container.decodeNil(forKey: key)
+                    ? .clear : .set(container.decode(String.self, forKey: key))
+            }
+            title = try container.decodeIfPresent(String.self, forKey: .title)
+            start = try container.decodeIfPresent(String.self, forKey: .start)
+            end = try container.decodeIfPresent(String.self, forKey: .end)
+            allDay = try container.decodeIfPresent(Bool.self, forKey: .allDay)
+            timeZone = try container.decodeIfPresent(String.self, forKey: .timeZone)
+            location = try change(.location)
+            description = try change(.description)
+            availability = try container.decodeIfPresent(String.self, forKey: .availability).flatMap(
+                EventAvailability.init(rawValue:))
+            alarmMinutesBefore = try container.decodeIfPresent([Int].self, forKey: .alarmMinutesBefore)
+            recurrenceRule = try change(.recurrenceRule)
+        }
+    }
+
+    /// Nil when there is no such event.
+    func outcome() -> EventEdits.Outcome? {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        guard let at = formatter.date(from: now) else { return .failed }
+        let fields = fields ?? Fields()
+        let ics = ics ?? ""
+        let edit: EventEdits.Edit
+        switch change {
+        case "create":
+            guard let title = fields.title, let start = fields.start else { return .failed }
+            func value(_ change: Change<String>) -> String? {
+                if case .set(let value) = change { value } else { nil }
+            }
+            edit = .create(
+                NewEvent(
+                    title: title, start: start, end: fields.end, allDay: fields.allDay,
+                    timeZone: fields.timeZone,
+                    location: value(fields.location), description: value(fields.description),
+                    availability: fields.availability, alarmMinutesBefore: fields.alarmMinutesBefore,
+                    recurrenceRule: value(fields.recurrenceRule)),
+                uid: "NEW-1", productID: "-//icloud-mcp//0.1.0//EN")
+        case "cancel": edit = .cancel(recurrenceID: recurrenceId ?? "")
+        case "reply":
+            edit = .reply(
+                InvitationReply(rawValue: reply ?? "accepted") ?? .accepted, recurrenceID: recurrenceId,
+                me: ["me@example.com"])
+        default:
+            let source = EventSource(
+                id: EventID(rawValue: "home/event.ics"), calendarID: "home", calendarName: "Home")
+            guard
+                let current = EventReader.find(
+                    ics, source: source, recurrenceID: recurrenceId, format: EventFormat(rangeTimeZone: zone))
+            else { return nil }
+            edit = .update(
+                EventChanges(
+                    title: fields.title, start: fields.start, end: fields.end, allDay: fields.allDay,
+                    timeZone: fields.timeZone, location: fields.location, description: fields.description,
+                    availability: fields.availability, alarmMinutesBefore: fields.alarmMinutesBefore,
+                    recurrenceRule: fields.recurrenceRule),
+                recurrenceID: recurrenceId, current: current)
+        }
+        return EventEdits.apply(edit, to: ics, defaultZone: zone, floatingZone: zone, now: at)
+    }
+}
+
+private struct EditOutput: Encodable {
+    var outcome: EventEdits.Outcome?
+
+    enum Keys: String, CodingKey {
+        case ics, keptOccurrences, refused, missing, error
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: Keys.self)
+        switch outcome {
+        case nil: try container.encode(true, forKey: .missing)
+        case .failed: try container.encode(true, forKey: .error)
+        case .refused(let message): try container.encode(message, forKey: .refused)
+        case .resource(let ics, let kept):
+            if let ics {
+                try container.encode(ics, forKey: .ics)
+            } else {
+                try container.encodeNil(forKey: .ics)
+            }
+            if let kept {
+                try container.encode(
+                    kept.map { Kept(recurrenceId: $0.recurrenceID, keeps: $0.keeps) },
+                    forKey: .keptOccurrences)
+            }
+        }
+    }
+
+    struct Kept: Encodable {
+        var recurrenceId: String
+        var keeps: [String]
+    }
+}
 
 private struct BadInput: Error {}
 

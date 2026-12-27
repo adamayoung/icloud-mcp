@@ -205,6 +205,11 @@ public struct ICalTime: Sendable, Hashable, CustomStringConvertible {
         return time.snapshot
     }
 
+    /// The same instant on another zone's wall clock (`ICAL.Time#convertToZone`).
+    public func converted(to zone: ICalZone) throws -> ICalTime {
+        try WorkingTime(self).convertToZone(zone).snapshot
+    }
+
     /// The same wall-clock fields in another zone.
     public func replacingZone(_ zone: ICalZone) -> ICalTime {
         ICalTime(written: written, zone: zone)
