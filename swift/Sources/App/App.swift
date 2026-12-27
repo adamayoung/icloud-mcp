@@ -1,9 +1,12 @@
 import DAVKit
 import Foundation
 import Hummingbird
+import ICloudCore
+import ICloudMail
 import JSONKit
 import Logging
 import MCPToolKit
+import OAuthServer
 import ServerSupport
 import ServiceLifecycle
 import UnixSignals
@@ -42,10 +45,11 @@ enum App {
     ) async throws {
         let transport = HTTPClientTransport()
         defer { try? await transport.shutdown() }
-        let modules = toolModules(endpoints: .forServer(environment: environment), transport: transport)
+        let icloud = ICloudEndpoints.forServer(environment: environment)
         let endpoints = try makeEndpoints(
             config,
-            registry: ToolRegistry(modules),
+            verifier: MailLoginCheck(mail: ICloudMailConnector(endpoints: icloud)),
+            registry: ToolRegistry(toolModules(endpoints: icloud, transport: transport)),
             logger: logger
         )
         let application = Application(
@@ -78,20 +82,31 @@ enum App {
 /// Puts the server together from its settings.
 func makeEndpoints(
     _ config: ServerConfig,
+    verifier: any CredentialVerifying,
     registry: ToolRegistry,
-    bearer: BearerAuth? = nil,
-    signIn: ExtraRoutes? = nil,
     logger: ServerLogger
 ) throws -> Endpoints {
     let limiter = FailedAuthLimiter(limit: config.authFailureLimit, window: config.authFailureWindow)
+    let callLimiter = ToolCallLimiter(windows: config.callWindows)
+    let signIn = try config.signIn.map {
+        SignIn(
+            server: try OAuthServer(
+                configuration: $0.oauth,
+                verifier: verifier,
+                // The same counters as /mcp, so guesses can't be spread over the two.
+                failureLimiter: SignInFailures(limiter: limiter),
+                attemptLimiter: SignInAttempts(limiter: callLimiter),
+                logger: SignInLog(logger: logger)
+            ))
+    }
     return Endpoints(
         trustedProxy: config.trustedProxy,
         hostCheck: HostCheck(allowed: config.allowedHosts),
         mcp: MCPEndpoint(
             registry: registry,
             authenticator: Authenticator(
-                limiter: limiter, allowedAppleIDs: config.allowedAppleIDs, bearer: bearer, logger: logger),
-            callLimiter: ToolCallLimiter(windows: config.callWindows),
+                limiter: limiter, allowedAppleIDs: config.allowedAppleIDs, signIn: signIn, logger: logger),
+            callLimiter: callLimiter,
             // Keyed from the token key when there is one, so confirm tokens survive a restart.
             confirmer: try WriteConfirmer(rootKey: config.signIn?.tokenKey),
             logger: logger

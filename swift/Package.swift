@@ -172,7 +172,9 @@ let app: [Target] = [
     .testTarget(
         name: "AppTests",
         dependencies: [
-            "App", "ICloudCore", "JSONKit", "MCPToolKit", "ServerSupport", "TestSupport",
+            "App", "ICloudCore", "ICloudMail", "JSONKit", "MCPToolKit", "OAuthServer", "ServerSupport",
+            "TestSupport",
+            crypto,
             .product(name: "Hummingbird", package: "hummingbird"),
             .product(name: "HummingbirdTesting", package: "hummingbird"),
             .product(name: "HTTPTypes", package: "swift-http-types"),

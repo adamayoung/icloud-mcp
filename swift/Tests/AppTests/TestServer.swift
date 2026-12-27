@@ -6,6 +6,7 @@ import ICloudCore
 import JSONKit
 import MCPToolKit
 import NIOCore
+import OAuthServer
 import ServerSupport
 import Synchronization
 
@@ -19,15 +20,13 @@ struct TestServer {
     let log = Log()
     let endpoints: Endpoints
 
-    init(_ environment: [String: String] = [:], bearer: BearerAuth? = nil, signIn: ExtraRoutes? = nil) throws
-    {
+    init(_ environment: [String: String] = [:], verifier: any CredentialVerifying = FakeCheck()) throws {
         // Behind one proxy, so that a test can choose the client's address.
         let settings = ["TRUST_PROXY": "1"].merging(environment) { $1 }
         endpoints = try makeEndpoints(
             ServerConfig(environment: settings),
+            verifier: verifier,
             registry: ToolRegistry([EdgeTools()]),
-            bearer: bearer,
-            signIn: signIn,
             logger: ServerLogger(level: .debug, sink: log.add)
         )
     }
@@ -106,6 +105,17 @@ struct TestServer {
         return try await post(text: body.text, headers: headers)
     }
 
+    /// An access token as the sign-in server hands them out.
+    static func token(expiresIn seconds: Int = 600) throws -> String {
+        let expiry = Int(Date().timeIntervalSince1970) + seconds
+        let holds: JSON = [
+            "cid": "client", "n": "Claude", "exp": .int(expiry), "sub": "token@icloud.com",
+            "pwd": "token-password",
+        ]
+        return "Bearer "
+            + (try TokenSealer(key: ServerConfigTests.key).seal(.access, json: Data(holds.text.utf8)))
+    }
+
     static func basic(_ appleID: String, _ password: String = Self.password) -> String {
         "Basic " + Data("\(appleID):\(password)".utf8).base64EncodedString()
     }
@@ -146,5 +156,12 @@ struct EdgeTools: ToolModule {
                 )
             },
         ]
+    }
+}
+
+/// Accepts one password.
+struct FakeCheck: CredentialVerifying {
+    func verify(_ credentials: AppleCredentials) async throws -> CredentialVerdict {
+        credentials.appPassword == "right-password" ? .ok : .rejected
     }
 }

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { fingerprint, TokenSealer } from '../../src/oauth/sealer.js';
 import { fixture } from '../fixtures.js';
+import { isExpected, itWith } from './areas.js';
 import { basic, connect, post } from './client.js';
 import { APPLE_ID, FakeICloud, PASSWORD, sampleContents } from './icloud.js';
 import { stored } from './normalise.js';
@@ -44,10 +45,22 @@ describe('what a client is told', () => {
     expect(await response.json()).toMatchObject({ status: 'ok', version: expect.any(String) });
   });
 
-  /** The stored answer, with the version this server gives. */
+  /** The stored answer, with the version this server gives and without the areas it lacks. */
   const golden = (name: string, answer: unknown): unknown => {
     const version = /"version":"([^"]+)"/.exec(JSON.stringify(answer))?.[1] ?? '';
-    return JSON.parse(fixture(`mcp/${name}.json`).replaceAll('<version>', version));
+    const told = JSON.parse(fixture(`mcp/${name}.json`).replaceAll('<version>', version)) as Told;
+    if (told.tools !== undefined) told.tools = told.tools.filter((tool) => isExpected(tool.name));
+    return comparable(told);
+  };
+  interface Told {
+    capabilities?: { tools?: { listChanged?: boolean } };
+    tools?: { name: string }[];
+  }
+  /** Leaving `listChanged` out means the same as false, and the Swift SDK leaves it out. */
+  const comparable = (answer: unknown) => {
+    const { capabilities } = answer as Told;
+    if (capabilities?.tools?.listChanged === false) delete capabilities.tools.listChanged;
+    return answer;
   };
 
   it('describes itself and its tools in 2025-11-25', async () => {
@@ -64,7 +77,7 @@ describe('what a client is told', () => {
     expect(start.headers.get('content-type')).toMatch(/^application\/json/);
     expect(start.headers.get('mcp-session-id')).toBeNull();
     const { result } = (await start.json()) as { result: unknown };
-    expect(result).toEqual(golden('initialize.2025-11-25', result));
+    expect(comparable(result)).toEqual(golden('initialize.2025-11-25', result));
 
     const tools = (await (await post(server.url, listTools)).json()) as { result: unknown };
     expect(tools.result).toEqual(golden('tools-list.2025-11-25', tools.result));
@@ -95,7 +108,9 @@ describe('what a client is told', () => {
       return { status: response.status, body: (await response.json()) as { result: unknown } };
     };
     const discover = await ask('server/discover');
-    expect(discover.body.result).toEqual(golden('discover.2026-07-28', discover.body.result));
+    expect(comparable(discover.body.result)).toEqual(
+      golden('discover.2026-07-28', discover.body.result),
+    );
     const tools = await ask('tools/list');
     expect(tools.body.result).toEqual(golden('tools-list.2026-07-28', tools.body.result));
     // Nothing is ever announced, so there is nothing to listen to.
@@ -105,14 +120,17 @@ describe('what a client is told', () => {
     });
   });
 
-  it.each(['auto', 'legacy'] as const)('serves the SDK client in %s mode', async (mode) => {
-    const { client, call } = await connect(server.url, basic(), mode);
-    expect(client.getProtocolEra()).toBe(mode === 'auto' ? 'modern' : 'legacy');
-    expect((await call('account_get_identity')).result).toMatchObject({
-      email: 'owner@example.com',
-    });
-    await client.close();
-  });
+  itWith('account_get_identity').each(['auto', 'legacy'] as const)(
+    'serves the SDK client in %s mode',
+    async (mode) => {
+      const { client, call } = await connect(server.url, basic(), mode);
+      expect(client.getProtocolEra()).toBe(mode === 'auto' ? 'modern' : 'legacy');
+      expect((await call('account_get_identity')).result).toMatchObject({
+        email: 'owner@example.com',
+      });
+      await client.close();
+    },
+  );
 });
 
 describe('requests it refuses', () => {
@@ -134,22 +152,25 @@ describe('requests it refuses', () => {
     expect(big.status).toBe(413);
   });
 
-  it('checks arguments against the schema before calling iCloud', async () => {
-    const { client, call } = await connect(server.url);
-    for (const args of [
-      {},
-      { query: '' },
-      { query: 'jane', limit: 0 },
-      { query: 'jane', limit: 1.5 },
-      { query: 7 },
-    ]) {
-      expect((await call('contacts_search_contacts', args)).isError, JSON.stringify(args)).toBe(
-        true,
-      );
-    }
-    expect(icloud.requests).toEqual([]);
-    await client.close();
-  });
+  itWith('contacts_search_contacts')(
+    'checks arguments against the schema before calling iCloud',
+    async () => {
+      const { client, call } = await connect(server.url);
+      for (const args of [
+        {},
+        { query: '' },
+        { query: 'jane', limit: 0 },
+        { query: 'jane', limit: 1.5 },
+        { query: 7 },
+      ]) {
+        expect((await call('contacts_search_contacts', args)).isError, JSON.stringify(args)).toBe(
+          true,
+        );
+      }
+      expect(icloud.requests).toEqual([]);
+      await client.close();
+    },
+  );
 
   it('points a client without credentials at the sign-in metadata', async () => {
     for (const [headers, error] of [
@@ -292,28 +313,34 @@ describe('sign-in', () => {
     expect(searchParams.get('state')).toBe('xyz');
   });
 
-  it('swaps a code for tokens once, and the access token works', async () => {
-    const sealed = code();
-    const { status, body } = await exchange(sealed);
-    expect(status).toBe(200);
-    expect(body).toMatchObject({ token_type: 'Bearer', expires_in: 3600 });
-    const cid = fingerprint(clientId);
-    expect(sealer.open('access', body.access_token as string)).toMatchObject({
-      cid,
-      n: 'Claude',
-      ...credentials,
-    });
-    expect(sealer.open('refresh', body.refresh_token as string)).toMatchObject({
-      cid,
-      n: 'Claude',
-      ...credentials,
-    });
-    const { client, call } = await connect(server.url, `Bearer ${body.access_token as string}`);
-    expect((await call('account_get_identity')).isError).toBe(false);
-    await client.close();
+  itWith('account_get_identity')(
+    'swaps a code for tokens once, and the access token works',
+    async () => {
+      const sealed = code();
+      const { status, body } = await exchange(sealed);
+      expect(status).toBe(200);
+      expect(body).toMatchObject({ token_type: 'Bearer', expires_in: 3600 });
+      const cid = fingerprint(clientId);
+      expect(sealer.open('access', body.access_token as string)).toMatchObject({
+        cid,
+        n: 'Claude',
+        ...credentials,
+      });
+      expect(sealer.open('refresh', body.refresh_token as string)).toMatchObject({
+        cid,
+        n: 'Claude',
+        ...credentials,
+      });
+      const { client, call } = await connect(server.url, `Bearer ${body.access_token as string}`);
+      expect((await call('account_get_identity')).isError).toBe(false);
+      await client.close();
 
-    expect(await exchange(sealed)).toMatchObject({ status: 400, body: { error: 'invalid_grant' } });
-  });
+      expect(await exchange(sealed)).toMatchObject({
+        status: 400,
+        body: { error: 'invalid_grant' },
+      });
+    },
+  );
 
   it('refuses a code that is expired, forged, someone else’s or missing its proof', async () => {
     const invalid = { status: 400, body: { error: 'invalid_grant' } };
@@ -332,35 +359,39 @@ describe('sign-in', () => {
 });
 
 describe('limits and restarts', () => {
-  it('blocks an address after too many rejected passwords, and no other', async () => {
-    const limited = await ServerUnderTest.start(icloud, { AUTH_FAILURE_LIMIT: '2' });
-    try {
-      const ask = (address: string, authorization = basic(APPLE_ID, 'wrong')) =>
-        post(
-          limited.url,
-          {
-            ...listTools,
-            method: 'tools/call',
-            params: { name: 'account_get_identity', arguments: {} },
-          },
-          { Authorization: authorization, 'X-Forwarded-For': address },
-        );
-      for (let i = 0; i < 2; i++) {
-        const { result } = (await (await ask('203.0.113.1')).json()) as {
-          result: { isError?: boolean };
-        };
-        expect(result.isError).toBe(true);
+  itWith('account_get_identity')(
+    'blocks an address after too many rejected passwords, and no other',
+    async () => {
+      const limited = await ServerUnderTest.start(icloud, { AUTH_FAILURE_LIMIT: '2' });
+      try {
+        const ask = (address: string, authorization = basic(APPLE_ID, 'wrong')) =>
+          post(
+            limited.url,
+            {
+              ...listTools,
+              method: 'tools/call',
+              params: { name: 'account_get_identity', arguments: {} },
+            },
+            { Authorization: authorization, 'X-Forwarded-For': address },
+          );
+        for (let i = 0; i < 2; i++) {
+          const { result } = (await (await ask('203.0.113.1')).json()) as {
+            result: { isError?: boolean };
+          };
+          expect(result.isError).toBe(true);
+        }
+        const blocked = await ask('203.0.113.1', basic());
+        expect(blocked.status).toBe(429);
+        expect(Number(blocked.headers.get('retry-after'))).toBeGreaterThan(0);
+        expect((await ask('203.0.113.2', basic())).status).toBe(200);
+        // Tokens hold a password that was right once, so they are never held up by this.
+        expect((await ask('203.0.113.1', `Bearer ${accessToken()}`)).status).toBe(200);
+      } finally {
+        await limited.stop();
       }
-      const blocked = await ask('203.0.113.1', basic());
-      expect(blocked.status).toBe(429);
-      expect(Number(blocked.headers.get('retry-after'))).toBeGreaterThan(0);
-      expect((await ask('203.0.113.2', basic())).status).toBe(200);
-      // Tokens hold a password that was right once, so they are never held up by this.
-      expect((await ask('203.0.113.1', `Bearer ${accessToken()}`)).status).toBe(200);
-    } finally {
-      await limited.stop();
-    }
-  }, 40_000);
+    },
+    40_000,
+  );
 
   it('only serves the accounts and hosts it is told to', async () => {
     const strict = await ServerUnderTest.start(icloud, {
@@ -374,41 +405,49 @@ describe('limits and restarts', () => {
     }
   }, 40_000);
 
-  it('limits calls per account, counting previews as writes', async () => {
-    const limited = await ServerUnderTest.start(icloud, {
-      READ_CALLS_PER_MINUTE: '1',
-      WRITE_CALLS_PER_MINUTE: '1',
-    });
-    const { client, call } = await connect(limited.url);
-    try {
-      const remove = { eventId: 'home/allday.ics' };
-      expect((await call('account_get_identity')).isError).toBe(false);
-      expect((await call('calendar_delete_event', remove)).isError).toBe(false);
-      const read = await call('account_get_identity');
-      const write = await call('calendar_delete_event', remove);
-      expect([read.isError, write.isError]).toEqual([true, true]);
-      await expect(stored({ read: read.text, write: write.text })).toMatchFileSnapshot(
-        file('call-limits'),
-      );
-    } finally {
+  itWith('account_get_identity', 'calendar_delete_event')(
+    'limits calls per account, counting previews as writes',
+    async () => {
+      const limited = await ServerUnderTest.start(icloud, {
+        READ_CALLS_PER_MINUTE: '1',
+        WRITE_CALLS_PER_MINUTE: '1',
+      });
+      const { client, call } = await connect(limited.url);
+      try {
+        const remove = { eventId: 'home/allday.ics' };
+        expect((await call('account_get_identity')).isError).toBe(false);
+        expect((await call('calendar_delete_event', remove)).isError).toBe(false);
+        const read = await call('account_get_identity');
+        const write = await call('calendar_delete_event', remove);
+        expect([read.isError, write.isError]).toEqual([true, true]);
+        await expect(stored({ read: read.text, write: write.text })).toMatchFileSnapshot(
+          file('call-limits'),
+        );
+      } finally {
+        await client.close();
+        await limited.stop();
+      }
+    },
+    40_000,
+  );
+
+  itWith('calendar_delete_event')(
+    'accepts a preview’s token after a restart, and stops cleanly',
+    async () => {
+      const args = { eventId: 'home/allday.ics' };
+      const first = await ServerUnderTest.start(icloud);
+      const before = await connect(first.url);
+      const { result } = await before.call('calendar_delete_event', args);
+      await before.client.close();
+      expect(await first.stop()).toBe(0);
+
+      const { client, call } = await connect(server.url);
+      const { confirmToken } = result;
+      const done = await call('calendar_delete_event', { ...args, confirmToken });
+      expect(done.result.status).toBe('done');
+      expect(icloud.events.items.has('home/allday.ics')).toBe(false);
       await client.close();
-      await limited.stop();
-    }
-  }, 40_000);
-
-  it('accepts a preview’s token after a restart, and stops cleanly', async () => {
-    const args = { eventId: 'home/allday.ics' };
-    const first = await ServerUnderTest.start(icloud);
-    const before = await connect(first.url);
-    const { result } = await before.call('calendar_delete_event', args);
-    await before.client.close();
-    expect(await first.stop()).toBe(0);
-
-    const { client, call } = await connect(server.url);
-    const { confirmToken } = result;
-    const done = await call('calendar_delete_event', { ...args, confirmToken });
-    expect(done.result.status).toBe('done');
-    expect(icloud.events.items.has('home/allday.ics')).toBe(false);
-    await client.close();
-  }, 40_000);
+    },
+    40_000,
+  );
 });
