@@ -5,7 +5,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 # The tool areas App/Modules.swift doesn't have yet. Take a name out when its area is switched on.
-export BLACKBOX_PENDING=calendar,account
+# A name is the start of a tool's name: the calendar area is on, and its four write tools are not.
+export BLACKBOX_PENDING=calendar_create,calendar_update,calendar_delete,calendar_respond,account
 
 BLACKBOX_SERVER="$(ICLOUD_MCP_STRICT=1 swift build --show-bin-path)/icloud-mcp"
 export BLACKBOX_SERVER

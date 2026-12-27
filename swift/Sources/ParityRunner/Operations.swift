@@ -2,5 +2,6 @@
 /// `Operation("mail.tidy") { (input: TextInput) in ... }`. One that isn't here is reported as
 /// unsupported, not as a difference.
 let operations: [Operation] =
-    contactsOperations
+    calendarOperations
+    + contactsOperations
     + mailTextOperations
