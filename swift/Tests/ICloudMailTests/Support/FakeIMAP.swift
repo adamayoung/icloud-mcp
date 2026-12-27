@@ -23,6 +23,21 @@ final class FakeIMAP: IMAPWriteClient {
         /// When false, COPY succeeds without saying where the copy went.
         var confirmsCopies = true
         var nextUID: UInt32 = 100
+        /// What SEARCH answers, whatever is asked, when set.
+        var searchResult: [UInt32]?
+        /// Folders whose STATUS the server refuses.
+        var refusedStatus: Set<String> = []
+        /// Every search asked for, in order.
+        var searches: [IMAPSearchQuery] = []
+        /// What SEARCH answers in one folder, whatever is asked.
+        var searchResults: [String: [UInt32]] = [:]
+        /// Runs before each search with its number (from 1) and the open folder. It can wait, throw,
+        /// or answer for the search; nil leaves the answer to the fake.
+        var onSearch: (@Sendable (_ call: Int, _ folder: String) async throws -> [UInt32]?)?
+        /// Runs before each fetch.
+        var onFetch: (@Sendable (IMAPFetchItems) async throws -> Void)?
+        /// Every fetch asked for: the folder, the UIDs and whether it was for summaries.
+        var fetches: [(folder: String, uids: [UInt32], summaries: Bool)] = []
     }
 
     let state: Mutex<State>
@@ -60,7 +75,9 @@ final class FakeIMAP: IMAPWriteClient {
     func status(of path: String) async throws -> IMAPStatus? {
         try note("STATUS \(path)")
         return state.withLock { state in
-            guard state.folders.contains(where: { $0.path == path && $0.selectable }) else { return nil }
+            guard state.folders.contains(where: { $0.path == path && $0.selectable }),
+                !state.refusedStatus.contains(path)
+            else { return nil }
             let mail = state.mail[path] ?? []
             return IMAPStatus(
                 messages: mail.count, unseen: mail.filter { !$0.message.flags.contains("\\Seen") }.count,
@@ -86,6 +103,12 @@ final class FakeIMAP: IMAPWriteClient {
 
     func search(_ query: IMAPSearchQuery) async throws -> [UInt32] {
         try note("SEARCH")
+        let (hook, folder, call) = state.withLock { state in
+            state.searches.append(query)
+            return (state.onSearch, state.open ?? "", state.searches.count)
+        }
+        if let hook, let answer = try await hook(call, folder) { return answer }
+        if let fixed = state.withLock({ $0.searchResults[folder] ?? $0.searchResult }) { return fixed }
         return opened().filter { stored in
             let message = stored.message
             if query.unseen, message.flags.contains("\\Seen") { return false }
@@ -102,6 +125,11 @@ final class FakeIMAP: IMAPWriteClient {
 
     func fetch(uids: [UInt32], items: IMAPFetchItems, headers: [String]) async throws -> [IMAPMessage] {
         try note("FETCH \(uids.count)")
+        let hook = state.withLock { state in
+            state.fetches.append((state.open ?? "", uids, items.contains(.envelope)))
+            return state.onFetch
+        }
+        try await hook?(items)
         return opened().filter { uids.contains($0.message.uid) }.map(\.message)
     }
 

@@ -387,6 +387,279 @@ extension ToolOutput {
     }
 }
 
+// The tool-level cases of the TypeScript server's test/mail/tools.test.ts and writes.test.ts that are
+// not above. A token for another Apple ID is the toolkit's to refuse, and is tested there.
+@Suite struct MailToolParityTests {
+    private static func date(_ day: String) -> Date? { try? Date(day + "T00:00:00Z", strategy: .iso8601) }
+
+    @Test func listsUnreadMessagesNewestFirst() async throws {
+        let setup = Setup()
+        setup.mail.state.withLock { state in
+            var mail: [FakeMail.Stored] = []
+            for uid: UInt32 in [1, 2, 3] {
+                guard var copy = state.mail["INBOX"]?[0] else { continue }
+                copy.summary.uid = uid
+                copy.summary.seen = uid == 2
+                mail.append(copy)
+            }
+            state.mail["Work"] = mail
+        }
+        let output = try await setup.call(
+            "mail_list_unread", ["folder": "Work", "since": "2026-11-01", "limit": 1])
+        #expect(!output.isError)
+        let asked = try #require(setup.mail.state.withLock { $0.searches.first })
+        #expect(asked.folder == "Work")
+        #expect(asked.unreadOnly)
+        #expect(asked.since == Self.date("2026-11-01"))
+        #expect(asked.before == nil && asked.from == nil && asked.subject == nil && !asked.flaggedOnly)
+        #expect(output.structured?["folder"] == "Work")
+        #expect(output.structured?["total"] == 2)
+        #expect(output.structured?["nextOffset"] == 1)
+        #expect(output.structured?["messages"]?.arrayValue?.count == 1)
+        #expect(output.structured?["messages"]?[0]?["uid"] == 3)
+        #expect(output.structured?["messages"]?[0]?["seen"] == false)
+        #expect(setup.mail.changes.isEmpty)
+    }
+
+    @Test func listsUnreadInTheInboxByDefault() async throws {
+        let setup = Setup()
+        setup.mail.state.withLock { $0.mail["INBOX"] = [] }
+        let output = try await setup.call("mail_list_unread")
+        #expect(output.structured?["folder"] == "INBOX")
+        #expect(output.structured?["total"] == 0)
+        #expect(output.structured?["messages"] == [])
+        let asked = try #require(setup.mail.state.withLock { $0.searches.first })
+        #expect(asked.unreadOnly)
+        #expect(asked.since == nil)
+    }
+
+    @Test(
+        arguments: [["limit": 0], ["limit": 101], ["offset": -1], ["since": "2026-13-01"], ["folder": ""]]
+            as [JSONObject])
+    func rejectsBadUnreadArgumentsBeforeTouchingICloud(arguments: JSONObject) async throws {
+        let setup = Setup()
+        #expect(try await setup.call("mail_list_unread", arguments).isError)
+        #expect(setup.mail.state.withLock { $0.sessions } == 0)
+    }
+
+    @Test(
+        arguments: [
+            ["limit": 51], ["offset": 1001], ["timeBudgetSeconds": 1], ["timeBudgetSeconds": 121],
+            ["folders": [""]],
+            ["excludeFolders": .array((0..<201).map { .string("F\($0)") })], ["before": "tomorrow"],
+        ] as [JSONObject])
+    func rejectsBadAllFolderSearchArgumentsBeforeTouchingICloud(arguments: JSONObject) async throws {
+        let setup = Setup()
+        #expect(try await setup.call("mail_search_all_folders", arguments).isError)
+        #expect(setup.mail.state.withLock { $0.allFolderSearches.isEmpty })
+    }
+
+    @Test func passesTheAllFolderSearchOnAsAsked() async throws {
+        let setup = Setup()
+        _ = try await setup.call(
+            "mail_search_all_folders",
+            [
+                "from": "ada", "unreadOnly": true, "limit": 5, "offset": 2, "folders": ["Work"],
+                "excludeFolders": ["Work/Old"], "includeTrashAndJunk": true, "timeBudgetSeconds": 20,
+                "since": "2026-11-01",
+            ])
+        let asked = try #require(setup.mail.state.withLock { $0.allFolderSearches.first })
+        #expect(
+            asked
+                == AllFoldersSearch(
+                    since: Self.date("2026-11-01"), from: "ada", unreadOnly: true, limit: 5, offset: 2,
+                    folders: ["Work"], excludeFolders: ["Work/Old"], includeTrashAndJunk: true,
+                    timeBudget: .seconds(20)))
+        _ = try await setup.call("mail_search_all_folders")
+        let plain = try #require(setup.mail.state.withLock { $0.allFolderSearches.last })
+        #expect(plain == AllFoldersSearch(limit: 25, timeBudget: .seconds(40)))
+    }
+
+    @Test func rejectsBadDatesBeforeTouchingICloud() async throws {
+        let setup = Setup()
+        #expect(try await setup.call("mail_search_messages", ["since": "last tuesday"]).isError)
+        #expect(setup.mail.state.withLock { $0.sessions } == 0)
+    }
+
+    @Test func hidesUnexpectedErrorsButLogsTheirCode() async throws {
+        let setup = Setup()
+        setup.mail.state.withLock { $0.failure = .unavailable(.init(code: "CONNECTION_CLOSED")) }
+        let output = try await setup.call("mail_list_folders")
+        #expect(output.isError)
+        #expect(output.text == "Could not reach iCloud Mail. Try again in a moment.")
+        #expect(setup.tester.logged.contains { $0.contains("CONNECTION_CLOSED") })
+        #expect(!setup.tester.logHoldsCredentials)
+    }
+
+    @Test func flagsAndUnflags() async throws {
+        let setup = Setup()
+        _ = try await setup.tester.confirm("mail_flag_message", ["folder": "INBOX", "uid": 7])
+        _ = try await setup.tester.confirm(
+            "mail_flag_message", ["folder": "INBOX", "uid": 7, "flagged": false])
+        #expect(setup.mail.changes == ["flag \\Flagged true INBOX/7", "flag \\Flagged false INBOX/7"])
+    }
+
+    @Test func skipsTheWriteWhenTheMessageIsAlreadyInThatState() async throws {
+        let setup = Setup()
+        setup.mail.state.withLock { $0.mail["INBOX"]?[0].summary.flagged = true }
+        let (preview, done) = try await setup.tester.confirm(
+            "mail_flag_message", ["folder": "INBOX", "uid": 7])
+        #expect(preview.preview?["alreadyDone"] == true)
+        #expect(done.structured?["status"] == "done")
+        #expect(setup.mail.changes.isEmpty)
+    }
+
+    @Test func auditsAMoveWithWhereTheMessageWasAndWentNotWhoSentIt() async throws {
+        let setup = Setup()
+        _ = try await setup.tester.confirm("mail_archive_message", ["folder": "INBOX", "uid": 7])
+        let audit = try #require(setup.tester.audits.first)
+        #expect(audit["tool"] == "mail_archive_message")
+        #expect(audit["outcome"] == "done")
+        #expect(audit["target"]?["folder"] == "INBOX")
+        #expect(audit["target"]?["uid"] == 7)
+        #expect(audit["target"]?["to"] == "Archive")
+        #expect(audit["target"]?["movedToFolder"] == "Archive")
+        #expect(audit["target"].map { !$0.prettyText.contains("@") } == true)
+    }
+
+    @Test func refusesToTrashMailAlreadyInTrashSoNothingIsEverRemovedFromTrash() async throws {
+        let setup = Setup()
+        setup.mail.state.withLock { state in
+            state.mail["Deleted Messages"] = state.mail["INBOX"] ?? []
+        }
+        let output = try await setup.call("mail_trash_message", ["folder": "Deleted Messages", "uid": 7])
+        #expect(output.isError)
+        #expect(output.text.contains("already in \"Deleted Messages\""))
+        #expect(setup.mail.changes.isEmpty)
+    }
+
+    @Test func saysWhenTheMessageToChangeIsMissing() async throws {
+        let output = try await Setup().call("mail_mark_read", ["folder": "INBOX", "uid": 99])
+        #expect(output.isError)
+        #expect(output.text.contains("No message with UID 99"))
+    }
+
+    @Test func doesNotMoveWhenTheMessageWasReplacedAfterThePreview() async throws {
+        let setup = Setup()
+        let arguments: JSONObject = ["folder": "INBOX", "uid": 7]
+        let preview = try await setup.call("mail_trash_message", arguments)
+        // UIDVALIDITY changed: UID 7 may now be a different message.
+        setup.mail.state.withLock { $0.uidValidity = 99 }
+        var confirmed = arguments
+        confirmed["confirmToken"] = preview.structured?["confirmToken"]
+        let output = try await setup.call("mail_trash_message", confirmed)
+        #expect(output.structured?["status"] == "changed")
+        #expect(setup.mail.changes.isEmpty)
+    }
+
+    @Test func willNotUseATokenForADifferentMessage() async throws {
+        let setup = Setup()
+        setup.mail.state.withLock { state in
+            guard var second = state.mail["INBOX"]?[0] else { return }
+            second.summary.uid = 8
+            state.mail["INBOX"]?.append(second)
+        }
+        let preview = try await setup.call("mail_flag_message", ["folder": "INBOX", "uid": 7])
+        let token = preview.structured?["confirmToken"]
+        let other = try await setup.call(
+            "mail_flag_message", ["folder": "INBOX", "uid": 8, "flagged": false, "confirmToken": token])
+        #expect(other.structured?["status"] == "changed")
+        let trash = try await setup.call(
+            "mail_trash_message", ["folder": "INBOX", "uid": 7, "confirmToken": token])
+        #expect(trash.isError)
+        #expect(trash.text.contains("not valid"))
+        #expect(setup.mail.changes.isEmpty)
+    }
+
+    @Test(arguments: ["mail_create_draft", "mail_create_reply_draft"])
+    func saysADraftMayHaveBeenSavedWhenICloudNeverAnswers(tool: String) async throws {
+        let setup = Setup()
+        let unconfirmed =
+            "iCloud did not confirm the draft; it may or may not have been saved to \"Drafts\". Check the "
+            + "Drafts folder before trying again: saving again would add a second copy."
+        setup.mail.state.withLock { $0.saveFailure = .unconfirmedWrite(unconfirmed) }
+        let arguments: JSONObject =
+            tool == "mail_create_draft"
+            ? ["to": ["alex@example.com"], "subject": "Lunch", "body": "secret body"]
+            : ["folder": "INBOX", "uid": 7, "body": "secret body"]
+        let (_, done) = try await setup.tester.confirm(tool, arguments)
+        #expect(done.isError)
+        #expect(done.text.contains("may or may not have been saved to \"Drafts\""))
+        #expect(done.text.contains("second copy"))
+        #expect(!done.text.contains("Could not reach"))
+        let log = setup.tester.logged.joined(separator: "\n")
+        #expect(!log.isEmpty)
+        #expect(!log.contains("secret body"))
+        #expect(!setup.tester.logHoldsCredentials)
+    }
+
+    @Test func doesNotSuggestADraftWasSavedWhenICloudRefusedIt() async throws {
+        let setup = Setup()
+        setup.mail.state.withLock { $0.saveFailure = .unavailable(.init(code: "APPEND_REFUSED")) }
+        let (_, done) = try await setup.tester.confirm(
+            "mail_create_draft", ["subject": "Lunch", "body": "Hi"])
+        #expect(done.isError)
+        #expect(!done.text.contains("may or may not"))
+    }
+
+    @Test(
+        arguments: [
+            ["to": ["alex@example.com"], "subject": "Hi\r\nBcc: evil@example.com", "body": "x"],
+            ["to": ["not an address"], "body": "x"],
+            ["to": ["a@example.com\r\nBcc: evil@example.com"], "body": "x"],
+            ["to": .array((0..<51).map { .string("a\($0)@example.com") }), "body": "x"],
+        ] as [JSONObject])
+    func rejectsHeaderInjectionAndBadAddressesBeforeTouchingICloud(arguments: JSONObject) async throws {
+        let setup = Setup()
+        #expect(try await setup.call("mail_create_draft", arguments).isError)
+        #expect(setup.mail.state.withLock { $0.sessions } == 0)
+    }
+
+    @Test func repliesToTheSenderOnlyByDefault() async throws {
+        let preview = try await Setup().call(
+            "mail_create_reply_draft", ["folder": "INBOX", "uid": 7, "body": "Yes", "quoteOriginal": false])
+        #expect(preview.preview?["draft"]?["to"] == ["ada@example.com"])
+        #expect(preview.preview?["draft"]?["cc"] == [])
+        #expect(preview.preview?["draft"]?["body"] == "Yes")
+    }
+
+    @Test func repliesToYourOwnSentMessageToThePeopleYouSentItTo() async throws {
+        let setup = Setup()
+        setup.mail.state.withLock { state in
+            guard var sent = state.mail["INBOX"]?[0] else { return }
+            sent.summary.uid = 5
+            sent.summary.from = [MailAddress(name: nil, address: ToolTester.appleID)]
+            sent.summary.to = [MailAddress(name: nil, address: "dave@example.com")]
+            sent.cc = [MailAddress(name: nil, address: "erin@example.com")]
+            state.mail["INBOX"]?.append(sent)
+        }
+        let preview = try await setup.call(
+            "mail_create_reply_draft",
+            ["folder": "INBOX", "uid": 5, "body": "Forgot to say", "quoteOriginal": false, "replyAll": true])
+        #expect(preview.preview?["draft"]?["to"] == ["dave@example.com"])
+        #expect(preview.preview?["draft"]?["cc"] == ["erin@example.com"])
+    }
+
+    @Test func neverLogsThePasswordOrMailContentOnACommit() async throws {
+        let setup = Setup()
+        _ = try await setup.tester.confirm(
+            "mail_create_draft", ["to": ["alex@example.com"], "subject": "Lunch", "body": "secret body"])
+        let audit = try #require(setup.tester.audits.first)
+        #expect(audit["tool"] == "mail_create_draft")
+        #expect(audit["outcome"] == "done")
+        #expect(
+            audit["target"] == [
+                "folder": "Drafts", "subject": "Lunch", "recipients": 1, "reply": false,
+                "savedToFolder": "Drafts",
+                "savedToUid": 101,
+            ])
+        let log = setup.tester.logged.joined(separator: "\n")
+        #expect(!log.contains("secret body"))
+        #expect(!log.contains("alex@example.com"))
+        #expect(!setup.tester.logHoldsCredentials)
+    }
+}
+
 @Suite struct ReplyDraftTests {
     @Test func subjectsAndReferences() {
         #expect(ReplyDraft.subject("Hello") == "Re: Hello")
