@@ -127,8 +127,7 @@ let app: [Target] = [
         name: "App",
         dependencies: [
             "ICloudCore", "DAVKit", "JSONKit", "ServerSupport", "ICloudMail", "ICloudContacts",
-            "MCPToolKit", "OAuthServer",
-            "MailTools", "CalendarTools", "ContactsTools", "AccountTools",
+            "MCPToolKit", "OAuthServer", "MailTools", "CalendarTools", "ContactsTools", "AccountTools",
             .product(name: "Hummingbird", package: "hummingbird"),
             .product(name: "HTTPTypes", package: "swift-http-types"),
             .product(name: "Logging", package: "swift-log"),
