@@ -108,7 +108,8 @@ TypeScript server says about it.
 - `TestSupport`: helpers for tests. `RepoPaths.fixtures` is `test/fixtures/` at the repository
   root, shared with the TypeScript tests.
 - `DAVTestSupport`: `FakeICloud`, a fake at the DAV transport seam that records requests and answers
-  from routes. The DAV, calendar and contacts tests share it.
+  from routes. The DAV, calendar and contacts tests share it. `FakeAddressBook` is an address book on
+  top of it, holding the shared vCard fixtures (`Cards`).
 - `ParityRunner` (`parity-runner`) and `RecurParity` (`recur-parity`): executables the Node
   comparison runners start. They are separate products and are never in the server image.
 
@@ -143,7 +144,10 @@ since iCloud ignores parts of CardDAV filters. Its one write is a conditional PU
   line an edit isn't about goes back as it was stored.
 - Text is compared by its bytes (`ExactText`), because Swift's `==` calls two encodings of é equal.
 - A plan to create has no id: the card's UID is chosen in `commit`, or no two plans would be equal.
-- `ContactCoding.swift` is how contacts look as JSON, for the tools and the parity runner.
+- `ContactCoding.swift` is how contacts look as JSON, for the tools and the parity runner. It is why
+  this module may import `JSONKit`: one shape, held to the TypeScript answers, instead of two.
+- `ContactsTools` is held to the listings and answers recorded from the TypeScript server
+  (`test/fixtures/mcp` and `test/fixtures/blackbox`).
 
 ## ContentLineKit
 

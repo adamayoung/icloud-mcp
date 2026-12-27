@@ -1,6 +1,7 @@
 import ContentLineKit
 import Foundation
 package import ICloudCore
+import JSONKit
 
 /// Builds the vCards that create and update write.
 ///
@@ -53,7 +54,7 @@ package enum VCardEditor {
 
     /// The fields that differ between two contacts, in the order previews list them.
     static func changedFields(from before: Contact, to after: Contact) -> [ContactField] {
-        ContactField.allCases.filter { before.exactText(of: $0) != after.exactText(of: $0) }
+        ContactField.allCases.filter { before.json($0) != after.json($0) }
     }
 
     /// The contact on a card, without an id.
@@ -380,29 +381,4 @@ extension PostalAddress {
 
 extension StructuredName {
     fileprivate var exactText: ExactText { ExactText([prefix, given, middle, family, suffix]) }
-}
-
-extension Contact {
-    /// One field's text, for telling whether an edit changes it.
-    fileprivate func exactText(of field: ContactField) -> ExactText {
-        func text(_ values: [LabelledValue]) -> ExactText {
-            ExactText(values.flatMap { [$0.label, $0.value, String($0.primary)] })
-        }
-        return switch field {
-        case .name: ExactText([summary.name])
-        case .structuredName: structuredName.exactText
-        case .nickname: ExactText([nickname])
-        case .organization: ExactText([summary.organization])
-        case .department: ExactText([department])
-        case .subDepartments: ExactText(subDepartments)
-        case .jobTitle: ExactText([jobTitle])
-        case .emails: text(summary.emails)
-        case .phones: text(summary.phones)
-        case .addresses:
-            ExactText(addresses.flatMap { [$0.label, String($0.primary)] + $0.parts })
-        case .urls: text(urls)
-        case .birthday: ExactText([birthday])
-        case .note: ExactText([note])
-        }
-    }
 }

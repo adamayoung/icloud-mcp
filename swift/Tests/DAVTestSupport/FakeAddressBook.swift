@@ -1,29 +1,25 @@
-import DAVKit
-import DAVTestSupport
+public import DAVKit
 import Foundation
-import ICloudCore
 import Synchronization
-
-@testable import ICloudContacts
 
 /// A fake iCloud address book named `card`, with the addresses and answers the TypeScript tests use.
 /// A PUT honours If-Match and If-None-Match as iCloud does, stores the card and changes its ETag.
-final class FakeAddressBook: Sendable {
-    static let root = "https://contacts.icloud.com/"
-    static let principal = "https://contacts.icloud.com/123456/principal/"
-    static let home = "https://p42-contacts.icloud.com/123456/carddav/"
-    static let book = home + "card/"
+public final class FakeAddressBook: Sendable {
+    public static let root = "https://contacts.icloud.com/"
+    public static let principal = "https://contacts.icloud.com/123456/principal/"
+    public static let home = "https://p42-contacts.icloud.com/123456/carddav/"
+    public static let book = home + "card/"
 
-    struct Card: Equatable {
-        var data: String
-        var etag: String? = "\"etag-1\""
+    public struct Card: Sendable, Equatable {
+        public var data: String
+        public var etag: String? = "\"etag-1\""
     }
 
-    let iCloud: FakeICloud
+    public let iCloud: FakeICloud
     private let state: State
 
     /// `routes` answer before the address book does.
-    init(_ cards: [String: String] = FakeAddressBook.standard, routes: [FakeICloud.Route] = []) {
+    public init(_ cards: [String: String] = Cards.all, routes: [FakeICloud.Route] = []) {
         let state = State(cards.mapValues { Card(data: $0) })
         self.state = state
         iCloud = FakeICloud(
@@ -35,24 +31,12 @@ final class FakeAddressBook: Sendable {
             ])
     }
 
-    static var standard: [String: String] {
-        ["jane.vcf": Cards.jane, "acme.vcf": Cards.acme, "bob.vcf": Cards.bob, "group.vcf": Cards.group]
-    }
+    public var requests: [DAVRequest] { iCloud.requests }
+    public var puts: [DAVRequest] { requests.filter { $0.method == "PUT" } }
 
-    var requests: [DAVRequest] { iCloud.requests }
-    var puts: [DAVRequest] { requests.filter { $0.method == "PUT" } }
-
-    subscript(name: String) -> Card? {
+    public subscript(name: String) -> Card? {
         get { state.cards.withLock { $0[name] } }
         set { state.cards.withLock { $0[name] = newValue } }
-    }
-
-    func contacts() throws -> CardDAVContacts {
-        CardDAVContacts(
-            dav: DAVClient(service: .contacts, credentials: try FakeICloud.credentials(), transport: iCloud),
-            now: { Date(timeIntervalSince1970: 1_796_292_000) },
-            newUID: { "NEW-UID" }
-        )
     }
 
     private final class State: Sendable {

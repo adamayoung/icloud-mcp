@@ -1,88 +1,74 @@
 import ICloudCore
+public import JSONKit
 
 // How contacts look as JSON: what the tools show, and what they take. Fields without a value are
-// written as null rather than left out, so a reader can tell "none" from "not returned".
+// null rather than left out, so a reader can tell "none" from "not returned".
 
-extension LabelledValue: Encodable {
-    private enum CodingKeys: CodingKey { case label, value, primary }
-
-    public func encode(to encoder: any Encoder) throws {
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(label, forKey: .label)
-        try container.encode(value, forKey: .value)
-        try container.encode(primary, forKey: .primary)
+extension LabelledValue: JSONRepresentable {
+    public var json: JSON {
+        ["label": JSON(label), "value": .string(value), "primary": .bool(primary)]
     }
 }
 
-extension PostalAddress: Encodable {
-    private enum CodingKeys: CodingKey {
-        case label, primary, poBox, extended, street, city, region, postalCode, country
-    }
-
-    public func encode(to encoder: any Encoder) throws {
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(label, forKey: .label)
-        try container.encode(primary, forKey: .primary)
-        try container.encode(poBox, forKey: .poBox)
-        try container.encode(extended, forKey: .extended)
-        try container.encode(street, forKey: .street)
-        try container.encode(city, forKey: .city)
-        try container.encode(region, forKey: .region)
-        try container.encode(postalCode, forKey: .postalCode)
-        try container.encode(country, forKey: .country)
+extension PostalAddress: JSONRepresentable {
+    public var json: JSON {
+        [
+            "label": JSON(label), "primary": .bool(primary), "poBox": JSON(poBox),
+            "extended": JSON(extended), "street": JSON(street), "city": JSON(city),
+            "region": JSON(region), "postalCode": JSON(postalCode), "country": JSON(country),
+        ]
     }
 }
 
-extension StructuredName: Encodable {
-    private enum CodingKeys: CodingKey { case prefix, given, middle, family, suffix }
-
-    public func encode(to encoder: any Encoder) throws {
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(prefix, forKey: .prefix)
-        try container.encode(given, forKey: .given)
-        try container.encode(middle, forKey: .middle)
-        try container.encode(family, forKey: .family)
-        try container.encode(suffix, forKey: .suffix)
+extension StructuredName: JSONRepresentable {
+    public var json: JSON {
+        [
+            "prefix": JSON(prefix), "given": JSON(given), "middle": JSON(middle),
+            "family": JSON(family), "suffix": JSON(suffix),
+        ]
     }
 }
 
-extension ContactSummary: Encodable {
-    private enum CodingKeys: CodingKey { case id, name, organization, emails, phones }
-
-    public func encode(to encoder: any Encoder) throws {
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(id.rawValue, forKey: .id)
-        try container.encode(name, forKey: .name)
-        try container.encode(organization, forKey: .organization)
-        try container.encode(emails, forKey: .emails)
-        try container.encode(phones, forKey: .phones)
+extension ContactSummary: JSONRepresentable {
+    public var json: JSON {
+        [
+            "id": .string(id.rawValue), "name": .string(name), "organization": JSON(organization),
+            "emails": JSON(emails), "phones": JSON(phones),
+        ]
     }
 }
 
-extension Contact: Encodable {
-    private enum CodingKeys: CodingKey {
-        case uid, structuredName, nickname, department, subDepartments, jobTitle, addresses, urls
-        case birthday, dates, relatedNames, note, hasPhoto, updated
+extension Contact: JSONRepresentable {
+    public var json: JSON {
+        [
+            "id": .string(summary.id.rawValue), "uid": JSON(uid), "name": json(.name),
+            "structuredName": json(.structuredName), "nickname": json(.nickname),
+            "organization": json(.organization), "department": json(.department),
+            "subDepartments": json(.subDepartments), "jobTitle": json(.jobTitle),
+            "emails": json(.emails), "phones": json(.phones), "addresses": json(.addresses),
+            "urls": json(.urls), "birthday": json(.birthday), "dates": JSON(dates),
+            "relatedNames": JSON(relatedNames), "note": json(.note), "hasPhoto": .bool(hasPhoto),
+            "updated": JSON(updated),
+        ]
     }
 
-    /// The summary's fields sit beside the others, not under a key of their own.
-    public func encode(to encoder: any Encoder) throws {
-        try summary.encode(to: encoder)
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(uid, forKey: .uid)
-        try container.encode(structuredName, forKey: .structuredName)
-        try container.encode(nickname, forKey: .nickname)
-        try container.encode(department, forKey: .department)
-        try container.encode(subDepartments, forKey: .subDepartments)
-        try container.encode(jobTitle, forKey: .jobTitle)
-        try container.encode(addresses, forKey: .addresses)
-        try container.encode(urls, forKey: .urls)
-        try container.encode(birthday, forKey: .birthday)
-        try container.encode(dates, forKey: .dates)
-        try container.encode(relatedNames, forKey: .relatedNames)
-        try container.encode(note, forKey: .note)
-        try container.encode(hasPhoto, forKey: .hasPhoto)
-        try container.encode(updated, forKey: .updated)
+    /// One of the fields a write can change.
+    public func json(_ field: ContactField) -> JSON {
+        switch field {
+        case .name: .string(summary.name)
+        case .structuredName: structuredName.json
+        case .nickname: JSON(nickname)
+        case .organization: JSON(summary.organization)
+        case .department: JSON(department)
+        case .subDepartments: JSON(subDepartments)
+        case .jobTitle: JSON(jobTitle)
+        case .emails: JSON(summary.emails)
+        case .phones: JSON(summary.phones)
+        case .addresses: JSON(addresses)
+        case .urls: JSON(urls)
+        case .birthday: JSON(birthday)
+        case .note: JSON(note)
+        }
     }
 }
 
