@@ -17,8 +17,18 @@ Swift 6.4.4, language mode 6. CI (`.github/workflows/swift.yml`) runs `scripts/c
 
 ## Server and image
 
-`App` is an empty server so far: Hummingbird, answering `/healthz` with the same JSON as the
-TypeScript server, on `HOST` and `PORT` (default `0.0.0.0:3000`).
+`App` reads the same environment variables as the TypeScript server (see `ServerConfig`) and serves
+`/healthz` and `POST /mcp`, in protocol version 2026-07-28 and the earlier ones that start with
+`initialize`. Every request to `/mcp` goes through these steps, each in its own file:
+
+1. `HostCheck` (in `Endpoints.swift`): the `Host` must be in `ALLOWED_HOSTS`, when that is set.
+2. `Authenticator`: Basic credentials or an access token, and the limit on failed sign-ins. This is
+   before the body is read.
+3. `MCPEndpoint`: reads up to 1 MB, then makes an MCP server for this one request with its
+   credentials. Nothing is kept when it has been answered.
+
+Add a tool area to the server in `Modules.swift`. In debug builds only, `ICLOUD_DAV_URL` points
+calendar and contacts at a test server.
 
 ```sh
 swift run icloud-mcp                    # http://localhost:3000/healthz
