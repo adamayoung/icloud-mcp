@@ -79,6 +79,27 @@ describe('rules that can never happen', () => {
   });
 });
 
+describe('series with no usable start', () => {
+  const rule = 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR';
+
+  it('reports a series without DTSTART as unreadable instead of starting it in the year 0', () => {
+    const text = ics(rule).replace(/^DTSTART.*\r\n/m, '');
+    const unreadable: (string | null)[] = [];
+    const events = expandEvents(text, source, Date.parse('2026-01-01'), Date.parse('2026-02-01'), {
+      rangeTimeZone: 'UTC',
+      onUnreadable: (title) => unreadable.push(title),
+    });
+    expect(events).toEqual([]);
+    expect(unreadable).toEqual(['Odd']);
+    const utc = { rangeTimeZone: 'UTC' };
+    expect(findEvent(text, source, '2026-01-05T09:00:00Z', utc)).toBeNull();
+  });
+
+  it('gives up on a series from the first century, whose dates ical.js misreads', () => {
+    expect(starts(ics(rule).replace('20260105T', '00500103T'))).toEqual([]);
+  });
+});
+
 describe('rules that are only rare', () => {
   it('still finds a 29 February on a Friday, 28 years on', () => {
     const rule = 'FREQ=DAILY;BYMONTH=2;BYMONTHDAY=29;BYDAY=FR';

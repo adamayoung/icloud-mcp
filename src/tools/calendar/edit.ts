@@ -4,6 +4,7 @@ import {
   declaredZone,
   formatRecurrenceId,
   MAX_RECURRENCE_STEPS,
+  iteratorOf,
   occurrenceAt,
   parseCalendarObject,
   type Alarm,
@@ -502,7 +503,7 @@ function locate(
 
   if (master?.hasProperty('rrule') || master?.hasProperty('rdate')) {
     const series = new ICAL.Event(master, { exceptions: [] });
-    const iterator = series.iterator();
+    const iterator = iteratorOf(series);
     for (let step = 0; step < MAX_RECURRENCE_STEPS; step++) {
       const next = iterator.next();
       if (!next) break;
