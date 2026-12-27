@@ -366,7 +366,7 @@ public enum EventReader {
     }
 
     /// JavaScript's `>` on strings, which compares UTF-16 code units.
-    private static func jsGreater(_ left: String, _ right: String) -> Bool {
+    static func jsGreater(_ left: String, _ right: String) -> Bool {
         right.utf16.lexicographicallyPrecedes(left.utf16)
     }
 

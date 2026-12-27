@@ -156,7 +156,7 @@ struct CalendarDocument: Sendable {
 
     // MARK: Times
 
-    private static func zone(_ tzid: String, _ component: ICalComponent) -> ICalTimeZone {
+    static func zone(_ tzid: String, _ component: ICalComponent) -> ICalTimeZone {
         do {
             var observances: [ICalObservance] = []
             for part in component.components {
@@ -190,7 +190,7 @@ struct CalendarDocument: Sendable {
         return try ICalObservance.offsetSeconds(icalendar: text)
     }
 
-    private static func rule(_ property: ICalProperty) throws -> ICalRecurrenceRule {
+    static func rule(_ property: ICalProperty) throws -> ICalRecurrenceRule {
         guard property.type == "recur", let text = property.values.first?.text else {
             throw CalendarReadError.unreadable
         }

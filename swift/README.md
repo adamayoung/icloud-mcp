@@ -264,6 +264,12 @@ Writes are still to come: every plan and commit refuses, and sends nothing.
   `EventListing.unavailableCalendars`; the other calendars are still listed.
 - `CalendarTime` reads the dates and times tools take, with the rules of `parseInstant`,
   including what JavaScript's `Date.parse` accepts.
+- `EventEdits.apply` gives the `.ics` a write would save: a new event, an updated series or
+  occurrence, a series without one occurrence, or a reply to an invitation. It is a port of
+  `edit.ts` and touches nothing. `EventEditor` holds the calendar the way ical.js does while it
+  edits (`EditComponent`: changed in place, dates read when asked for), because the result depends
+  on it: a date the edit set keeps the zone it was given. `VTimeZoneBuilder` writes the VTIMEZONE
+  for a zone from the system's zone data, as `vtimezone.ts` does from `Intl`.
 
 - `EventReader.expand` lists the occurrences of one `.ics` resource in a range, with the titles of
   events it had to leave out; `expandFeed` does the same for a subscribed calendar's feed and works
@@ -277,9 +283,10 @@ Writes are still to come: every plan and commit refuses, and sends nothing.
 - `FreeSlotFinder.find` returns the free gaps inside working hours.
 
 `Tests/ICloudCalendarTests/ParityCorpusTests.swift` holds it to the stored TypeScript answers
-(`calendar.expand`, and `recur.series` through the real parser), and `parity-runner` answers
-`calendar.expand` for generated cases: `npm run parity -- --candidate "$BIN/parity-runner" --op
-calendar.expand --count 5000`.
+(`calendar.expand`, and `recur.series` through the real parser), `EventEditorTests.swift` holds the
+edits to them (`calendar.edit`), and `parity-runner` answers `calendar.expand` and `calendar.edit`
+for generated cases: `npm run parity -- --candidate "$BIN/parity-runner" --op calendar.edit --count
+5000`.
 
 `CalendarTools` has the six read tools (`calendar_list_calendars`, `calendar_list_events`,
 `calendar_search_events`, `calendar_find_free_slots`, `calendar_get_event`,
