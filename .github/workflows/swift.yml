@@ -44,7 +44,8 @@ jobs:
         with:
           name: icloud-mcp-binary
           path: swift/.build/image/icloud-mcp
-          retention-days: 1
+          # Staging deploys the binary main built, so a by-hand redeploy can still find it later.
+          retention-days: ${{ github.ref == 'refs/heads/main' && 14 || 1 }}
           if-no-files-found: error
 
       - uses: actions/cache/save@v4
@@ -53,8 +54,9 @@ jobs:
           path: swift/.build
           key: ${{ steps.cache.outputs.cache-primary-key }}
 
-  # Proves the server builds and starts as a container. The image is not pushed or deployed:
-  # this workflow has no registry or Azure access.
+  # Proves the server builds and starts as a container. The image is not pushed or deployed here:
+  # this workflow has no registry or Azure access. After it passes on main, "Deploy Swift staging"
+  # (swift-staging.yml) picks up the same binary.
   image:
     needs: swift
     runs-on: ubuntu-latest
@@ -64,8 +66,12 @@ jobs:
         with:
           name: icloud-mcp-binary
           path: swift/.build/image
+      - name: Lint and build the staging Bicep
+        run: |
+          az bicep install
+          az bicep build --file swift/infra/staging.bicep --stdout >/dev/null
       - name: Build the image
-        run: docker build --pull -f swift/Dockerfile -t icloud-mcp-swift:ci swift/.build/image
+        run: docker build --pull --build-arg "BUILD_COMMIT=$GITHUB_SHA" -f swift/Dockerfile -t icloud-mcp-swift:ci swift/.build/image
       - name: Start it and check /healthz
         run: |
           docker run -d --name server -p 127.0.0.1:3000:3000 icloud-mcp-swift:ci
@@ -73,6 +79,7 @@ jobs:
             if body=$(curl -fsS --max-time 2 http://127.0.0.1:3000/healthz); then
               echo "$body"
               echo "$body" | grep -q '"status":"ok"'
+              echo "$body" | grep -q "\"commit\":\"$GITHUB_SHA\""
               test "$(docker exec server id -u)" != 0
               docker stop -t 10 server
               exit 0

@@ -1,5 +1,5 @@
-# The Swift server's image. Not deployed anywhere yet: production runs the TypeScript image built
-# from the Dockerfile at the repo root.
+# The Swift server's image. Deployed to staging only (.github/workflows/swift-staging.yml):
+# production runs the TypeScript image built from the Dockerfile at the repo root.
 #
 # The binary is built outside the image (scripts/build-release.sh, with CI's build cache) so an
 # image build is seconds, not a cold compile. Build context: the folder holding the binary.
@@ -17,6 +17,10 @@ COPY --chmod=0755 icloud-mcp /usr/local/bin/icloud-mcp
 
 ENV HOST=0.0.0.0 \
     PORT=3000
+
+# The commit this image was built from, shown by /healthz. Last, so it never spoils the layer cache.
+ARG BUILD_COMMIT=""
+ENV BUILD_COMMIT=${BUILD_COMMIT}
 
 # Non-root, with no home, shell or writable files.
 USER 65532:65532

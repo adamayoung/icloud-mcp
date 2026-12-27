@@ -1,8 +1,8 @@
 # Swift port
 
 The Swift port of the server, built beside the TypeScript code in `src/`. The TypeScript server is
-the one in production until cutover; nothing in this folder is deployed, and a merge that only
-touches `swift/` does not run the deploy.
+the one in production until cutover. This folder is deployed to a separate staging app only, and a
+merge that only touches `swift/` does not run the production deploy.
 
 ```sh
 cd swift
@@ -28,7 +28,32 @@ docker build -f Dockerfile -t icloud-mcp-swift .build/image
 
 The image is `ubuntu:noble` plus `libcurl4`, `ca-certificates`, `tzdata` and `poppler-utils`, with
 the one binary, run as a non-root user. CI builds it and checks `/healthz` in a running container.
-It is not pushed or deployed anywhere.
+`/healthz` adds the commit the image was built from when the build passes `BUILD_COMMIT`.
+
+## Staging
+
+When the Swift workflow passes on `main`, `.github/workflows/swift-staging.yml` wraps the binary it
+built in the image, pushes it as `ghcr.io/<owner>/icloud-mcp-swift:<commit>`, applies
+`infra/staging.bicep` and waits until `/healthz` reports that commit. **Deploy Swift staging → Run
+workflow** redeploys the latest build. The job summary shows the URL.
+
+Staging is a second web app on the shared App Service plan, at its default `azurewebsites.net`
+hostname. It can't reach production:
+
+- It has its own resource group, `rg-icloud-mcp-staging`. The identity the workflow signs in as is
+  Contributor there and Website Contributor on the plan, which lets it run an app on the plan but
+  not change the plan or the other apps.
+- Azure trusts that identity only for jobs in the GitHub environment `staging`, which only `main` can
+  use, and trusts the production identity only for jobs outside any environment. Neither workflow
+  can sign in as the other.
+- Its token key is in its own Key Vault, so tokens from one server are useless on the other.
+- Its image is a separate ghcr.io package. Production's is `icloud-mcp`.
+
+It shares the production allow-list (the `ALLOWED_APPLE_IDS` repo secret) and redirect list. It has
+no uptime test or alert, and its logs go to its own capped Log Analytics workspace.
+
+One-time setup, signed in to the Azure and GitHub CLIs as an owner: `swift/infra/staging-setup.sh`.
+To remove staging: `az group delete -n rg-icloud-mcp-staging`, then delete the GitHub environment.
 
 ## Modules
 

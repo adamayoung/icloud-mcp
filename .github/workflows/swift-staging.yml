@@ -1,0 +1,136 @@
+name: Deploy Swift staging
+
+# Deploys the Swift server to its own staging web app after the Swift workflow passes on main, or by
+# hand (which redeploys the latest build). It never touches production: see "Staging" in
+# swift/README.md. The staging environment is what keeps them apart, so don't remove it.
+on:
+  workflow_run:
+    workflows: [Swift]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  actions: read # download the binary the Swift workflow built
+  contents: read
+  packages: write # push the image to ghcr.io with GITHUB_TOKEN
+  id-token: write # for azure/login OIDC; Azure trusts the staging environment only
+
+concurrency:
+  group: deploy-swift-staging
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    environment: staging
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RESOURCE_GROUP: ${{ vars.STAGING_RESOURCE_GROUP }}
+    steps:
+      - name: Find the build to deploy
+        id: build
+        env:
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          if [ -z "$RUN_ID" ]; then
+            read -r RUN_ID RUN_SHA < <(gh api \
+              "repos/$GITHUB_REPOSITORY/actions/workflows/swift.yml/runs?branch=main&event=push&status=success&per_page=1" \
+              --jq '.workflow_runs[0] | "\(.id) \(.head_sha)"')
+          fi
+          echo "run=$RUN_ID" >> "$GITHUB_OUTPUT"
+          echo "SHA=$RUN_SHA" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.SHA }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: icloud-mcp-binary
+          path: swift/.build/image
+          run-id: ${{ steps.build.outputs.run }}
+          github-token: ${{ github.token }}
+
+      # Its own package, so nothing here can move a tag production runs.
+      - name: Build and push the image to ghcr.io
+        env:
+          GH_ACTOR: ${{ github.actor }}
+        run: |
+          repo="${GITHUB_REPOSITORY,,}-swift" # registry paths must be lowercase
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GH_ACTOR" --password-stdin
+          docker build --pull -f swift/Dockerfile \
+            --build-arg "BUILD_COMMIT=$SHA" \
+            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$SHA" \
+            -t "ghcr.io/$repo:$SHA" swift/.build/image
+          docker push "ghcr.io/$repo:$SHA"
+          echo "IMAGE_REPO=$repo" >> "$GITHUB_ENV"
+
+      - name: Check the image is public
+        run: |
+          # App Service pulls without credentials, so the package must be public.
+          token=$(curl -sS "https://ghcr.io/token?scope=repository:$IMAGE_REPO:pull" | jq -r '.token // empty' || true)
+          if ! curl -fsS -o /dev/null -H "Authorization: Bearer $token" \
+               -H "Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.v2+json, application/vnd.oci.image.manifest.v1+json" \
+               "https://ghcr.io/v2/$IMAGE_REPO/manifests/$SHA"; then
+            echo "::error::ghcr.io/$IMAGE_REPO is not public yet. One-time fix: open https://github.com/users/${IMAGE_REPO%%/*}/packages/container/${IMAGE_REPO#*/}/settings, Change visibility > Public, then re-run this workflow."
+            exit 1
+          fi
+
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.STAGING_AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Deploy the staging web app
+        id: app
+        env:
+          PLAN_NAME: ${{ vars.APP_SERVICE_PLAN }}
+          PLAN_RESOURCE_GROUP: ${{ vars.APP_SERVICE_PLAN_RESOURCE_GROUP }}
+          # The same allow-list and redirect list as production, from the same place.
+          ALLOWED_APPLE_IDS: ${{ secrets.ALLOWED_APPLE_IDS }}
+          OAUTH_REDIRECT_URIS: ${{ vars.OAUTH_REDIRECT_URIS }}
+          KEY_VAULT_NAME: ${{ vars.STAGING_KEY_VAULT_NAME }}
+          APP_IDENTITY_NAME: ${{ vars.STAGING_APP_IDENTITY_NAME }}
+        run: |
+          for name in RESOURCE_GROUP PLAN_NAME PLAN_RESOURCE_GROUP ALLOWED_APPLE_IDS KEY_VAULT_NAME APP_IDENTITY_NAME; do
+            if [ -z "${!name}" ]; then
+              echo "::error::$name is empty. Run swift/infra/staging-setup.sh (see swift/README.md)."
+              exit 1
+            fi
+          done
+          host=$(az deployment group create \
+            --resource-group "$RESOURCE_GROUP" \
+            --name "staging-${SHA:0:7}" \
+            --template-file swift/infra/staging.bicep \
+            --parameters \
+              "image=ghcr.io/$IMAGE_REPO:$SHA" \
+              "planName=$PLAN_NAME" \
+              "planResourceGroup=$PLAN_RESOURCE_GROUP" \
+              "allowedAppleIds=$ALLOWED_APPLE_IDS" \
+              "keyVaultName=$KEY_VAULT_NAME" \
+              "appIdentityName=$APP_IDENTITY_NAME" \
+              "oauthRedirectUris=$OAUTH_REDIRECT_URIS" \
+            --query properties.outputs.defaultHostName.value -o tsv)
+          echo "host=$host" >> "$GITHUB_OUTPUT"
+          echo "Staging: https://$host/healthz" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Wait for this commit to answer
+        env:
+          HOST: ${{ steps.app.outputs.host }}
+        run: |
+          # The old container keeps answering until the new one is up, so "healthy" is not enough.
+          for i in $(seq 1 40); do
+            body=$(curl -fsS --max-time 10 "https://$HOST/healthz" || true)
+            if [ "$(jq -r '.commit // empty' <<<"$body" 2>/dev/null)" = "$SHA" ]; then
+              echo "$body"
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "::error::Staging did not report commit $SHA within 10 minutes. Last answer: ${body:-none}. Check Log stream in the Azure portal."
+          exit 1

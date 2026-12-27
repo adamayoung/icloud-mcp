@@ -21,6 +21,26 @@ import Testing
         }
     }
 
+    @Test func healthzNamesTheCommitTheImageWasBuiltFrom() async throws {
+        let commit = "0123456789abcdef0123456789abcdef01234567"
+        let application = Application(router: makeRouter(commit: commit))
+        try await application.test(.router) { client in
+            try await client.execute(uri: "/healthz", method: .get) { response in
+                #expect(
+                    String(buffer: response.body)
+                        == #"{"status":"ok","version":"\#(ServerVersion.current)","commit":"\#(commit)"}"#
+                )
+            }
+        }
+    }
+
+    @Test func onlyAHexCommitIsReported() {
+        #expect(buildCommit(["BUILD_COMMIT": "46bc842"]) == "46bc842")
+        #expect(buildCommit([:]) == nil)
+        #expect(buildCommit(["BUILD_COMMIT": ""]) == nil)
+        #expect(buildCommit(["BUILD_COMMIT": #"46bc842","x":"y"#]) == nil)
+    }
+
     @Test func nothingElseIsServedYet() async throws {
         try await application.test(.router) { client in
             for (uri, method) in [("/", HTTPRequest.Method.get), ("/mcp", .post), ("/healthz", .post)] {
