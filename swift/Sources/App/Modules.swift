@@ -3,7 +3,9 @@ import DAVKit
 import Foundation
 import ICloudContacts
 import ICloudCore
+import ICloudMail
 import MCPToolKit
+import MailTools
 
 /// Every tool area the server has, in the order clients list them: mail, calendar, contacts, account.
 /// Add an area here once its iCloud module is implemented.
@@ -13,9 +15,10 @@ import MCPToolKit
 func toolModules(endpoints: ICloudEndpoints, transport: any DAVTransport) -> [any ToolModule] {
     let userAgent = "\(App.name)/\(ServerVersion.current)"
     return [
+        MailTools(mail: ICloudMailConnector(endpoints: endpoints)),
         ContactsTools(
             contacts: ICloudContactsProvider(
-                endpoints: endpoints, transport: transport, userAgent: userAgent))
+                endpoints: endpoints, transport: transport, userAgent: userAgent)),
     ]
 }
 
