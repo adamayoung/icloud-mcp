@@ -110,6 +110,12 @@ let testOnly: [Target] = [
     ),
     // Compares the recurrence engine with ical.js.
     .executableTarget(name: "RecurParity", dependencies: ["ICalRecurrence"], swiftSettings: settings),
+    // Runs the stored comparison cases through RecurParity, so `swift test` needs no Node.
+    .testTarget(
+        name: "RecurParityTests",
+        dependencies: ["RecurParity", "TestSupport"],
+        swiftSettings: settings
+    ),
     .testTarget(name: "BoundaryTests", dependencies: ["TestSupport"], swiftSettings: settings),
 ]
 
