@@ -35,12 +35,12 @@ It is not pushed or deployed anywhere.
 A target may import from any layer below it and never from its own layer or above. The exception
 is inside the MCP layer, where the tool targets use `MCPToolKit`.
 
-| Layer            | Targets                                                                                            | Rule                                                                                           |
-| ---------------- | -------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| HTTP edge        | `App`                                                                                              | The only target that imports the HTTP framework                                                |
-| MCP and sign-in  | `MailTools`, `CalendarTools`, `ContactsTools`, `AccountTools`, `MCPToolKit`, `OAuthServer`         | No HTTP framework. Only `MCPToolKit` sees the MCP SDK, and `OAuthServer` sees no iCloud module |
-| iCloud modules   | `ICloudMail`, `ICloudCalendar`, `ICloudContacts`, `AttachmentContent`                              | No MCP, no HTTP server, no knowledge of each other                                             |
-| Shared libraries | `ICloudCore`, `DAVKit`, `ContentLineKit`, `ICalRecurrence`, `HTMLText`, `JSONKit`, `ServerSupport` | `ICalRecurrence` imports Foundation only                                                       |
+| Layer            | Targets                                                                                                        | Rule                                                                                           |
+| ---------------- | -------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| HTTP edge        | `App`                                                                                                          | The only target that imports the HTTP framework                                                |
+| MCP and sign-in  | `MailTools`, `CalendarTools`, `ContactsTools`, `AccountTools`, `MCPToolKit`, `OAuthServer`                     | No HTTP framework. Only `MCPToolKit` sees the MCP SDK, and `OAuthServer` sees no iCloud module |
+| iCloud modules   | `ICloudMail`, `ICloudCalendar`, `ICloudContacts`, `AttachmentContent`                                          | No MCP, no HTTP server, no knowledge of each other                                             |
+| Shared libraries | `ICloudCore`, `DAVKit`, `ContentLineKit`, `ICalRecurrence`, `HTMLText`, `Charsets`, `JSONKit`, `ServerSupport` | `ICalRecurrence` imports Foundation only                                                       |
 
 Every target has its own test target, `<Target>Tests`.
 
@@ -58,7 +58,7 @@ in the PR.
   `ICloudEndpoints` (credentials only go to `*.icloud.com` over HTTPS), `Change` and the diagnosis
   types. `ICloudEndpoints.testing(dav:)` and `HostRule.testServer(_:)` only exist in debug builds,
   so a release build cannot be pointed away from iCloud.
-- `ICloudMail`, `ICloudCalendar`, `ICloudContacts`, `AttachmentContent` and `DAVKit` have their
+- `ICloudMail`, `ICloudCalendar`, `ICloudContacts` and `DAVKit` have their
   public types and protocols. Only the vCard part of `ICloudContacts` is implemented so far. Tool
   targets depend on the protocols (`MailConnecting`, `CalendarProviding`, `ContactsProviding`,
   `AttachmentConverting`) and tests pass fakes, as the TypeScript factories do.
@@ -159,6 +159,22 @@ It differs from the TypeScript server on purpose in these places:
 - A list with a `start` that isn't a number counts from 1, not `NaN`.
 - A tag cut off by the end of the mail leaves nothing behind, where htmlparser2 sometimes leaves part of
   its name.
+
+## Charsets
+
+`TextDecoder.decode(_:charset:)` turns bytes into text by the charset label a sender gave, for mail
+bodies and text attachments. It never fails: an unknown label is read as UTF-8 and bytes that mean
+nothing become U+FFFD. On Linux glibc's `iconv` does the older encodings, from a fixed list of names,
+because Foundation there lacks several. On a Mac it uses CoreFoundation, for development only.
+
+## AttachmentContent
+
+`AttachmentConverter` turns an attachment's bytes into an image or text, with the same types, limits and
+messages as `src/tools/attachment/content.ts`. PDF text comes from `pdftotext`, run as a separate
+program because PDFs come from strangers: it gets no environment and no open files, no arguments that
+depend on the sender, 20 seconds, 512 MB of memory and 32 MB of output, and nothing is written to disk.
+The tests run the real program, so install poppler (`apt install poppler-utils` or
+`brew install poppler`). Line breaks in PDF text can differ from the TypeScript server, which uses pdf.js.
 
 ## ContentLineKit
 

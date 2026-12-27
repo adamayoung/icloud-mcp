@@ -50,6 +50,8 @@ let shared: [Target] =
     + library("ICalRecurrence")
     // HTML to readable text, for mail bodies and HTML attachments.
     + library("HTMLText")
+    // Bytes to text by charset label, for mail bodies and text attachments.
+    + library("Charsets")
     // One JSON value type that keeps the order of keys, and its text as JavaScript writes it.
     + library("JSONKit")
     // Token sealer, limiters, JSON line logger, audit log.
@@ -62,7 +64,10 @@ let iCloud: [Target] =
     + library("ICloudCalendar", ["ICloudCore", "DAVKit", "ContentLineKit", "ICalRecurrence"])
     + library("ICloudContacts", ["ICloudCore", "DAVKit", "ContentLineKit"])
     // Turns attachment bytes into images, text and PDF text.
-    + library("AttachmentContent", ["HTMLText"])
+    + library(
+        "AttachmentContent",
+        ["HTMLText", "Charsets", .product(name: "Subprocess", package: "swift-subprocess")]
+    )
 
 // MARK: Layer 3, MCP tools and sign-in. No HTTP framework.
 
@@ -165,6 +170,7 @@ let package = Package(
         .package(url: "https://github.com/hummingbird-project/hummingbird.git", from: "2.30.0"),
         .package(url: "https://github.com/modelcontextprotocol/swift-sdk.git", from: "1.0.0"),
         .package(url: "https://github.com/apple/swift-crypto.git", from: "5.4.0"),
+        .package(url: "https://github.com/swiftlang/swift-subprocess.git", from: "1.0.3"),
     ],
     targets: shared + iCloud + mcp + app + testOnly
 )
