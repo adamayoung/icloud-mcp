@@ -3,20 +3,8 @@ import HTTPTypes
 import Hummingbird
 import ICloudCore
 import JSONKit
+import OAuthServer
 import ServerSupport
-
-/// The part of the sign-in server that `/mcp` needs: who an access token stands for.
-struct BearerAuth: Sendable {
-    struct Caller: Sendable {
-        var credentials: AppleCredentials
-        var client: CallerClient
-    }
-
-    /// Nil when the token is forged, expired or not an access token.
-    var caller: @Sendable (_ token: String) -> Caller?
-    /// Where `WWW-Authenticate` points clients to find out how to sign in.
-    var resourceMetadataURL: String
-}
 
 /// Finds the caller's Apple credentials: HTTP Basic (Claude Code and other clients that send headers)
 /// or, when sign-in is on, an access token this server issued. Runs before the body is read, so a
@@ -44,7 +32,7 @@ struct Authenticator: Sendable {
     let limiter: FailedAuthLimiter
     /// Lower-case Apple IDs that may call. Empty allows any.
     let allowedAppleIDs: [String]
-    let bearer: BearerAuth?
+    let signIn: SignIn?
     let logger: ServerLogger
 
     func authenticate(_ header: String?, from address: String) -> Outcome {
@@ -53,15 +41,15 @@ struct Authenticator: Sendable {
         // A token only ever holds a password iCloud already accepted, so there is nothing to guess and
         // no limit to apply: all of Claude's hosted traffic shares a few addresses, which one would
         // only lock out.
-        if let bearer, let match = header.wholeMatch(of: /(?i:Bearer)[ \t]+([A-Za-z0-9._~+\/\-]+=*)/) {
-            guard let caller = bearer.caller(String(match.1)) else {
+        if let signIn, let match = header.wholeMatch(of: /(?i:Bearer)[ \t]+([A-Za-z0-9._~+\/\-]+=*)/) {
+            guard let known = signIn.caller(String(match.1)) else {
                 logger.info("auth rejected", ["ip": .string(address), "reason": "invalid_token"])
                 return .refused(challenge(error: "invalid_token"))
             }
-            guard allows(caller.credentials) else { return .refused(notAllowed(address)) }
+            guard allows(known.credentials) else { return .refused(notAllowed(address)) }
             return .accepted(
                 Caller(
-                    credentials: caller.credentials, address: address, scheme: .bearer, client: caller.client,
+                    credentials: known.credentials, address: address, scheme: .bearer, client: known.client,
                     hold: nil))
         }
 
@@ -113,9 +101,9 @@ struct Authenticator: Sendable {
 
     private func challenge(error: String? = nil) -> Response {
         let value: String
-        if let bearer {
+        if let signIn {
             let detail = error.map { "error=\"\($0)\", " } ?? ""
-            value = "Bearer \(detail)resource_metadata=\"\(bearer.resourceMetadataURL)\""
+            value = "Bearer \(detail)resource_metadata=\"\(signIn.server.resourceMetadataURL)\""
         } else {
             value = #"Basic realm="icloud-mcp", charset="UTF-8""#
         }

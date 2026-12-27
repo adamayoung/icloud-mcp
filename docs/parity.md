@@ -97,6 +97,9 @@ BLACKBOX_SERVER="$BIN/icloud-mcp" npm run blackbox
   replaced (`normalise.ts`), including the `.ics` or `.vcf` sent to iCloud and the audit line.
   After a deliberate change, `npm run blackbox -- -u` stores the TypeScript server's new answers.
   Never use `-u` together with `BLACKBOX_SERVER`.
+- `swift/scripts/blackbox.sh` runs it against the debug build of the Swift server, and so does the
+  Swift workflow. The script names the areas the Swift server doesn't have yet (`BLACKBOX_PENDING`),
+  whose tests are skipped. Switching an area on fails the suite until its name is taken out.
 - There is no fake IMAP server, so mail tools and checking a password at sign-in aren't covered.
   Sign-in is tested from the authorization code on, with codes sealed by the test.
 

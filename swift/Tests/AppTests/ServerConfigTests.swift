@@ -1,4 +1,5 @@
 import Foundation
+import OAuthServer
 import ServerSupport
 import Testing
 
@@ -56,17 +57,17 @@ import Testing
 
     @Test func signInHasDefaults() throws {
         let signIn = try #require(try ServerConfig(environment: Self.signIn).signIn)
-        #expect(signIn.publicURL.absoluteString == "https://mcp.example.com")
+        #expect(signIn.oauth.publicOrigin == "https://mcp.example.com")
         #expect(signIn.tokenKey == Self.key)
-        #expect(signIn.accessTokenLifetime == .seconds(3600))
-        #expect(signIn.refreshTokenLifetime == .seconds(30 * 86_400))
-        #expect(signIn.redirectURIs == ["https://claude.ai/api/mcp/auth_callback"])
+        #expect(signIn.oauth.accessTokenLifetimeSeconds == 3600)
+        #expect(signIn.oauth.refreshTokenLifetimeSeconds == 30 * 86_400)
+        #expect(signIn.oauth.redirectURIs == ["https://claude.ai/api/mcp/auth_callback"])
     }
 
     @Test func moreCallbacksCanBeAllowed() throws {
         let more = ["OAUTH_REDIRECT_URIS": "https://app.example.com/callback"]
         let config = try ServerConfig(environment: Self.signIn.merging(more) { $1 })
-        #expect(config.signIn?.redirectURIs.last == "https://app.example.com/callback")
+        #expect(config.signIn?.oauth.redirectURIs.last == "https://app.example.com/callback")
         let plain = Self.signIn.merging(["OAUTH_REDIRECT_URIS": "http://app.example.com/callback"]) { $1 }
         #expect(message(from: plain)?.contains("OAUTH_REDIRECT_URIS") == true)
     }
@@ -83,7 +84,7 @@ import Testing
     func usablePublicURLs(url: String) throws {
         let config = try ServerConfig(environment: Self.signIn.merging(["PUBLIC_URL": url]) { $1 })
         let origin = url.lowercased().replacing(/\/$/, with: "")
-        #expect(config.signIn?.publicURL.absoluteString == origin)
+        #expect(config.signIn?.oauth.publicOrigin == origin)
     }
 
     @Test func aBadKeyIsNotRepeated() throws {

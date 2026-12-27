@@ -5,9 +5,9 @@ name: Swift
 on:
   push:
     branches: [main]
-    paths: ['swift/**', 'test/fixtures/**', '.github/workflows/swift.yml']
+    paths: ['swift/**', 'test/fixtures/**', 'test/blackbox/**', '.github/workflows/swift.yml']
   pull_request:
-    paths: ['swift/**', 'test/fixtures/**', '.github/workflows/swift.yml']
+    paths: ['swift/**', 'test/fixtures/**', 'test/blackbox/**', '.github/workflows/swift.yml']
 
 permissions:
   contents: read
@@ -48,6 +48,15 @@ jobs:
 
       - name: Lint, build with warnings as errors, test
         run: swift/scripts/check.sh
+
+      # Here and not in a job of its own, because the debug build needs this image's Swift libraries.
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - name: Black-box tests against the Swift server
+        run: |
+          npm ci
+          swift/scripts/blackbox.sh
 
       - name: Build the release binary for the image
         run: swift/scripts/build-release.sh

@@ -6,6 +6,7 @@ import ICloudCore
 import ICloudMail
 import MCPToolKit
 import MailTools
+import OAuthServer
 
 /// Every tool area the server has, in the order clients list them: mail, calendar, contacts, account.
 /// Add an area here once its iCloud module is implemented.
@@ -20,6 +21,20 @@ func toolModules(endpoints: ICloudEndpoints, transport: any DAVTransport) -> [an
             contacts: ICloudContactsProvider(
                 endpoints: endpoints, transport: transport, userAgent: userAgent)),
     ]
+}
+
+/// How the sign-in page checks a password: by logging in to iCloud Mail and out again.
+struct MailLoginCheck: CredentialVerifying {
+    let mail: any MailConnecting
+
+    func verify(_ credentials: AppleCredentials) async throws -> CredentialVerdict {
+        do {
+            try await mail.verifyLogin(credentials)
+            return .ok
+        } catch ICloudError.authenticationRejected {
+            return .rejected
+        }
+    }
 }
 
 extension ICloudEndpoints {
