@@ -1,0 +1,44 @@
+{
+  "result": {
+    "count": 2,
+    "events": [
+      {
+        "allDay": false,
+        "calendarId": "home",
+        "calendarName": "Home",
+        "end": "2026-11-30T10:00:00+00:00",
+        "id": "home/weekly.ics",
+        "location": null,
+        "myResponse": null,
+        "recurrenceId": "2026-11-30T09:30:00Z",
+        "recurring": true,
+        "start": "2026-11-30T09:30:00+00:00",
+        "status": "confirmed",
+        "timeZone": "Europe/London",
+        "title": "Standup",
+        "uid": "weekly-1"
+      },
+      {
+        "allDay": false,
+        "calendarId": "ABC-DEF",
+        "calendarName": "Shared & Work",
+        "end": "2026-12-01T12:00:00+00:00",
+        "id": "ABC-DEF/cancelled.ics",
+        "location": null,
+        "myResponse": null,
+        "recurrenceId": null,
+        "recurring": false,
+        "start": "2026-12-01T10:00:00+00:00",
+        "status": "cancelled",
+        "timeZone": "UTC",
+        "title": "Cancelled offsite",
+        "uid": "cancelled-1"
+      }
+    ],
+    "range": {
+      "end": "2026-12-31T00:00:00.000Z",
+      "start": "2026-11-30T00:00:00.000Z"
+    },
+    "truncated": true
+  }
+}

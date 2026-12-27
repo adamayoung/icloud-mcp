@@ -1,0 +1,8 @@
+BEGIN:VCARD
+VERSION:3.0
+N:;;;;
+ORG:Acme Ltd;
+X-ABShowAs:COMPANY
+TEL;type=WORK:0800 123 456
+UID:acme-uid
+END:VCARD

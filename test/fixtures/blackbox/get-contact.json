@@ -1,0 +1,83 @@
+{
+  "result": {
+    "contact": {
+      "addresses": [
+        {
+          "city": "London",
+          "country": "United Kingdom",
+          "extended": null,
+          "label": "home",
+          "poBox": null,
+          "postalCode": "N1 1AA",
+          "primary": true,
+          "region": null,
+          "street": "1 High St"
+        }
+      ],
+      "birthday": "1980-02-29",
+      "dates": [
+        {
+          "label": "anniversary",
+          "primary": true,
+          "value": "2010-06-12"
+        }
+      ],
+      "department": "Research",
+      "emails": [
+        {
+          "label": "other",
+          "primary": true,
+          "value": "jane@example.com"
+        },
+        {
+          "label": "work",
+          "primary": false,
+          "value": "jane.doe@acme.example"
+        }
+      ],
+      "hasPhoto": true,
+      "id": "card/jane.vcf",
+      "jobTitle": "Chief Scientist",
+      "name": "Dr Jane Q Doe",
+      "nickname": "JD",
+      "note": "Met at the conference\nLikes tea",
+      "organization": "Acme Ltd",
+      "phones": [
+        {
+          "label": "mobile",
+          "primary": true,
+          "value": "+44 7700 900123"
+        },
+        {
+          "label": "studio",
+          "primary": false,
+          "value": "020 7946 0000"
+        }
+      ],
+      "relatedNames": [
+        {
+          "label": "spouse",
+          "primary": true,
+          "value": "John Doe"
+        }
+      ],
+      "structuredName": {
+        "family": "Doe",
+        "given": "Jane",
+        "middle": "Q",
+        "prefix": "Dr",
+        "suffix": null
+      },
+      "subDepartments": [],
+      "uid": "jane-uid",
+      "updated": "2026-01-01T00:00:00Z",
+      "urls": [
+        {
+          "label": "homepage",
+          "primary": true,
+          "value": "https://jane.example.com"
+        }
+      ]
+    }
+  }
+}

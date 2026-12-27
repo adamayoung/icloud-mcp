@@ -1,0 +1,56 @@
+{
+  "result": {
+    "ok": true,
+    "services": [
+      {
+        "homeHost": "<host>",
+        "host": "<host>",
+        "ok": true,
+        "service": "caldav",
+        "steps": [
+          {
+            "ms": "<ms>",
+            "ok": true,
+            "step": "find principal"
+          },
+          {
+            "ms": "<ms>",
+            "ok": true,
+            "step": "find calendar home"
+          },
+          {
+            "detail": "2 calendars",
+            "ms": "<ms>",
+            "ok": true,
+            "step": "list calendars"
+          }
+        ]
+      },
+      {
+        "homeHost": "<host>",
+        "host": "<host>",
+        "ok": true,
+        "service": "carddav",
+        "steps": [
+          {
+            "ms": "<ms>",
+            "ok": true,
+            "step": "find principal and address book home"
+          },
+          {
+            "detail": "1 address books",
+            "ms": "<ms>",
+            "ok": true,
+            "step": "list address books"
+          },
+          {
+            "detail": "4 vCards",
+            "ms": "<ms>",
+            "ok": true,
+            "step": "count contacts"
+          }
+        ]
+      }
+    ]
+  }
+}

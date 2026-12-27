@@ -15,6 +15,21 @@ swift format --in-place --recursive --configuration .swift-format Package.swift 
 Swift 6.4.4, language mode 6. CI (`.github/workflows/swift.yml`) runs `scripts/check.sh` in the
 `swift:6.4.4-noble` image. `Package.swift` opens in Xcode as it is.
 
+## Server and image
+
+`App` is an empty server so far: Hummingbird, answering `/healthz` with the same JSON as the
+TypeScript server, on `HOST` and `PORT` (default `0.0.0.0:3000`).
+
+```sh
+swift run icloud-mcp                    # http://localhost:3000/healthz
+scripts/build-release.sh                # Linux: stripped release binary in .build/image/
+docker build -f Dockerfile -t icloud-mcp-swift .build/image
+```
+
+The image is `ubuntu:noble` plus `libcurl4`, `ca-certificates`, `tzdata` and `poppler-utils`, with
+the one binary, run as a non-root user. CI builds it and checks `/healthz` in a running container.
+It is not pushed or deployed anywhere.
+
 ## Modules
 
 A target may import from any layer below it and never from its own layer or above. The exception
@@ -25,7 +40,7 @@ is inside the MCP layer, where the tool targets use `MCPToolKit`.
 | HTTP edge        | `App`                                                                                      | The only target that imports the HTTP framework                       |
 | MCP and sign-in  | `MailTools`, `CalendarTools`, `ContactsTools`, `AccountTools`, `MCPToolKit`, `OAuthServer` | No HTTP framework. `OAuthServer` sees no iCloud module and no MCP SDK |
 | iCloud modules   | `ICloudMail`, `ICloudCalendar`, `ICloudContacts`, `AttachmentContent`                      | No MCP, no HTTP server, no knowledge of each other                    |
-| Shared libraries | `ICloudCore`, `DAVKit`, `ContentLineKit`, `ICalRecurrence`, `ServerSupport`                | `ICalRecurrence` imports Foundation only                              |
+| Shared libraries | `ICloudCore`, `DAVKit`, `ContentLineKit`, `ICalRecurrence`, `HTMLText`, `ServerSupport`    | `ICalRecurrence` imports Foundation only                              |
 
 Every target has its own test target, `<Target>Tests`.
 
@@ -36,9 +51,54 @@ module happens to be built, so the test is the one to trust. It also fails on `p
 code. To change a boundary, change `Package.swift` and the table in the test together, and say why
 in the PR.
 
+## Public APIs
+
+- `ICloudCore` is implemented: `AppleCredentials` (redacts itself everywhere), `ICloudError` (the
+  one error type the iCloud modules throw, with messages that are safe to show), `HostRule` and
+  `ICloudEndpoints` (credentials only go to `*.icloud.com` over HTTPS), `Change` and the diagnosis
+  types. `ICloudEndpoints.testing(dav:)` and `HostRule.testServer(_:)` only exist in debug builds,
+  so a release build cannot be pointed away from iCloud.
+- `ICloudMail`, `ICloudCalendar`, `ICloudContacts`, `AttachmentContent` and `DAVKit` have their
+  public types and protocols, with no implementation yet. Tool targets depend on the protocols
+  (`MailConnecting`, `CalendarProviding`, `ContactsProviding`, `AttachmentConverting`) and tests
+  pass fakes, as the TypeScript factories do.
+- Reads and writes are separate types. `MailReadSession` has no write method and
+  `MailWriteSession` adds only flags, move and save draft. Calendar and contacts writes are
+  plan, then commit: a plan changes nothing, and planning twice gives an equal plan for the
+  confirm token to bind to.
+- Event times and recurrence ids are still the strings the tools show. They become typed when
+  `ICalRecurrence` has its date types.
+
 ## Test-only targets
 
 - `TestSupport`: helpers for tests. `RepoPaths.fixtures` is `test/fixtures/` at the repository
   root, shared with the TypeScript tests.
 - `ParityRunner` (`parity-runner`) and `RecurParity` (`recur-parity`): executables the Node
   comparison runners start. They are separate products and are never in the server image.
+
+## ContentLineKit
+
+Reads and writes iCalendar and vCard text. It has no date types: it hands out each value as text with
+its resolved type, and `ICalRecurrence` gives dates and rules their meaning.
+
+- `ICalComponent` is a tree of components and properties for calendar reads and edits, and for contact
+  reads. It writes what ical.js writes, so an edit changes only what it sets.
+- `ContentLine` is one unfolded line, for contact edits, where every line that isn't edited goes back
+  exactly as it was stored.
+
+Files ported from ical.js 2.2.1 carry its MPL-2.0 header and stay under that licence.
+
+`Tests/Fixtures/ContentLineKit/documents.jsonl` holds what ical.js made of 300 documents, and the tests
+hold the Swift code to it. `npx tsx swift/Tests/Fixtures/ContentLineKit/generate.mjs` rewrites it.
+
+It copies ical.js's mistakes too, so that the two servers can be compared. These change what is
+written when an event is edited, and are worth fixing after cutover:
+
+- A bare date without `VALUE=DATE` (`EXDATE:20261116`) is written back as `2026-11-16T::`.
+- An RRULE that ends in a semicolon gets `;=undefined` added.
+- When the last parameter is a list of several quoted addresses (`MEMBER="mailto:a","mailto:b",...`) and
+  the last address is short, the value is read from the colon inside it.
+
+It differs from ical.js on purpose in three places: components nested more than 64 deep and lines with
+more than 1,000 parameters are refused, because feeds come from strangers, and an escaped semicolon at
+the end of a structured contact value no longer adds an empty part.

@@ -41,17 +41,19 @@ let shared: [Target] =
     + library("ContentLineKit")
     // Dates, durations, time zones and recurrence rules. Foundation only.
     + library("ICalRecurrence")
+    // HTML to readable text, for mail bodies and HTML attachments.
+    + library("HTMLText")
     // Token sealer, limiters, JSON line logger, audit log.
     + library("ServerSupport")
 
 // MARK: Layer 2, iCloud modules. Plain Swift APIs that know nothing about MCP or each other.
 
 let iCloud: [Target] =
-    library("ICloudMail", ["ICloudCore"])
+    library("ICloudMail", ["ICloudCore", "HTMLText"])
     + library("ICloudCalendar", ["ICloudCore", "DAVKit", "ContentLineKit", "ICalRecurrence"])
     + library("ICloudContacts", ["ICloudCore", "DAVKit", "ContentLineKit"])
     // Turns attachment bytes into images, text and PDF text.
-    + library("AttachmentContent")
+    + library("AttachmentContent", ["HTMLText"])
 
 // MARK: Layer 3, MCP tools and sign-in. No HTTP framework.
 
@@ -77,10 +79,19 @@ let app: [Target] = [
         dependencies: [
             "ICloudCore", "ServerSupport", "ICloudMail", "MCPToolKit", "OAuthServer",
             "MailTools", "CalendarTools", "ContactsTools", "AccountTools",
+            .product(name: "Hummingbird", package: "hummingbird"),
         ],
         swiftSettings: settings
     ),
-    .testTarget(name: "AppTests", dependencies: ["App", "TestSupport"], swiftSettings: settings),
+    .testTarget(
+        name: "AppTests",
+        dependencies: [
+            "App", "TestSupport",
+            .product(name: "Hummingbird", package: "hummingbird"),
+            .product(name: "HummingbirdTesting", package: "hummingbird"),
+        ],
+        swiftSettings: settings
+    ),
 ]
 
 // MARK: Test-only targets. Never part of the server image, which copies the `icloud-mcp` binary only.
@@ -92,7 +103,7 @@ let testOnly: [Target] = [
     .executableTarget(
         name: "ParityRunner",
         dependencies: [
-            "ICloudCore", "DAVKit", "ContentLineKit", "ICalRecurrence",
+            "ICloudCore", "DAVKit", "ContentLineKit", "ICalRecurrence", "HTMLText",
             "ICloudMail", "ICloudCalendar", "ICloudContacts", "AttachmentContent",
         ],
         swiftSettings: settings
@@ -115,6 +126,9 @@ let package = Package(
         .executable(name: "icloud-mcp", targets: ["App"]),
         .executable(name: "parity-runner", targets: ["ParityRunner"]),
         .executable(name: "recur-parity", targets: ["RecurParity"]),
+    ],
+    dependencies: [
+        .package(url: "https://github.com/hummingbird-project/hummingbird.git", from: "2.30.0")
     ],
     targets: shared + iCloud + mcp + app + testOnly
 )

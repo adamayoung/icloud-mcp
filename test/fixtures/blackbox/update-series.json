@@ -1,0 +1,120 @@
+{
+  "again": "That would not change anything.",
+  "audit": {
+    "audit": "write",
+    "client": {
+      "auth": "basic"
+    },
+    "outcome": "done",
+    "target": {
+      "eventId": "home/weekly.ics",
+      "fields": "title,location",
+      "notified": 0,
+      "recurrenceId": null,
+      "title": "Stand-up"
+    },
+    "tool": "calendar_update_event"
+  },
+  "done": {
+    "status": "done",
+    "updated": {
+      "alarms": [],
+      "allDay": false,
+      "availability": "busy",
+      "description": null,
+      "end": "2026-11-02T10:00:00+00:00",
+      "id": "home/weekly.ics",
+      "location": "Room 2",
+      "recurrenceId": null,
+      "recurrenceRule": "FREQ=WEEKLY;COUNT=10;BYDAY=MO",
+      "start": "2026-11-02T09:30:00+00:00",
+      "timeZone": "Europe/London",
+      "title": "Stand-up"
+    }
+  },
+  "preview": {
+    "confirmToken": "<confirmToken>",
+    "expiresAt": "<time>",
+    "next": "Nothing has changed yet. Show this preview to the user. If they agree, call calendar_update_event again with the same arguments plus this confirmToken.",
+    "preview": {
+      "action": "update",
+      "calendar": {
+        "id": "home",
+        "name": "Home"
+      },
+      "changes": {
+        "location": {
+          "from": null,
+          "to": "Room 2"
+        },
+        "title": {
+          "from": "Standup",
+          "to": "Stand-up"
+        }
+      },
+      "event": {
+        "alarms": [],
+        "allDay": false,
+        "availability": "busy",
+        "description": null,
+        "end": "2026-11-02T10:00:00+00:00",
+        "location": "Room 2",
+        "recurrenceRule": "FREQ=WEEKLY;COUNT=10;BYDAY=MO",
+        "start": "2026-11-02T09:30:00+00:00",
+        "timeZone": "Europe/London",
+        "title": "Stand-up"
+      },
+      "eventId": "home/weekly.ics",
+      "occurrencesKeepingTheirOwn": {
+        "note": "These occurrences were changed on their own before, so they keep their own value for these fields.",
+        "occurrences": [
+          {
+            "keeps": [
+              "title"
+            ],
+            "recurrenceId": "2026-11-23T09:30:00Z"
+          }
+        ]
+      },
+      "recurrenceId": null,
+      "scope": "series",
+      "version": "\"v1\""
+    },
+    "status": "preview"
+  },
+  "sent": {
+    "body": [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "PRODID:-//Apple Inc.//iCloud//EN",
+      "BEGIN:VEVENT",
+      "UID:weekly-1",
+      "DTSTAMP:<now>",
+      "DTSTART;TZID=Europe/London:20261102T093000",
+      "DTEND;TZID=Europe/London:20261102T100000",
+      "RRULE:FREQ=WEEKLY;BYDAY=MO;COUNT=10",
+      "EXDATE;TZID=Europe/London:20261116T093000",
+      "SUMMARY:Stand-up",
+      "LOCATION:Room 2",
+      "LAST-MODIFIED:<now>",
+      "SEQUENCE:1",
+      "END:VEVENT",
+      "BEGIN:VEVENT",
+      "UID:weekly-1",
+      "DTSTAMP:20261101T120000Z",
+      "RECURRENCE-ID;TZID=Europe/London:20261123T093000",
+      "DTSTART;TZID=Europe/London:20261123T110000",
+      "DTEND;TZID=Europe/London:20261123T113000",
+      "SUMMARY:Standup (moved)",
+      "LOCATION:Room 2",
+      "SEQUENCE:1",
+      "END:VEVENT",
+      "END:VCALENDAR",
+      ""
+    ],
+    "contentType": "text/calendar; charset=utf-8",
+    "ifMatch": "\"v1\"",
+    "method": "PUT",
+    "path": "/123456/calendars/home/weekly.ics"
+  }
+}

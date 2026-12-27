@@ -1,0 +1,75 @@
+{
+  "key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+  "appleId": "me@icloud.com",
+  "issuedAt": 1798372800000,
+  "checks": [
+    {
+      "name": "as issued",
+      "appleId": "me@icloud.com",
+      "tool": "mail_mark_read",
+      "at": 1798372801000,
+      "token": "AeRQFRS3p77oOfivJ798SqQdqTweV1aDY8LqSgjVXQJKv7BUHiH1zuB9jtAC59-IlkVsiJxwhZDZIPH61QWmpGj8EBehznipz35AJBPOSqzCqQtBUNY9ZYCbg1HbQU6CD6d_zHKxrrcz9f184OIiEIIrJ4jzIWy70ugBWMVJU1HaqoNx0oduN6qtKFpf-XmbaIkrjEGFOZBbeAEr6M9pEb_tICvi8d09IPhXc--s3UvxJ4sjrPkc7Jt0ng",
+      "result": {
+        "binding": "ZXh_ODYVrJGzE-SE1zqwSqGyEN0kOI5fpQgLeyh-tZM",
+        "jti": "Y9oxklZt8kfxfI-kvZQXcw",
+        "expiresAtMs": 1798373400000
+      }
+    },
+    {
+      "name": "the same account, typed differently",
+      "appleId": " Me@iCloud.com ",
+      "tool": "mail_mark_read",
+      "at": 1798372801000,
+      "token": "AeRQFRS3p77oOfivJ798SqQdqTweV1aDY8LqSgjVXQJKv7BUHiH1zuB9jtAC59-IlkVsiJxwhZDZIPH61QWmpGj8EBehznipz35AJBPOSqzCqQtBUNY9ZYCbg1HbQU6CD6d_zHKxrrcz9f184OIiEIIrJ4jzIWy70ugBWMVJU1HaqoNx0oduN6qtKFpf-XmbaIkrjEGFOZBbeAEr6M9pEb_tICvi8d09IPhXc--s3UvxJ4sjrPkc7Jt0ng",
+      "result": {
+        "binding": "ZXh_ODYVrJGzE-SE1zqwSqGyEN0kOI5fpQgLeyh-tZM",
+        "jti": "Y9oxklZt8kfxfI-kvZQXcw",
+        "expiresAtMs": 1798373400000
+      }
+    },
+    {
+      "name": "the last moment",
+      "appleId": "me@icloud.com",
+      "tool": "mail_mark_read",
+      "at": 1798373399999,
+      "token": "AeRQFRS3p77oOfivJ798SqQdqTweV1aDY8LqSgjVXQJKv7BUHiH1zuB9jtAC59-IlkVsiJxwhZDZIPH61QWmpGj8EBehznipz35AJBPOSqzCqQtBUNY9ZYCbg1HbQU6CD6d_zHKxrrcz9f184OIiEIIrJ4jzIWy70ugBWMVJU1HaqoNx0oduN6qtKFpf-XmbaIkrjEGFOZBbeAEr6M9pEb_tICvi8d09IPhXc--s3UvxJ4sjrPkc7Jt0ng",
+      "result": {
+        "binding": "ZXh_ODYVrJGzE-SE1zqwSqGyEN0kOI5fpQgLeyh-tZM",
+        "jti": "Y9oxklZt8kfxfI-kvZQXcw",
+        "expiresAtMs": 1798373400000
+      }
+    },
+    {
+      "name": "ten minutes later",
+      "appleId": "me@icloud.com",
+      "tool": "mail_mark_read",
+      "at": 1798373400000,
+      "token": "AeRQFRS3p77oOfivJ798SqQdqTweV1aDY8LqSgjVXQJKv7BUHiH1zuB9jtAC59-IlkVsiJxwhZDZIPH61QWmpGj8EBehznipz35AJBPOSqzCqQtBUNY9ZYCbg1HbQU6CD6d_zHKxrrcz9f184OIiEIIrJ4jzIWy70ugBWMVJU1HaqoNx0oduN6qtKFpf-XmbaIkrjEGFOZBbeAEr6M9pEb_tICvi8d09IPhXc--s3UvxJ4sjrPkc7Jt0ng",
+      "result": "expired"
+    },
+    {
+      "name": "another tool",
+      "appleId": "me@icloud.com",
+      "tool": "mail_flag_message",
+      "at": 1798372801000,
+      "token": "AeRQFRS3p77oOfivJ798SqQdqTweV1aDY8LqSgjVXQJKv7BUHiH1zuB9jtAC59-IlkVsiJxwhZDZIPH61QWmpGj8EBehznipz35AJBPOSqzCqQtBUNY9ZYCbg1HbQU6CD6d_zHKxrrcz9f184OIiEIIrJ4jzIWy70ugBWMVJU1HaqoNx0oduN6qtKFpf-XmbaIkrjEGFOZBbeAEr6M9pEb_tICvi8d09IPhXc--s3UvxJ4sjrPkc7Jt0ng",
+      "result": "invalid"
+    },
+    {
+      "name": "another account",
+      "appleId": "you@icloud.com",
+      "tool": "mail_mark_read",
+      "at": 1798372801000,
+      "token": "AeRQFRS3p77oOfivJ798SqQdqTweV1aDY8LqSgjVXQJKv7BUHiH1zuB9jtAC59-IlkVsiJxwhZDZIPH61QWmpGj8EBehznipz35AJBPOSqzCqQtBUNY9ZYCbg1HbQU6CD6d_zHKxrrcz9f184OIiEIIrJ4jzIWy70ugBWMVJU1HaqoNx0oduN6qtKFpf-XmbaIkrjEGFOZBbeAEr6M9pEb_tICvi8d09IPhXc--s3UvxJ4sjrPkc7Jt0ng",
+      "result": "invalid"
+    },
+    {
+      "name": "sealed under the root key",
+      "appleId": "me@icloud.com",
+      "tool": "mail_mark_read",
+      "at": 1798372801000,
+      "token": "AXvkFOG1HtRpgAu_xHehB0exUFMcW8H8WnTnkJCekjk3-YLN6sljUxO7VWk0VGbS3RE4ad7fIJFtd7isOzlgVS0ac0qi9byQMbKpwWQBakBo2gGZmL2n9OX1yxCO_Ei3qzRp8IS8MlMnzi2psin3rbx2OCe6E6qGhYApgobH22hCiuSj_MmRwTXHBZHbwhsUafURA6xn-wYB5exYseGp1F1bSRfRZR_MMjbwym-B584SNiZ2jfYoqhSURw",
+      "result": "invalid"
+    }
+  ]
+}

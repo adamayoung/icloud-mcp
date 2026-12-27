@@ -1,0 +1,10 @@
+{
+  "result": {
+    "displayName": "Alex Example",
+    "email": "owner@example.com",
+    "emails": [
+      "owner@example.com",
+      "other@example.com"
+    ]
+  }
+}
