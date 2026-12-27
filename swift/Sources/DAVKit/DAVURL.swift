@@ -25,6 +25,12 @@ public enum DAVURL {
         return parts.url ?? url
     }
 
+    /// The host for a connection check to report, with the port when it isn't the scheme's own.
+    public static func host(of url: URL) -> String? {
+        let url = normalise(url)
+        return url.host(percentEncoded: false).map { host in url.port.map { "\(host):\($0)" } ?? host }
+    }
+
     /// The URL with a path that ends in `/`, as a collection's does.
     public static func collection(_ url: URL) -> URL {
         guard var parts = URLComponents(url: url.absoluteURL, resolvingAgainstBaseURL: true),

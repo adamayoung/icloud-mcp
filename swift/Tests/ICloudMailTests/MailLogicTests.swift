@@ -96,6 +96,25 @@ struct MessageLayoutTests {
         #expect(layout.attachments.first?.info.disposition == .attachment)
     }
 
+    @Test func treatsAnHTMLRenderingSplitAroundAnAttachmentAsOneAlternative() {
+        let layout = MessageLayout(
+            multipart(
+                "alternative",
+                [
+                    leaf("text/plain", "1"),
+                    multipart(
+                        "mixed",
+                        [
+                            leaf("text/html", "2.1"), leaf("application/pdf", "2.2", disposition: "inline"),
+                            leaf("text/html", "2.3"), leaf("text/plain", "2.4"),
+                        ]),
+                ]))
+        #expect(layout.body.count == 1)
+        #expect(layout.body.first?.plain.map(\.part) == ["1"])
+        #expect(layout.body.first?.html.map(\.part) == ["2.1", "2.3", "2.4"])
+        #expect(layout.attachments.map(\.info.part) == ["2.2"])
+    }
+
     @Test func reportsInlineImagesAndForwardedMessagesAsAttachments() {
         var embedded = leaf("message/rfc822", "2")
         // What is inside a forwarded message is not this message's body or attachment.
