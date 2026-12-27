@@ -137,16 +137,39 @@ private struct NoFeeds: FeedTransport {
         #expect(rejected.steps.first?.credentialsRejected == true)
     }
 
-    @Test func refusesEveryWriteForNow() async throws {
-        let home = FakeCalendarHome()
+    @Test func planningReadsAndOnlyCommittingWrites() async throws {
+        let home = FakeCalendarHome(["home/single.ics": try Self.fixture("utc-event")])
         let writer = ICloudCalendarProvider(transport: home.iCloud, feeds: NoFeeds()).writer(
             for: try FakeICloud.credentials())
-        await #expect(throws: ICloudError.self) {
-            try await writer.planDelete(
-                EventID(rawValue: "home/single.ics"), recurrenceID: nil,
-                options: EventWriteOptions(defaultTimeZone: "UTC"))
+        let id = EventID(rawValue: "home/single.ics")
+        let plan = try await writer.planDelete(id, recurrenceID: nil, options: EventWriteOptions())
+        #expect(plan.kind == .delete)
+        #expect(plan.version == "\"etag-1\"")
+        #expect(plan == (try await writer.planDelete(id, recurrenceID: nil, options: EventWriteOptions())))
+        #expect(home.writes.isEmpty)
+
+        // A plan made against a version that is no longer the stored one is not written.
+        var stale = plan
+        stale.version = "\"etag-0\""
+        await #expect(throws: ICloudError.self) { try await writer.commit(stale) }
+        #expect(home["home/single.ics"] != nil)
+
+        _ = try await writer.commit(plan)
+        #expect(home.writes.map(\.method) == ["DELETE", "DELETE"])
+        #expect(home["home/single.ics"] == nil)
+    }
+
+    @Test func refusesWritesOutsideTheCallersWritableCalendars() async throws {
+        let home = FakeCalendarHome(subscription: .listed(feed: FakeCalendarHome.feedAddress))
+        let writer = ICloudCalendarProvider(transport: home.iCloud, feeds: NoFeeds()).writer(
+            for: try FakeICloud.credentials())
+        for id in ["ABC-DEF/away.ics", "sub-1234/x.ics", "../x.ics", "home/../x.ics", "nope/x.ics"] {
+            await #expect(throws: ICloudError.self) {
+                try await writer.planDelete(
+                    EventID(rawValue: id), recurrenceID: nil, options: EventWriteOptions())
+            }
         }
-        #expect(home.requests.isEmpty)
+        #expect(home.writes.isEmpty)
     }
 
     @Test func readsBase64AsNodeDoes() {

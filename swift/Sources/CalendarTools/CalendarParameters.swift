@@ -81,4 +81,93 @@ enum CalendarParameters {
     static let maxChars = Parameter.defaulted(
         "maxChars", .integer(100...200_000), 50_000,
         "For text and PDFs: truncate the text after this many characters.")
+
+    // MARK: Writes
+
+    enum Availability: String, CaseIterable, Sendable, JSONRepresentable {
+        case busy, free
+    }
+
+    enum Response: String, CaseIterable, Sendable, JSONRepresentable {
+        case accepted, tentative, declined
+    }
+
+    private static let maxAlarmMinutes = 4 * 7 * 24 * 60
+    private static let listedTimeZoneText =
+        "The timeZone you listed events with, if any, so a floating event’s recurrenceId matches. "
+        + "Defaults to UTC."
+    private static let alarmsText =
+        "Reminders, as minutes before the start (0 = at the start), e.g. [15] or [1440, 30]. "
+        + "Replaces any existing alerts; [] removes them all."
+    private static let ruleText =
+        "iCalendar RRULE for a repeating event, e.g. FREQ=WEEKLY;BYDAY=MO or "
+        + "FREQ=MONTHLY;BYMONTHDAY=1;COUNT=6. DAILY, WEEKLY, MONTHLY or YEARLY."
+    private static let alarmsType = SchemaType.array(of: .integer(0...maxAlarmMinutes), max: 5)
+
+    static let writeEventID = eventID
+    static let writeRecurrenceID = Parameter.optional(
+        "recurrenceId", .string(max: 64),
+        "The occurrence’s recurrenceId from calendar_list_events, to change only that occurrence of "
+            + "a recurring event. Leave out to change the whole series (or a one-off event).")
+    static let listedZone = Parameter.optional("timeZone", .timeZone, listedTimeZoneText)
+    static let organizerEmails = Parameter.optional(
+        "myEmails", .array(of: .email(max: 254), max: 20),
+        "Other addresses that are you, if you organized the event under one that isn’t on your "
+            + "iCloud account (e.g. a custom domain).")
+
+    static let calendarID = Parameter.required(
+        "calendarId", .string(max: 255), "Calendar id from calendar_list_calendars, e.g. home.")
+    static let newTitle = Parameter.required(
+        "title", .string(min: 1, max: 500, trimmed: true), "The event title.")
+    static let newStart = Parameter.required(
+        "start", .string(max: 64),
+        "Start: ISO 8601 date-time (2026-12-03T09:00, read in timeZone, or with Z or an "
+            + "offset), or a date (2026-12-03) for an all-day event.")
+    static let newEnd = Parameter.optional(
+        "end", .string(max: 64),
+        "End, exclusive. Defaults to one hour after start, or the next day for all-day "
+            + "events (end is the day after the last day).")
+    static let newAllDay = Parameter.optional(
+        "allDay", .boolean, "All-day event. Defaults to true when start is a date without a time.")
+    static let newTimeZone = Parameter.optional(
+        "timeZone", .timeZone,
+        "IANA zone the event is in (e.g. Europe/London), and that times without an offset are "
+            + "read in. Defaults to the calendar’s zone, else UTC. Ignored for all-day events.")
+    static let newLocation = Parameter.optional("location", .string(max: 1000), "Where it is.")
+    static let newDescription = Parameter.optional("description", .string(max: 10_000), "Notes.")
+    static let newAvailability = Parameter.optional(
+        "availability", .choice(of: Availability.self),
+        "Show as busy or free. Defaults to busy, or free for all-day events.")
+    static let alarms = Parameter.optional("alarmMinutesBefore", alarmsType, alarmsText)
+    static let newRule = Parameter.optional("recurrenceRule", .string(max: 500), ruleText)
+
+    static let title = Parameter.optional("title", .string(min: 1, max: 500, trimmed: true), "New title.")
+    static let changedStart = Parameter.optional(
+        "start", .string(max: 64),
+        "New start (ISO 8601 date-time, or a date for all-day). Without end, the event keeps its length.")
+    static let changedEnd = Parameter.optional(
+        "end", .string(max: 64), "New end, exclusive. Without start, the start stays.")
+    static let allDay = Parameter.optional(
+        "allDay", .boolean, "Switch between all-day and timed; pass start (and end) with it.")
+    static let movedTimeZone = Parameter.optional(
+        "timeZone", .timeZone,
+        "IANA zone to move the event into, and that times without an offset are read in. "
+            + "Defaults to the event’s own zone. To match a recurrenceId, use listedTimeZone.")
+    static let listedTimeZone = Parameter.optional(
+        "listedTimeZone", .timeZone, "\(listedTimeZoneText) Doesn’t move the event: use timeZone for that.")
+    static let location = Parameter.clearable("location", .string(max: 1000), "New location; null clears it.")
+    static let description = Parameter.clearable(
+        "description", .string(max: 10_000), "New notes; null clears them.")
+    static let availability = Parameter.optional(
+        "availability", .choice(of: Availability.self), "Show as busy or free.")
+    static let rule = Parameter.clearable(
+        "recurrenceRule", .string(max: 500).described(ruleText),
+        "New repeat rule for the whole series (e.g. FREQ=WEEKLY;BYDAY=TU), or null to stop "
+            + "it repeating, which also drops its changed and cancelled occurrences.")
+
+    static let response = Parameter.required(
+        "response", .choice(of: Response.self), "Your reply: accepted, tentative (maybe) or declined.")
+    static let invitedEmails = Parameter.optional(
+        "myEmails", .array(of: .email(max: 254), max: 20),
+        "Other addresses that are you, if you were invited under one that isn’t on your iCloud account.")
 }

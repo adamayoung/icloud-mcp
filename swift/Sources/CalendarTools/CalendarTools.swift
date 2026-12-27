@@ -6,10 +6,11 @@ import JSONKit
 public import MCPToolKit
 
 /// The MCP tools for calendar, wrapping `ICloudCalendar`. The read tools only send PROPFIND and
-/// REPORT, plus GET of a file stored in iCloud for one of the user's own events.
+/// REPORT, plus GET of a file stored in iCloud for one of the user's own events. The write tools
+/// (`CalendarWriteTools.swift`) answer only through `confirm`.
 public struct CalendarTools: ToolModule {
     public let name = "calendar"
-    private let calendar: any CalendarProviding
+    let calendar: any CalendarProviding
     private let attachments: any AttachmentConverting
 
     public init(
@@ -22,6 +23,7 @@ public struct CalendarTools: ToolModule {
 
     public var tools: [ToolDefinition] {
         [listCalendars, listEvents, searchEvents, findFreeSlots, getEvent, readAttachment]
+            + [createEvent, updateEvent, deleteEvent, respondToInvitation]
     }
 
     private typealias Args = CalendarParameters
@@ -354,6 +356,7 @@ public struct CalendarTools: ToolModule {
             case ("NO_PRINCIPAL", _): return "iCloud did not return a DAV principal"
             case ("NO_HOME", _): return "iCloud did not return a calendar home"
             case ("NO_SYNC_TOKEN", _): return "iCloud did not return a new sync token"
+            case ("calendar-edit-failed", _): return "Calendar request failed unexpectedly"
             case (nil, let status?): return "iCloud Calendar returned HTTP \(status)"
             default: return nil
             }
