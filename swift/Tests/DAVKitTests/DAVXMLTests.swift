@@ -117,6 +117,10 @@ import Testing
         let plain = try #require(URL(string: "https://x.icloud.com/a"))
         #expect(DAVURL.collection(plain).absoluteString == "https://x.icloud.com/a/")
         let file = try #require(URL(string: "https://x.icloud.com/a/b.ics"))
+        let withPort = try #require(URL(string: "https://p42-caldav.icloud.com:443/a/"))
+        #expect(DAVURL.host(of: withPort) == "p42-caldav.icloud.com")
+        let local = try #require(URL(string: "http://127.0.0.1:8080/a/"))
+        #expect(DAVURL.host(of: local) == "127.0.0.1:8080")
         #expect(DAVURL.parent(of: file)?.absoluteString == "https://x.icloud.com/a/")
     }
 

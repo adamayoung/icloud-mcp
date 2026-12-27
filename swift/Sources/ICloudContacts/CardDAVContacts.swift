@@ -52,8 +52,8 @@ struct CardDAVContacts: ContactsWriting {
         }
         return DAVDiagnosis(
             ok: cards != nil,
-            host: dav.startURL.host(percentEncoded: false) ?? "",
-            homeHost: home?.host(percentEncoded: false),
+            host: DAVURL.host(of: dav.startURL) ?? "",
+            homeHost: home.flatMap(DAVURL.host(of:)),
             steps: log.steps
         )
     }

@@ -1,3 +1,4 @@
+import AccountTools
 import CalendarTools
 import ContactsTools
 import DAVKit
@@ -10,21 +11,20 @@ import MCPToolKit
 import MailTools
 import OAuthServer
 
-/// Every tool area the server has, in the order clients list them: mail, calendar, contacts, account.
-/// Add an area here once its iCloud module is implemented.
+/// Every tool area the server has, in the order clients list them.
 ///
 /// This is the one place that joins the tools to iCloud. The areas share the transport, which holds no
 /// credentials; each tool call still makes its own client with its own.
 func toolModules(endpoints: ICloudEndpoints, transport: any DAVTransport) -> [any ToolModule] {
     let userAgent = "\(App.name)/\(ServerVersion.current)"
+    let mail = ICloudMailConnector(endpoints: endpoints)
+    let calendar = ICloudCalendarProvider(endpoints: endpoints, transport: transport, userAgent: userAgent)
+    let contacts = ICloudContactsProvider(endpoints: endpoints, transport: transport, userAgent: userAgent)
     return [
-        MailTools(mail: ICloudMailConnector(endpoints: endpoints)),
-        CalendarTools(
-            calendar: ICloudCalendarProvider(
-                endpoints: endpoints, transport: transport, userAgent: userAgent)),
-        ContactsTools(
-            contacts: ICloudContactsProvider(
-                endpoints: endpoints, transport: transport, userAgent: userAgent)),
+        MailTools(mail: mail),
+        CalendarTools(calendar: calendar),
+        ContactsTools(contacts: contacts),
+        AccountTools(mail: mail, calendar: calendar, contacts: contacts),
     ]
 }
 
