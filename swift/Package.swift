@@ -44,7 +44,7 @@ let shared: [Target] =
     // HTML to readable text, for mail bodies and HTML attachments.
     + library("HTMLText")
     // Token sealer, limiters, JSON line logger, audit log.
-    + library("ServerSupport")
+    + library("ServerSupport", [.product(name: "Crypto", package: "swift-crypto")])
 
 // MARK: Layer 2, iCloud modules. Plain Swift APIs that know nothing about MCP or each other.
 
@@ -110,6 +110,12 @@ let testOnly: [Target] = [
     ),
     // Compares the recurrence engine with ical.js.
     .executableTarget(name: "RecurParity", dependencies: ["ICalRecurrence"], swiftSettings: settings),
+    // Runs the stored comparison cases through RecurParity, so `swift test` needs no Node.
+    .testTarget(
+        name: "RecurParityTests",
+        dependencies: ["RecurParity", "TestSupport"],
+        swiftSettings: settings
+    ),
     .testTarget(name: "BoundaryTests", dependencies: ["TestSupport"], swiftSettings: settings),
 ]
 
@@ -122,7 +128,8 @@ let package = Package(
         .executable(name: "recur-parity", targets: ["RecurParity"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/hummingbird-project/hummingbird.git", from: "2.30.0")
+        .package(url: "https://github.com/hummingbird-project/hummingbird.git", from: "2.30.0"),
+        .package(url: "https://github.com/apple/swift-crypto.git", from: "5.4.0"),
     ],
     targets: shared + iCloud + mcp + app + testOnly
 )
