@@ -26,8 +26,8 @@ scripts/build-release.sh                # Linux: stripped release binary in .bui
 docker build -f Dockerfile -t icloud-mcp-swift .build/image
 ```
 
-The image is `ubuntu:noble` plus `libcurl4`, `ca-certificates`, `tzdata` and `poppler-utils`, with
-the one binary, run as a non-root user. CI builds it and checks `/healthz` in a running container.
+The image is `ubuntu:noble` plus `libcurl4`, `libxml2`, `ca-certificates`, `tzdata` and
+`poppler-utils`, with the one binary, run as a non-root user. CI builds it and checks `/healthz` in a running container.
 It is not pushed or deployed anywhere.
 
 ## Modules
