@@ -42,6 +42,10 @@ jobs:
           apt-get install -y -qq --no-install-recommends dovecot-imapd
           swift/scripts/mail-test-server.sh start >> "$GITHUB_ENV"
 
+      # The attachment tests run the real pdftotext, from the same Ubuntu release as the image.
+      - name: Install pdftotext
+        run: apt-get update && apt-get install -y --no-install-recommends poppler-utils
+
       - name: Lint, build with warnings as errors, test
         run: swift/scripts/check.sh
 
@@ -82,6 +86,7 @@ jobs:
               echo "$body"
               echo "$body" | grep -q '"status":"ok"'
               test "$(docker exec server id -u)" != 0
+              docker exec -i server pdftotext - - < test/fixtures/attachment/one-page.pdf | grep -q 'Invoice 42'
               docker stop -t 10 server
               exit 0
             fi

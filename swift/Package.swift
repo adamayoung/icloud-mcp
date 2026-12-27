@@ -64,6 +64,8 @@ let shared: [Target] =
     + library("ICalRecurrence")
     // HTML to readable text, for mail bodies and HTML attachments.
     + library("HTMLText")
+    // Bytes to text by charset label, for mail bodies and text attachments.
+    + library("Charsets")
     // One JSON value type that keeps the order of keys, and its text as JavaScript writes it.
     + library("JSONKit")
     // Token sealer, limiters, JSON line logger, audit log.
@@ -97,7 +99,10 @@ let iCloud: [Target] =
         tests: ["DAVTestSupport"]
     )
     // Turns attachment bytes into images, text and PDF text.
-    + library("AttachmentContent", ["HTMLText"])
+    + library(
+        "AttachmentContent",
+        ["HTMLText", "Charsets", .product(name: "Subprocess", package: "swift-subprocess")]
+    )
 
 // MARK: Layer 3, MCP tools and sign-in. No HTTP framework.
 
@@ -129,9 +134,14 @@ let mcp: [Target] =
     // Tools that span areas: changes feed, identity, diagnostics.
     + library(
         "AccountTools",
-        ["MCPToolKit", "JSONKit", "ICloudCore", "ICloudMail", "ICloudCalendar", "ICloudContacts"],
-        tests: toolTests
+        [
+            "MCPToolKit", "JSONKit", "ServerSupport", "ICloudCore", "ICloudMail", "ICloudCalendar",
+            "ICloudContacts", "CZlib",
+        ],
+        tests: toolTests + ["ICloudMail", "ICloudCalendar", "ICloudContacts"]
     )
+    // The system's zlib, for the changes feed's cursors.
+    + [.systemLibrary(name: "CZlib", pkgConfig: "zlib", providers: [.apt(["zlib1g-dev"])])]
 
 // MARK: Layer 4, the HTTP edge. The only target that may import the HTTP framework.
 
@@ -220,6 +230,7 @@ let package = Package(
         .package(url: "https://github.com/swift-server/async-http-client.git", from: "1.37.1"),
         .package(url: "https://github.com/modelcontextprotocol/swift-sdk.git", from: "1.0.0"),
         .package(url: "https://github.com/apple/swift-crypto.git", from: "5.4.0"),
+        .package(url: "https://github.com/swiftlang/swift-subprocess.git", from: "1.0.3"),
         .package(url: "https://github.com/apple/swift-http-types.git", from: "1.5.0"),
         .package(url: "https://github.com/apple/swift-log.git", from: "1.18.0"),
         .package(url: "https://github.com/apple/swift-nio.git", from: "2.106.0"),
