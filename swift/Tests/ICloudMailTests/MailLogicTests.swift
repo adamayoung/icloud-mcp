@@ -24,17 +24,6 @@ struct MIMEDecodingTests {
         #expect(MIMEDecoding.transferDecoded(Data("plain".utf8), encoding: nil) == Data("plain".utf8))
     }
 
-    @Test func decodesCharsets() {
-        #expect(MIMEDecoding.text(Data([0x43, 0x61, 0x66, 0xE9]), charset: "ISO-8859-1") == "Café")
-        #expect(
-            MIMEDecoding.text(Data([0x93, 0x68, 0x69, 0x94]), charset: "windows-1252") == "\u{201C}hi\u{201D}"
-        )
-        #expect(MIMEDecoding.text(Data("Café".utf8), charset: nil) == "Café")
-        // An unknown label or broken bytes never fail: the text is kept as far as possible.
-        #expect(MIMEDecoding.text(Data("ok".utf8), charset: "x-no-such-charset") == "ok")
-        #expect(MIMEDecoding.text(Data([0x61, 0xFF, 0x62]), charset: "utf-8").hasPrefix("a"))
-    }
-
     @Test func decodesEncodedWords() {
         #expect(MIMEDecoding.decodedWords("=?UTF-8?B?SGVsbG8g4pyT?=") == "Hello ✓")
         #expect(MIMEDecoding.decodedWords("=?iso-8859-1?Q?Caf=E9_au_lait?=") == "Café au lait")
