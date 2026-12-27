@@ -1,7 +1,7 @@
 public import ICloudCore
 
 /// A labelled email, phone or URL as the caller sends it.
-public struct ContactEntry: Sendable, Equatable {
+public struct ContactEntry: Sendable, Equatable, Decodable {
     public var label: String?
     public var value: String
     public var primary: Bool?
@@ -18,7 +18,7 @@ public struct ContactEntry: Sendable, Equatable {
 }
 
 /// A postal address as the caller sends it.
-public struct ContactAddressEntry: Sendable, Equatable {
+public struct ContactAddressEntry: Sendable, Equatable, Decodable {
     public var label: String?
     public var primary: Bool?
     public var poBox: String?
@@ -114,43 +114,46 @@ public enum ContactField: String, Sendable, Equatable, CaseIterable {
     case emails, phones, addresses, urls, birthday, note
 }
 
+/// An existing contact with the same name, email or phone number as a new one.
+public struct PossibleDuplicate: Sendable, Equatable {
+    public var id: ContactID
+    public var name: String
+
+    public init(id: ContactID, name: String) {
+        self.id = id
+        self.name = name
+    }
+}
+
 /// A contact write that has been worked out but not made.
 ///
-/// Planning reads the current card and builds the new one, and changes nothing. The preview shows
-/// `before`, `after` and `changed`; ``ContactsWriting/commit(_:)`` then writes `vCard` only if the
-/// card is still at `version`. Planning the same change twice gives an equal plan, so a confirm
-/// token can be bound to it.
+/// Planning reads iCloud and builds the new card, and changes nothing. The preview shows what the
+/// plan holds; ``ContactsWriting/commit(_:)`` then writes `vCard`. Planning the same change twice
+/// gives an equal plan, so a confirm token can be bound to it.
 public struct PlannedContactWrite: Sendable, Equatable {
-    public enum Kind: String, Sendable, Equatable {
-        case create
-        case update
+    public enum Action: Sendable, Equatable {
+        /// Adds a card to this address book. The card's id is chosen when it is saved, since a random
+        /// one here would make every plan different.
+        case create(addressBook: String, possibleDuplicates: [PossibleDuplicate])
+        /// Replaces the card, only if it is still at `version`, the ETag that was read.
+        case update(before: Contact, version: String)
     }
 
-    public var kind: Kind
-    public var id: ContactID
-    /// The ETag the plan was made against. Nil when creating.
-    public var version: String?
-    /// The contact as it is now. Nil when creating.
-    public var before: Contact?
+    public var action: Action
+    /// The contact as it will be. Its id is empty when creating.
     public var after: Contact
-    /// The fields that differ between `before` and `after`.
+    /// The fields that differ from the contact as it is now, or that a new contact has.
     public var changed: [ContactField]
     /// The card that would be written. Never shown to a model or logged.
     public var vCard: String
 
     public init(
-        kind: Kind,
-        id: ContactID,
-        version: String? = nil,
-        before: Contact? = nil,
+        action: Action,
         after: Contact,
         changed: [ContactField],
         vCard: String
     ) {
-        self.kind = kind
-        self.id = id
-        self.version = version
-        self.before = before
+        self.action = action
         self.after = after
         self.changed = changed
         self.vCard = vCard
