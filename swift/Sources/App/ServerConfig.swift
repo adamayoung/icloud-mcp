@@ -1,4 +1,5 @@
 import Foundation
+import OAuthServer
 import ServerSupport
 
 /// The server's settings, read from environment variables once at start.
@@ -14,25 +15,18 @@ struct ServerConfig: Sendable {
     /// Settings of the sign-in server, which is on only when both `PUBLIC_URL` and `OAUTH_TOKEN_KEY`
     /// are set.
     struct SignIn: Sendable {
-        /// The server's public origin, with no path: `https://mcp.example.com`.
-        var publicURL: URL
-        /// The 32-byte key that seals tokens. The only secret the server has.
+        var oauth: OAuthConfiguration
+        /// The 32-byte key that seals tokens, the only secret the server has. Confirm tokens are sealed
+        /// with a key made from it.
         var tokenKey: Data
-        var accessTokenLifetime: Duration
-        /// How long a sign-in lasts: a rotated refresh token keeps the first one's end.
-        var refreshTokenLifetime: Duration
-        /// The callbacks clients may register, besides loopback ones.
-        var redirectURIs: [String]
     }
 
     /// Settings that make no sense. The message never holds a value, since one of them is a secret.
     struct Invalid: Error, Equatable {
         let message: String
         init(_ message: String) { self.message = "Invalid configuration: \(message)" }
+        init(_ invalid: OAuthConfiguration.Invalid) { message = invalid.description }
     }
-
-    /// Where Claude's hosted apps send the OAuth response.
-    static let claudeRedirectURI = "https://claude.ai/api/mcp/auth_callback"
 
     var host: String
     var port: Int
@@ -82,10 +76,12 @@ struct ServerConfig: Sendable {
             case nil, "loopback": .loopback
             default: .hops(try settings.integer("TRUST_PROXY", default: 0, in: 0...10))
             }
-        signIn = try Self.signIn(settings)
+        signIn = try Self.signIn(settings, allowedAppleIDs: allowedAppleIDs)
     }
 
-    private static func signIn(_ settings: Settings) throws(Invalid) -> SignIn? {
+    private static func signIn(
+        _ settings: Settings, allowedAppleIDs: [String]
+    ) throws(Invalid) -> SignIn? {
         let key = settings["OAUTH_TOKEN_KEY"]?.trimmingCharacters(in: .whitespacesAndNewlines)
         let accessLifetime = try settings.integer(
             "OAUTH_ACCESS_TOKEN_TTL_SECONDS", default: 3600, in: 60...86_400)
@@ -96,36 +92,20 @@ struct ServerConfig: Sendable {
             throw Invalid("set both PUBLIC_URL and OAUTH_TOKEN_KEY, or neither")
         }
 
-        let redirectURIs = settings.list("OAUTH_REDIRECT_URIS")
-        for uri in redirectURIs {
-            guard let url = URL(string: uri), url.scheme?.lowercased() == "https", url.host() != nil else {
-                throw Invalid("OAUTH_REDIRECT_URIS must be https URLs")
-            }
+        let tokenKey = try tokenKey(key)
+        do {
+            let oauth = try OAuthConfiguration(
+                publicURL: publicURL,
+                tokenKey: tokenKey,
+                extraRedirectURIs: settings.list("OAUTH_REDIRECT_URIS"),
+                accessTokenLifetimeSeconds: accessLifetime,
+                refreshTokenLifetimeSeconds: refreshLifetime,
+                allowedAppleIDs: allowedAppleIDs
+            )
+            return SignIn(oauth: oauth, tokenKey: tokenKey)
+        } catch {
+            throw Invalid(error)
         }
-        return SignIn(
-            publicURL: try origin(publicURL),
-            tokenKey: try tokenKey(key),
-            accessTokenLifetime: .seconds(accessLifetime),
-            refreshTokenLifetime: .seconds(refreshLifetime),
-            redirectURIs: [claudeRedirectURI] + redirectURIs
-        )
-    }
-
-    private static func origin(_ text: String) throws(Invalid) -> URL {
-        guard let parts = URLComponents(string: text), let scheme = parts.scheme?.lowercased(),
-            let host = parts.host?.lowercased(), !host.isEmpty, ["http", "https"].contains(scheme)
-        else { throw Invalid("PUBLIC_URL must be an http or https URL") }
-        guard scheme == "https" || ["localhost", "127.0.0.1", "[::1]", "::1"].contains(host) else {
-            throw Invalid("PUBLIC_URL must be https (except on localhost)")
-        }
-        var origin = URLComponents()
-        origin.scheme = scheme
-        origin.host = host
-        origin.port = parts.port
-        guard ["", "/"].contains(parts.path), parts.query == nil, parts.fragment == nil, parts.user == nil,
-            let url = origin.url
-        else { throw Invalid("PUBLIC_URL must be an origin, e.g. https://host") }
-        return url
     }
 
     private static func tokenKey(_ text: String) throws(Invalid) -> Data {

@@ -22,19 +22,12 @@ struct EdgeContext: RequestContext {
     }
 }
 
-/// Routes that come from somewhere else, such as the sign-in server.
-struct ExtraRoutes: Sendable {
-    /// Cheap, and asked before the body is read.
-    var handles: @Sendable (_ path: String) -> Bool
-    var respond: @Sendable (_ request: Request, _ address: String) async -> Response
-}
-
 /// Every route the server answers, and the one log line each request gets.
 struct Endpoints: HTTPResponder {
     let trustedProxy: ServerConfig.TrustedProxy
     let hostCheck: HostCheck
     let mcp: MCPEndpoint
-    let signIn: ExtraRoutes?
+    let signIn: SignIn?
     let logger: ServerLogger
 
     func respond(to request: Request, context: EdgeContext) async -> Response {
@@ -57,7 +50,7 @@ struct Endpoints: HTTPResponder {
     }
 
     private func route(_ request: Request, _ path: String, _ address: String) async -> Response {
-        if let signIn, signIn.handles(path) { return await signIn.respond(request, address) }
+        if let answer = await signIn?.respond(to: request, path: path, from: address) { return answer }
         // As Express matched them: any case, with or without a slash at the end.
         switch path.lowercased() {
         case "/healthz", "/healthz/":

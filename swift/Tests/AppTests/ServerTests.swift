@@ -1,3 +1,4 @@
+import Crypto
 import Foundation
 import HTTPTypes
 import Hummingbird
@@ -36,16 +37,6 @@ private let list: JSON = ["jsonrpc": "2.0", "id": 1, "method": "tools/list"]
         #expect(try JSONDecoder().decode(Package.self, from: data).version == ServerVersion.current)
     }
 
-    @Test func otherRoutesComeFirstAndLearnTheClientsAddress() async throws {
-        let routes = ExtraRoutes(
-            handles: { $0 == "/token" },
-            respond: { _, address in .json(.ok, ["address": .string(address)]) }
-        )
-        let answer = try await TestServer(signIn: routes).send(
-            .post, "/token?code=secret", headers: [.xForwardedFor: "203.0.113.7:4000"])
-        #expect(answer.json["address"] == "203.0.113.7")
-    }
-
     @Test func aRequestIsLoggedWithoutItsQuery() async throws {
         let server = try TestServer()
         _ = try await server.send(.get, "/callback?code=secret", headers: [.xForwardedFor: "203.0.113.7"])
@@ -68,9 +59,12 @@ private let list: JSON = ["jsonrpc": "2.0", "id": 1, "method": "tools/list"]
                 == #"{"jsonrpc":"2.0","error":{"code":-32001,"message":"Authentication required"},"id":null}"#
         )
 
-        let oauth = try await TestServer(bearer: bearer).post(list, authorization: nil)
+        let oauth = try await TestServer(ServerConfigTests.signIn).post(list, authorization: nil)
         #expect(oauth.status == 401)
-        #expect(oauth.headers[.wwwAuthenticate] == #"Bearer resource_metadata="https://mcp.example.com/m""#)
+        #expect(
+            oauth.headers[.wwwAuthenticate]
+                == #"Bearer resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource/mcp""#
+        )
     }
 
     @Test(arguments: [
@@ -91,22 +85,26 @@ private let list: JSON = ["jsonrpc": "2.0", "id": 1, "method": "tools/list"]
     }
 
     @Test func aTokenStandsForTheCredentialsItHolds() async throws {
-        let server = try TestServer(bearer: bearer)
-        let good = try await server.call("edge_whoami", authorization: "Bearer good")
+        let server = try TestServer(ServerConfigTests.signIn)
+        let good = try await server.call("edge_whoami", authorization: TestServer.token())
         #expect(good.json["result"]?["structuredContent"]?["appleId"] == "token@icloud.com")
 
         let bad = try await server.call("edge_whoami", authorization: "Bearer forged")
         #expect(bad.status == 401)
         #expect(
             bad.headers[.wwwAuthenticate]
-                == #"Bearer error="invalid_token", resource_metadata="https://mcp.example.com/m""#)
+                == #"Bearer error="invalid_token", resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource/mcp""#
+        )
         #expect(!server.log.text.contains("forged"))
+        let old = try await server.call("edge_whoami", authorization: TestServer.token(expiresIn: -1))
+        #expect(old.status == 401)
     }
 
     @Test func onlyListedAppleIDsMayCall() async throws {
-        let server = try TestServer(["ALLOWED_APPLE_IDS": "me@icloud.com"], bearer: bearer)
+        let server = try TestServer(
+            ServerConfigTests.signIn.merging(["ALLOWED_APPLE_IDS": "me@icloud.com"]) { $1 })
         #expect(try await server.post(list, authorization: TestServer.basic("ME@icloud.com")).status == 200)
-        for other in [TestServer.basic("you@icloud.com"), "Bearer good"] {
+        for other in [TestServer.basic("you@icloud.com"), try TestServer.token()] {
             let answer = try await server.post(list, authorization: other)
             #expect(answer.status == 403)
             #expect(answer.errorCode == -32003)
@@ -129,7 +127,7 @@ private let list: JSON = ["jsonrpc": "2.0", "id": 1, "method": "tools/list"]
     }
 
     @Test func passwordsICloudRejectsCount() async throws {
-        let server = try TestServer(["AUTH_FAILURE_LIMIT": "2"], bearer: bearer)
+        let server = try TestServer(ServerConfigTests.signIn.merging(["AUTH_FAILURE_LIMIT": "2"]) { $1 })
         for index in 1...2 {
             let answer = try await server.call(
                 "edge_rejected", authorization: TestServer.basic("me@icloud.com", "wrong-\(index)"))
@@ -140,7 +138,7 @@ private let list: JSON = ["jsonrpc": "2.0", "id": 1, "method": "tools/list"]
 
         // A token's password was right once, and hosted clients share addresses.
         for _ in 1...3 {
-            _ = try await server.call("edge_rejected", authorization: "Bearer good", from: "203.0.113.8")
+            _ = try await server.call("edge_rejected", authorization: TestServer.token(), from: "203.0.113.8")
         }
         #expect(try await server.post(list, from: "203.0.113.8").status == 200)
     }
@@ -154,26 +152,114 @@ private let list: JSON = ["jsonrpc": "2.0", "id": 1, "method": "tools/list"]
     }
 
     @Test func credentialsNeverReachTheLog() async throws {
-        let server = try TestServer(bearer: bearer)
+        let server = try TestServer(ServerConfigTests.signIn)
         _ = try await server.call("edge_whoami")
         _ = try await server.call("edge_rejected")
-        _ = try await server.call("edge_whoami", authorization: "Bearer good")
+        _ = try await server.call("edge_whoami", authorization: TestServer.token())
         _ = try await server.post(text: #"{"me@icloud.com"#)
         for secret in [TestServer.password, "me@icloud.com", "token@icloud.com", "token-password", "Basic "] {
             #expect(!server.log.text.contains(secret))
         }
     }
+}
 
-    private let bearer = BearerAuth(
-        caller: { token in
-            guard token == "good",
-                let credentials = try? AppleCredentials(
-                    appleID: "token@icloud.com", appPassword: "token-password")
-            else { return nil }
-            return .init(credentials: credentials, client: .oauth(id: "abc", name: "Claude"))
-        },
-        resourceMetadataURL: "https://mcp.example.com/m"
-    )
+@Suite struct SignInTests {
+    private let server: TestServer
+
+    init() throws {
+        server = try TestServer(ServerConfigTests.signIn.merging(["AUTH_FAILURE_LIMIT": "2"]) { $1 })
+    }
+
+    @Test func servesItsRoutesOnlyWhenItIsOn() async throws {
+        let path = "/.well-known/oauth-protected-resource/mcp"
+        let answer = try await server.send(.get, path)
+        #expect(answer.status == 200)
+        #expect(answer.json["resource"] == "https://mcp.example.com/mcp")
+        #expect(try await TestServer().send(.get, path).status == 404)
+        // A method that /login doesn't take is like any unknown path.
+        #expect(try await server.send(.get, "/login").text == #"{"error":"Not found"}"#)
+    }
+
+    @Test func signsInFromTheFormToATool() async throws {
+        let client = try await register()
+        let verifier = "a-code-verifier-that-is-at-least-43-characters-long"
+        let page = try await server.send(
+            .get,
+            "/authorize?"
+                + form([
+                    "client_id": client, "redirect_uri": Self.callback, "response_type": "code", "state": "s",
+                    "code_challenge_method": "S256",
+                    "code_challenge": Base64URL.encode(Data(SHA256.hash(data: Data(verifier.utf8)))),
+                ]))
+        #expect(page.status == 200)
+        let request = try #require(page.text.firstMatch(of: /name="request" value="([^"]+)"/)?.1)
+
+        let done = try await login(String(request), "right-password", from: "203.0.113.7")
+        #expect(done.status == 303)
+        let location = try #require(done.headers[.location].flatMap(URLComponents.init(string:)))
+        let code = try #require(location.queryItems?.first { $0.name == "code" }?.value)
+        let tokens = try await post(
+            "/token",
+            [
+                "grant_type": "authorization_code", "code": code, "client_id": client,
+                "redirect_uri": Self.callback, "code_verifier": verifier,
+            ])
+        let token = try #require(tokens.json["access_token"]?.stringValue)
+        let answer = try await server.call("edge_whoami", authorization: "Bearer \(token)")
+        #expect(answer.json["result"]?["structuredContent"]?["appleId"] == "me@icloud.com")
+
+        for secret in ["right-password", "me@icloud.com", code, token] {
+            #expect(!server.log.text.contains(secret))
+        }
+
+        // Wrong passwords on the page and on /mcp share one limit.
+        for _ in 1...2 {
+            _ = try await login(String(request), "wrong", from: "203.0.113.9")
+        }
+        #expect(try await server.post(list, from: "203.0.113.9").status == 429)
+    }
+
+    @Test func aBodyTooLargeIsRefusedByTheEndpoint() async throws {
+        let headers: HTTPFields = [.contentType: "application/json"]
+        let big = String(repeating: "x", count: 500_000)
+        #expect(try await server.send(.post, "/register", headers: headers, body: big).status == 413)
+    }
+
+    private static let callback = "http://localhost:4000/callback"
+
+    private func register() async throws -> String {
+        let body: JSON = [
+            "client_name": "Claude", "redirect_uris": [.string(Self.callback)],
+            "token_endpoint_auth_method": "none",
+        ]
+        let answer = try await server.send(
+            .post, "/register", headers: [.contentType: "application/json"], body: body.text)
+        #expect(answer.status == 201)
+        return try #require(answer.json["client_id"]?.stringValue)
+    }
+
+    private func login(
+        _ request: String, _ password: String, from address: String
+    ) async throws -> TestServer.Answer {
+        try await post(
+            "/login", ["request": request, "apple_id": "me@icloud.com", "app_password": password],
+            from: address)
+    }
+
+    private func post(
+        _ path: String, _ fields: [String: String], from address: String = "203.0.113.7"
+    ) async throws -> TestServer.Answer {
+        let headers: HTTPFields = [
+            .contentType: "application/x-www-form-urlencoded", .xForwardedFor: address,
+        ]
+        return try await server.send(.post, path, headers: headers, body: form(fields))
+    }
+
+    private func form(_ fields: [String: String]) -> String {
+        fields.map { name, value in
+            "\(name)=\(value.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "")"
+        }.joined(separator: "&")
+    }
 }
 
 @Suite struct MCPEndpointTests {
