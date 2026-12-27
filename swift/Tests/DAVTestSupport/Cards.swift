@@ -1,19 +1,21 @@
 import Foundation
-import ICloudContacts
 import TestSupport
 
 /// The vCards both test suites read, as iCloud stores them.
-enum Cards {
+public enum Cards {
     /// An iPhone-style vCard 3.0 with Apple's grouped labels.
-    static let jane = load("jane")
+    public static let jane = load("jane")
     /// A company card with no person's name.
-    static let acme = load("acme")
-    static let bob = load("bob")
+    public static let acme = load("acme")
+    public static let bob = load("bob")
     /// iCloud stores contact groups as vCards too.
-    static let group = load("group")
+    public static let group = load("group")
+
+    /// All four, by resource name.
+    public static let all = ["jane.vcf": jane, "acme.vcf": acme, "bob.vcf": bob, "group.vcf": group]
 
     /// Bob's card with more lines before its UID.
-    static func bob(adding lines: String...) -> String {
+    public static func bob(adding lines: String...) -> String {
         bob.replacing("UID:", with: lines.map { $0 + "\r\n" }.joined() + "UID:")
     }
 

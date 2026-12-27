@@ -1,3 +1,4 @@
+import DAVKit
 import Foundation
 import Hummingbird
 import JSONKit
@@ -39,9 +40,12 @@ enum App {
     private static func serve(
         _ config: ServerConfig, _ environment: [String: String], _ logger: ServerLogger
     ) async throws {
+        let transport = HTTPClientTransport()
+        defer { try? await transport.shutdown() }
+        let modules = toolModules(endpoints: .forServer(environment: environment), transport: transport)
         let endpoints = try makeEndpoints(
             config,
-            registry: ToolRegistry(toolModules(endpoints: .forServer(environment: environment))),
+            registry: ToolRegistry(modules),
             logger: logger
         )
         let application = Application(
