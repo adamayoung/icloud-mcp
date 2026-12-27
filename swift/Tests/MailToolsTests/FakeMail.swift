@@ -31,6 +31,11 @@ final class FakeMail: MailConnecting, MailWriteSession {
         var failure: ICloudError?
         var nextUID: UInt32 = 100
         var attachments: [String: Data] = [:]
+        var uidValidity: UInt32 = 5
+        /// What saving a draft fails with.
+        var saveFailure: ICloudError?
+        var searches: [MailSearch] = []
+        var allFolderSearches: [AllFoldersSearch] = []
     }
 
     let state = Mutex(State())
@@ -61,7 +66,8 @@ final class FakeMail: MailConnecting, MailWriteSession {
     {
         try check()
         let hits = state.withLock { state in
-            state.mail.flatMap { folder, mail in
+            state.allFolderSearches.append(search)
+            return state.mail.flatMap { folder, mail in
                 mail.map { FolderMessage(folder: folder, summary: $0.summary) }
             }
         }
@@ -109,15 +115,21 @@ final class FakeMail: MailConnecting, MailWriteSession {
     }
 
     func mailboxState(of folder: String) async throws -> MailboxState {
-        MailboxState(path: folder, uidValidity: 5, uidNext: 200, messages: try mail(in: folder).count)
+        MailboxState(
+            path: folder, uidValidity: state.withLock { $0.uidValidity }, uidNext: 200,
+            messages: try mail(in: folder).count)
     }
 
     func search(_ search: MailSearch) async throws -> MailSearchPage {
-        let found = try mail(in: search.folder).filter { !search.unreadOnly || !$0.summary.seen }
+        state.withLock { $0.searches.append(search) }
+        let found = try mail(in: search.folder)
+            .filter { !search.unreadOnly || !$0.summary.seen }
+            .sorted { $0.summary.uid > $1.summary.uid }
+        let page = found.dropFirst(search.offset).prefix(search.limit)
+        let end = search.offset + page.count
         return MailSearchPage(
             folder: search.folder, total: found.count, offset: search.offset, limit: search.limit,
-            nextOffset: nil,
-            messages: found.map(\.summary))
+            nextOffset: end < found.count ? end : nil, messages: page.map(\.summary))
     }
 
     func message(in folder: String, uid: UInt32, maxBodyCharacters: Int) async throws -> MailMessage {
@@ -162,7 +174,8 @@ final class FakeMail: MailConnecting, MailWriteSession {
     func messageRef(in folder: String, uid: UInt32) async throws -> MessageRef {
         let found = try stored(folder, uid)
         return MessageRef(
-            folder: folder, uid: uid, uidValidity: 5, subject: found.summary.subject,
+            folder: folder, uid: uid, uidValidity: state.withLock { $0.uidValidity },
+            subject: found.summary.subject,
             from: found.summary.from,
             date: found.summary.date, seen: found.summary.seen, flagged: found.summary.flagged,
             draft: found.draft)
@@ -211,7 +224,8 @@ final class FakeMail: MailConnecting, MailWriteSession {
     }
 
     func saveDraft(_ draft: MailDraft, in draftsFolder: String) async throws -> MailMoveResult {
-        state.withLock { state in
+        try state.withLock { state in
+            if let failure = state.saveFailure { throw failure }
             state.changes.append("draft \(draftsFolder) to=\(draft.to.joined(separator: ","))")
             state.nextUID += 1
             return MailMoveResult(folder: draftsFolder, uid: state.nextUID)
