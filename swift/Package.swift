@@ -41,17 +41,19 @@ let shared: [Target] =
     + library("ContentLineKit")
     // Dates, durations, time zones and recurrence rules. Foundation only.
     + library("ICalRecurrence")
+    // HTML to readable text, for mail bodies and HTML attachments.
+    + library("HTMLText")
     // Token sealer, limiters, JSON line logger, audit log.
     + library("ServerSupport")
 
 // MARK: Layer 2, iCloud modules. Plain Swift APIs that know nothing about MCP or each other.
 
 let iCloud: [Target] =
-    library("ICloudMail", ["ICloudCore"])
+    library("ICloudMail", ["ICloudCore", "HTMLText"])
     + library("ICloudCalendar", ["ICloudCore", "DAVKit", "ContentLineKit", "ICalRecurrence"])
     + library("ICloudContacts", ["ICloudCore", "DAVKit", "ContentLineKit"])
     // Turns attachment bytes into images, text and PDF text.
-    + library("AttachmentContent")
+    + library("AttachmentContent", ["HTMLText"])
 
 // MARK: Layer 3, MCP tools and sign-in. No HTTP framework.
 
@@ -92,7 +94,7 @@ let testOnly: [Target] = [
     .executableTarget(
         name: "ParityRunner",
         dependencies: [
-            "ICloudCore", "DAVKit", "ContentLineKit", "ICalRecurrence",
+            "ICloudCore", "DAVKit", "ContentLineKit", "ICalRecurrence", "HTMLText",
             "ICloudMail", "ICloudCalendar", "ICloudContacts", "AttachmentContent",
         ],
         swiftSettings: settings

@@ -14,14 +14,15 @@ enum Boundaries {
         "DAVKit": ["ICloudCore"],
         "ContentLineKit": [],
         "ICalRecurrence": [],
+        "HTMLText": [],
         "ServerSupport": [],
     ]
 
     static let iCloud: [String: Set<String>] = [
-        "ICloudMail": ["ICloudCore"],
+        "ICloudMail": ["ICloudCore", "HTMLText"],
         "ICloudCalendar": ["ICloudCore", "DAVKit", "ContentLineKit", "ICalRecurrence"],
         "ICloudContacts": ["ICloudCore", "DAVKit", "ContentLineKit"],
-        "AttachmentContent": [],
+        "AttachmentContent": ["HTMLText"],
     ]
 
     static let mcp: [String: Set<String>] = [
@@ -43,7 +44,7 @@ enum Boundaries {
     /// Executables for the comparison tests. They are separate products and never in the server image.
     static let testOnly: [String: Set<String>] = [
         "ParityRunner": [
-            "ICloudCore", "DAVKit", "ContentLineKit", "ICalRecurrence",
+            "ICloudCore", "DAVKit", "ContentLineKit", "ICalRecurrence", "HTMLText",
             "ICloudMail", "ICloudCalendar", "ICloudContacts", "AttachmentContent",
         ],
         "RecurParity": ["ICalRecurrence"],
