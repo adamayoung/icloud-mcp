@@ -35,12 +35,12 @@ It is not pushed or deployed anywhere.
 A target may import from any layer below it and never from its own layer or above. The exception
 is inside the MCP layer, where the tool targets use `MCPToolKit`.
 
-| Layer            | Targets                                                                                    | Rule                                                                  |
-| ---------------- | ------------------------------------------------------------------------------------------ | --------------------------------------------------------------------- |
-| HTTP edge        | `App`                                                                                      | The only target that imports the HTTP framework                       |
-| MCP and sign-in  | `MailTools`, `CalendarTools`, `ContactsTools`, `AccountTools`, `MCPToolKit`, `OAuthServer` | No HTTP framework. Only `MCPToolKit` sees the MCP SDK, and `OAuthServer` sees no iCloud module |
-| iCloud modules   | `ICloudMail`, `ICloudCalendar`, `ICloudContacts`, `AttachmentContent`                      | No MCP, no HTTP server, no knowledge of each other                    |
-| Shared libraries | `ICloudCore`, `DAVKit`, `ContentLineKit`, `ICalRecurrence`, `HTMLText`, `JSONKit`, `ServerSupport` | `ICalRecurrence` imports Foundation only                              |
+| Layer            | Targets                                                                                            | Rule                                                                                           |
+| ---------------- | -------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| HTTP edge        | `App`                                                                                              | The only target that imports the HTTP framework                                                |
+| MCP and sign-in  | `MailTools`, `CalendarTools`, `ContactsTools`, `AccountTools`, `MCPToolKit`, `OAuthServer`         | No HTTP framework. Only `MCPToolKit` sees the MCP SDK, and `OAuthServer` sees no iCloud module |
+| iCloud modules   | `ICloudMail`, `ICloudCalendar`, `ICloudContacts`, `AttachmentContent`                              | No MCP, no HTTP server, no knowledge of each other                                             |
+| Shared libraries | `ICloudCore`, `DAVKit`, `ContentLineKit`, `ICalRecurrence`, `HTMLText`, `JSONKit`, `ServerSupport` | `ICalRecurrence` imports Foundation only                                                       |
 
 Every target has its own test target, `<Target>Tests`.
 
