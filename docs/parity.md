@@ -1,0 +1,64 @@
+# Comparing the Swift and TypeScript servers
+
+While both exist, the TypeScript code is the reference and these tools show where the Swift code
+answers differently. Everything here is test code: none of it is in either server.
+
+## Running it
+
+```sh
+swift build --package-path swift && BIN=$(swift build --package-path swift --show-bin-path)
+npm run parity -- --candidate "$BIN/recur-parity" --op recur.rule --count 5000
+npm run parity -- --candidate "$BIN/recur-parity" --case recur.rule/1/42
+npm run parity -- --help
+```
+
+`recur-parity` answers the recurrence operations and `parity-runner` everything else.
+
+A run puts the stored corpus and then `--count` generated cases to both sides and prints the cases
+they answer differently. The same `--seed` always makes the same cases, and a case's id
+(`<operation>/<seed>/<index>`) is enough to make it again. It exits 1 if anything differs.
+
+`test/fixtures/parity/<operation>.jsonl` holds a smaller set with the TypeScript answers, one JSON
+object per line: `{ id, op, input, tags?, expected }`. The Swift tests read it directly, so they
+need no Node. `test/parity/parity.test.ts` checks the TypeScript code still gives those answers;
+after a deliberate change, rebuild them with `npm run parity -- --write-corpus`.
+
+## Line protocol
+
+The candidate is started once, reads one JSON request per line on stdin and writes one JSON reply
+per line on stdout, in order. Anything else it wants to say goes to stderr.
+
+```
+→ {"id":"x","op":"recur.rule","input":{"start":"2026-03-27","rule":"FREQ=DAILY;COUNT=2","limit":40}}
+← {"id":"x","output":{"times":["2026-03-27","2026-03-28"],"end":"complete"}}
+```
+
+- An operation it doesn't have: `{"id":"x","unsupported":true}`. The run starts by asking for one
+  that doesn't exist, to know the program is up.
+- Answers are compared as JSON values. Key order doesn't matter, `null` and a missing key differ.
+- A crash or no answer within `--timeout` counts as a difference, and the program is started again.
+- ical.js never finishes some rules that can't happen, such as `FREQ=DAILY;BYMONTH=2;BYMONTHDAY=30`.
+  Those cases are counted and not compared, but the candidate must still answer.
+
+## Operations
+
+`end` says how a list finished: `complete`; `limit`, when it reached the input's `limit` (nothing
+after that was asked for); or `error`, when anything threw, while parsing or later. Whatever came
+before the error is still listed. Error text is never compared.
+
+Times are the wall clock in their own zone, with no zone name: `2026-03-27`, `2026-03-27T09:00:00`,
+or `2026-03-27T09:00:00Z` for UTC.
+
+| Operation         | Input                                                      | Output                                                         |
+| ----------------- | ---------------------------------------------------------- | -------------------------------------------------------------- |
+| `recur.rule`      | `start` (a time as above), `rule`, `limit`                 | `times`, `end`. The RRULE iterator alone                       |
+| `recur.series`    | `ics` (one master and its overrides), `limit`              | `occurrences` (`recurrenceId`, `start`, `end`, `title`), `end` |
+| `calendar.expand` | `ics`, `start`, `end`, `rangeTimeZone`, `displayTimeZone?` | `events`, `unreadable`: what `expandEvents` returns            |
+
+## Adding an operation
+
+1. Write a function from input to JSON output that calls the code in `src/`, and list it in
+   `test/parity/operations.ts`.
+2. Write a generator in `test/parity/` and list it in `generate.ts`; add cases worth keeping
+   forever to `handwritten.ts`.
+3. Run `npm run parity -- --write-corpus` and add a row to the table above.
