@@ -1,5 +1,5 @@
 {
-  "originHash" : "1247f95c977ad1b180f46074bb89515ddff1e3e7f260dbd210e11d3392c1e188",
+  "originHash" : "8b6e7ef8b92eb27c074b8dcc757bc9ee26e4e49b94a581f0f054261e9e697883",
   "pins" : [
     {
       "identity" : "async-http-client",
@@ -215,6 +215,15 @@
       "state" : {
         "revision" : "a18ee16b8039866fd919bdb4e8e906882d4ecc75",
         "version" : "2.13.0"
+      }
+    },
+    {
+      "identity" : "swift-subprocess",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/swiftlang/swift-subprocess.git",
+      "state" : {
+        "revision" : "dda3085728cb1601941269d1a0c152718ea98715",
+        "version" : "1.0.3"
       }
     },
     {

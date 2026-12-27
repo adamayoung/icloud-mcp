@@ -15,6 +15,7 @@ enum Boundaries {
         "ContentLineKit": [],
         "ICalRecurrence": [],
         "HTMLText": [],
+        "Charsets": [],
         "JSONKit": [],
         "ServerSupport": ["JSONKit"],
     ]
@@ -23,7 +24,7 @@ enum Boundaries {
         "ICloudMail": ["ICloudCore", "HTMLText"],
         "ICloudCalendar": ["ICloudCore", "DAVKit", "ContentLineKit", "ICalRecurrence"],
         "ICloudContacts": ["ICloudCore", "DAVKit", "ContentLineKit", "JSONKit"],
-        "AttachmentContent": ["HTMLText"],
+        "AttachmentContent": ["HTMLText", "Charsets"],
     ]
 
     static let mcp: [String: Set<String>] = [
@@ -33,7 +34,8 @@ enum Boundaries {
         "CalendarTools": ["MCPToolKit", "JSONKit", "ICloudCore", "ICloudCalendar", "AttachmentContent"],
         "ContactsTools": ["MCPToolKit", "JSONKit", "ICloudCore", "ICloudContacts"],
         "AccountTools": [
-            "MCPToolKit", "JSONKit", "ICloudCore", "ICloudMail", "ICloudCalendar", "ICloudContacts",
+            "MCPToolKit", "JSONKit", "ServerSupport", "ICloudCore", "ICloudMail", "ICloudCalendar",
+            "ICloudContacts",
         ],
     ]
 
