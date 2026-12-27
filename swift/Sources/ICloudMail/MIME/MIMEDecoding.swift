@@ -1,12 +1,5 @@
+import Charsets
 import Foundation
-
-#if canImport(Glibc)
-    import Glibc
-#elseif canImport(Musl)
-    import Musl
-#elseif canImport(Darwin)
-    import Darwin
-#endif
 
 /// Decoding of what mail carries: transfer encodings, charsets, `format=flowed`, RFC 2047 encoded
 /// words and RFC 2231 parameters. Everything here is pure and takes untrusted sender data, so it
@@ -110,82 +103,6 @@ enum MIMEDecoding {
 
     // MARK: Charsets
 
-    /// Bytes as text in the named charset. Unknown charsets and bad bytes never fail: they fall
-    /// back to UTF-8 with replacement characters.
-    static func text(_ data: Data, charset: String?) -> String {
-        let name = (charset ?? "utf-8").trimmingCharacters(in: .whitespaces).lowercased()
-        let compact = name.filter { $0.isLetter || $0.isNumber }
-        if ["utf8", "ascii", "usascii"].contains(compact) || compact.isEmpty {
-            return String(decoding: data, as: UTF8.self)
-        }
-        if let converted = iconvToUTF8(data, from: name) {
-            return String(decoding: converted, as: UTF8.self)
-        }
-        if let encoding = foundationEncodings[compact], let text = String(data: data, encoding: encoding) {
-            return text
-        }
-        return String(decoding: data, as: UTF8.self)
-    }
-
-    /// For when the C library does not know a name that Foundation does.
-    private static let foundationEncodings: [String: String.Encoding] = [
-        "iso88591": .isoLatin1, "latin1": .isoLatin1, "iso88592": .isoLatin2,
-        "windows1250": .windowsCP1250, "windows1251": .windowsCP1251, "windows1252": .windowsCP1252,
-        "cp1252": .windowsCP1252, "windows1253": .windowsCP1253, "windows1254": .windowsCP1254,
-        "iso2022jp": .iso2022JP, "shiftjis": .shiftJIS, "eucjp": .japaneseEUC,
-        "utf16": .utf16, "utf16le": .utf16LittleEndian, "utf16be": .utf16BigEndian,
-        "macintosh": .macOSRoman,
-    ]
-
-    /// Converts with the C library's `iconv`, which knows far more charsets than Foundation does
-    /// on Linux. Bytes it cannot convert become U+FFFD. Nil when it does not know the charset.
-    private static func iconvToUTF8(_ data: Data, from charset: String) -> Data? {
-        // Only names that look like charset names reach the C library.
-        guard charset.utf8.count <= 40,
-            charset.utf8.allSatisfy({
-                $0 < 0x80
-                    && (Character(UnicodeScalar($0)).isLetter
-                        || Character(UnicodeScalar($0)).isNumber || "-_.:()".utf8.contains($0))
-            })
-        else { return nil }
-        let descriptor = iconv_open("UTF-8", charset)
-        guard let descriptor, descriptor != iconv_t(bitPattern: -1) else { return nil }
-        defer { iconv_close(descriptor) }
-
-        var input = [CChar](data.map { CChar(bitPattern: $0) })
-        var output = [UInt8]()
-        var buffer = [CChar](repeating: 0, count: 4096)
-        let replacement: [UInt8] = [0xEF, 0xBF, 0xBD]
-        input.withUnsafeMutableBufferPointer { source in
-            var inPointer = source.baseAddress
-            var inLeft = source.count
-            while inLeft > 0 {
-                let written = buffer.withUnsafeMutableBufferPointer { target -> Int in
-                    var outPointer = target.baseAddress
-                    var outLeft = target.count
-                    let result = iconv(descriptor, &inPointer, &inLeft, &outPointer, &outLeft)
-                    let count = target.count - outLeft
-                    if result == -1, errno != E2BIG {
-                        // A byte that is not in the charset, or a sequence cut short: skip one byte.
-                        if inLeft > 0 {
-                            inPointer = inPointer?.advanced(by: 1)
-                            inLeft -= 1
-                        }
-                        return -(count + 1)
-                    }
-                    return count
-                }
-                if written < 0 {
-                    output.append(contentsOf: buffer[..<(-written - 1)].map { UInt8(bitPattern: $0) })
-                    output.append(contentsOf: replacement)
-                } else {
-                    output.append(contentsOf: buffer[..<written].map { UInt8(bitPattern: $0) })
-                }
-            }
-        }
-        return Data(output)
-    }
-
     // MARK: format=flowed
 
     /// Joins the soft line breaks of `format=flowed` text (RFC 3676): a line that ends in a space
@@ -225,7 +142,7 @@ enum MIMEDecoding {
         var run: (charset: String, bytes: Data)?
 
         func flush() {
-            if let pending = run { out += text(pending.bytes, charset: pending.charset) }
+            if let pending = run { out += TextDecoder.decode(pending.bytes, charset: pending.charset) }
             run = nil
         }
         for match in value.matches(of: pattern) {
@@ -293,7 +210,7 @@ enum MIMEDecoding {
                 bytes += percentDecoded(value)
             }
             // The extended form wins over a plain parameter of the same name.
-            plain[base] = text(bytes, charset: charset)
+            plain[base] = TextDecoder.decode(bytes, charset: charset)
         }
         return plain
     }
