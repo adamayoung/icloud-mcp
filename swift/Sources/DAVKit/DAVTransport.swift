@@ -7,18 +7,31 @@ public struct DAVRequest: Sendable, Equatable {
     public var url: URL
     public var headers: [String: String]
     public var body: Data?
+    /// The most body bytes to read. A longer answer fails with ``DAVTransportError/bodyTooLarge``,
+    /// without reading the rest.
+    public var bodyLimit: Int
+    /// False for a write: the status alone says whether it was saved, so a body that stalls or
+    /// breaks must not turn a saved change into an error. The answer then has an empty body.
+    public var readsBody: Bool
 
     public init(
         method: String,
         url: URL,
         headers: [String: String] = [:],
-        body: Data? = nil
+        body: Data? = nil,
+        bodyLimit: Int = DAVRequest.defaultBodyLimit,
+        readsBody: Bool = true
     ) {
         self.method = method
         self.url = url
         self.headers = headers
         self.body = body
+        self.bodyLimit = bodyLimit
+        self.readsBody = readsBody
     }
+
+    /// Enough for an address book of contacts with photos, 100 to a request.
+    public static let defaultBodyLimit = 128 * 1024 * 1024
 }
 
 /// The answer to a ``DAVRequest``. Redirects are not followed: a 3xx comes back as it is.
@@ -37,6 +50,15 @@ public struct DAVResponse: Sendable, Equatable {
         self.headers = headers
         self.body = body
     }
+}
+
+/// Why a transport could not give an answer. Anything else it throws counts as ``failed``.
+public enum DAVTransportError: Error, Sendable, Equatable {
+    case timedOut
+    case failed
+    /// The body is longer than the request's ``DAVRequest/bodyLimit``. Holds the declared length
+    /// when the server sent one.
+    case bodyTooLarge(declared: Int?)
 }
 
 /// Sends one HTTP request and never follows a redirect.
