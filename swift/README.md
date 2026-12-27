@@ -69,6 +69,16 @@ in the PR.
 - Event times and recurrence ids are still the strings the tools show. They become typed when
   `ICalRecurrence` has its date types.
 
+## Tokens
+
+`ServerSupport` holds the sealed tokens: `TokenSealer` (OAuth client ids, codes, access and refresh
+tokens), `WriteConfirmer` (confirm tokens for writes, behind the `WriteConfirmations` protocol) and
+`UsedTokens` (ids of single-use tokens already spent, the only thing kept in memory). Layout, keys
+and hashes are those of the TypeScript server, so each server opens the other's tokens and nobody
+has to sign in again at cutover. `Tests/ServerSupportTests` holds that to the vectors in
+`test/fixtures/tokens`, which the TypeScript tests read too: they stand for tokens people already
+hold, so never mint new ones to make a test pass.
+
 ## Test-only targets
 
 - `TestSupport`: helpers for tests. `RepoPaths.fixtures` is `test/fixtures/` at the repository
