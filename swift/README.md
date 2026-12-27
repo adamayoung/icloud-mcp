@@ -35,12 +35,12 @@ It is not pushed or deployed anywhere.
 A target may import from any layer below it and never from its own layer or above. The exception
 is inside the MCP layer, where the tool targets use `MCPToolKit`.
 
-| Layer            | Targets                                                                                    | Rule                                                                  |
-| ---------------- | ------------------------------------------------------------------------------------------ | --------------------------------------------------------------------- |
-| HTTP edge        | `App`                                                                                      | The only target that imports the HTTP framework                       |
-| MCP and sign-in  | `MailTools`, `CalendarTools`, `ContactsTools`, `AccountTools`, `MCPToolKit`, `OAuthServer` | No HTTP framework. `OAuthServer` sees no iCloud module and no MCP SDK |
-| iCloud modules   | `ICloudMail`, `ICloudCalendar`, `ICloudContacts`, `AttachmentContent`                      | No MCP, no HTTP server, no knowledge of each other                    |
-| Shared libraries | `ICloudCore`, `DAVKit`, `ContentLineKit`, `ICalRecurrence`, `HTMLText`, `ServerSupport`    | `ICalRecurrence` imports Foundation only                              |
+| Layer            | Targets                                                                                            | Rule                                                                                           |
+| ---------------- | -------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| HTTP edge        | `App`                                                                                              | The only target that imports the HTTP framework                                                |
+| MCP and sign-in  | `MailTools`, `CalendarTools`, `ContactsTools`, `AccountTools`, `MCPToolKit`, `OAuthServer`         | No HTTP framework. Only `MCPToolKit` sees the MCP SDK, and `OAuthServer` sees no iCloud module |
+| iCloud modules   | `ICloudMail`, `ICloudCalendar`, `ICloudContacts`, `AttachmentContent`                              | No MCP, no HTTP server, no knowledge of each other                                             |
+| Shared libraries | `ICloudCore`, `DAVKit`, `ContentLineKit`, `ICalRecurrence`, `HTMLText`, `JSONKit`, `ServerSupport` | `ICalRecurrence` imports Foundation only                                                       |
 
 Every target has its own test target, `<Target>Tests`.
 
@@ -83,13 +83,45 @@ has to sign in again at cutover. `Tests/ServerSupportTests` holds that to the ve
 `test/fixtures/tokens`, which the TypeScript tests read too: they stand for tokens people already
 hold, so never mint new ones to make a test pass.
 
+## Writing tools
+
+A tool area is a `ToolModule` made with the iCloud module it uses, so tests pass a fake. It lists
+`ToolDefinition`s and imports `MCPToolKit` and `JSONKit`, never the MCP SDK.
+`Tests/MCPToolKitTests/SampleTools.swift` is a complete small area.
+
+```swift
+static let folder = Parameter.required("folder", .string(min: 1, max: 512), "Folder path.")
+static let limit = Parameter.defaulted("limit", .integer(1...100), 25, "Messages per page.")
+
+.read("mail_search_messages", title: "...", description: "...", parameters: [folder, limit]) { arguments, context in
+    let page = try await search(try arguments[folder], limit: try arguments[limit], context.credentials)
+    return .json(["count": JSON(page.count), "nextOffset": JSON(page.nextOffset)])
+}
+```
+
+- A `Parameter` is an argument's schema, check, default and Swift type in one place: `required`,
+  `defaulted`, `optional` (nil when left out) and `clearable` (a `Change`: left out keeps, null clears).
+- `.write` tools get a `WriteContext`, and `confirm(plan:preview:commit:audit:)` is the only way they
+  can answer. It makes the preview, checks and uses up the confirm token, commits and writes the audit
+  line. The `confirmToken` argument is added for them.
+- In a `JSONObject` literal a nil value leaves the key out and `.null` is null. `JSON(optional)` gives
+  null for nil. Keys keep their order in the text a model reads.
+- Throw `ICloudError` as it comes, or `ToolError` for a message of the tool's own. The registry reports
+  rejected credentials, logs what needs logging and answers. `message(for:)` on the module replaces the
+  words. Never catch `authenticationRejected` without calling `reportAuthFailure()`.
+- The registry checks arguments and counts calls against the account's limits before a handler runs.
+
+Tests use `ToolTester`, which calls tools through the registry and records the log, the audit lines and
+reported sign-in failures. Compare each tool's `listing` with `GoldenTools.listing(of:)`, what the
+TypeScript server says about it.
+
 ## Test-only targets
 
+- `ToolTestSupport`: `ToolTester`, `FakeConfirmations` and `GoldenTools`, for the tool targets' tests.
 - `TestSupport`: helpers for tests. `RepoPaths.fixtures` is `test/fixtures/` at the repository
   root, shared with the TypeScript tests.
 - `ParityRunner` (`parity-runner`) and `RecurParity` (`recur-parity`): executables the Node
   comparison runners start. They are separate products and are never in the server image.
-
 - `RecurParityTests` runs the stored recurrence cases through `RecurParity`, so `swift test`
   needs no Node.
 
@@ -112,6 +144,21 @@ calendar module reads properties with `ContentLineKit` and builds `ICalEventTime
 
 Every file in `Sources/ICalRecurrence`, and `Sources/RecurParity/MiniCalendar.swift`, is ported
 from ical.js, carries its MPL-2.0 header and stays under that licence (`LICENSES/MPL-2.0.txt`).
+
+## HTMLText
+
+`PlainText` turns HTML into the text a model reads, for mail bodies and HTML attachments. It has its
+own parser and layout instead of a library: they follow htmlparser2 and html-to-text, which the
+TypeScript server uses, so both servers give the same text for the same mail, broken markup included.
+`EntityTable.swift` is the HTML standard's list of character references.
+
+It differs from the TypeScript server on purpose in these places:
+
+- Elements nested more than 100 deep are read as plain text, and spans, padding and indents stop
+  growing at a fixed budget. The TypeScript code runs out of stack or memory on such mail.
+- A list with a `start` that isn't a number counts from 1, not `NaN`.
+- A tag cut off by the end of the mail leaves nothing behind, where htmlparser2 sometimes leaves part of
+  its name.
 
 ## ContentLineKit
 
