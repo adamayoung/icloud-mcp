@@ -37,8 +37,48 @@ jobs:
       - name: Lint, build with warnings as errors, test
         run: swift/scripts/check.sh
 
+      - name: Build the release binary for the image
+        run: swift/scripts/build-release.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: icloud-mcp-binary
+          path: swift/.build/image/icloud-mcp
+          retention-days: 1
+          if-no-files-found: error
+
       - uses: actions/cache/save@v4
         if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
         with:
           path: swift/.build
           key: ${{ steps.cache.outputs.cache-primary-key }}
+
+  # Proves the server builds and starts as a container. The image is not pushed or deployed:
+  # this workflow has no registry or Azure access.
+  image:
+    needs: swift
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: icloud-mcp-binary
+          path: swift/.build/image
+      - name: Build the image
+        run: docker build --pull -f swift/Dockerfile -t icloud-mcp-swift:ci swift/.build/image
+      - name: Start it and check /healthz
+        run: |
+          docker run -d --name server -p 127.0.0.1:3000:3000 icloud-mcp-swift:ci
+          for i in $(seq 1 20); do
+            if body=$(curl -fsS --max-time 2 http://127.0.0.1:3000/healthz); then
+              echo "$body"
+              echo "$body" | grep -q '"status":"ok"'
+              test "$(docker exec server id -u)" != 0
+              docker stop -t 10 server
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs server
+          echo "::error::The container did not answer /healthz"
+          exit 1
