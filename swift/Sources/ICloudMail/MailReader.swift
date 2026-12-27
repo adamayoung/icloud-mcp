@@ -1,3 +1,4 @@
+import Charsets
 import Foundation
 import ICloudCore
 import Synchronization
@@ -244,7 +245,7 @@ final class MailReader<Client: IMAPReadClient>: Sendable {
         // Cut on the wire (the stored size says there was more) or after decoding.
         let cut =
             decoded.count > maxBytes || (stored.count >= asked && (part.size ?? stored.count) > maxBytes)
-        var string = MIMEDecoding.text(decoded.prefix(maxBytes), charset: part.charset)
+        var string = TextDecoder.decode(decoded.prefix(maxBytes), charset: part.charset)
         if part.flowed { string = MIMEDecoding.unflowed(string, delSp: part.delSp) }
         return (string, decoded.count, cut)
     }

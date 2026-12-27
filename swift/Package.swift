@@ -79,7 +79,7 @@ let iCloud: [Target] =
     library(
         "ICloudMail",
         [
-            "ICloudCore", "HTMLText",
+            "ICloudCore", "HTMLText", "Charsets",
             .product(name: "NIOIMAP", package: "swift-nio-imap"),
             .product(name: "NIOCore", package: "swift-nio"),
             .product(name: "NIOPosix", package: "swift-nio"),

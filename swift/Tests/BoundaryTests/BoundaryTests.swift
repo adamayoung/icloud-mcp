@@ -21,7 +21,7 @@ enum Boundaries {
     ]
 
     static let iCloud: [String: Set<String>] = [
-        "ICloudMail": ["ICloudCore", "HTMLText"],
+        "ICloudMail": ["ICloudCore", "HTMLText", "Charsets"],
         "ICloudCalendar": ["ICloudCore", "DAVKit", "ContentLineKit", "ICalRecurrence"],
         "ICloudContacts": ["ICloudCore", "DAVKit", "ContentLineKit", "JSONKit"],
         "AttachmentContent": ["HTMLText", "Charsets"],

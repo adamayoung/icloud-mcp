@@ -110,6 +110,11 @@ encoder. No mail library is used: the package holds no SMTP code at all, and the
 - The `Dovecot…Tests` run the public API against a real IMAP server and are skipped without one.
   `scripts/mail-test-server.sh start` runs a throwaway Dovecot that, like iCloud, offers no MOVE;
   then `export ICLOUD_MAIL_TEST_IMAP=127.0.0.1:11143`. CI does this.
+- `MailTools` is the 15 mail tools on `MCPToolKit`, listed in `App/Modules.swift`. Their names,
+  schemas and answers match the TypeScript ones (`MailJSON.swift` holds the answer shapes,
+  `ReplyDraft.swift` the reply subject, references and quote). A write plans and commits on one
+  connection. `mail_read_attachment` downloads on the connection, closes it, then hands the bytes
+  to `AttachmentContent`. Its tests use `FakeMail`, a `MailConnecting` that records every change.
 
 ## Tokens
 
