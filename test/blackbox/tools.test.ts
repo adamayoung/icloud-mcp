@@ -1,5 +1,6 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect } from 'vitest';
 import { fixture } from '../fixtures.js';
+import { itWith } from './areas.js';
 import { connect, type ToolAnswer } from './client.js';
 import { APPLE_ID, FakeICloud, PASSWORD, sampleContents } from './icloud.js';
 import { stored } from './normalise.js';
@@ -70,15 +71,17 @@ const reads: [string, string, Record<string, unknown>][] = [
 ];
 
 describe('reading', () => {
-  it.each(reads)('%s', async (name, tool, args) => {
-    const answer = await call(tool, args);
-    await expect(
-      stored(answer.isError ? { error: answer.text } : { result: answer.result }),
-    ).toMatchFileSnapshot(file(name));
-    // Successful results say the same thing as text and as structured content.
-    if (!answer.isError) expect(JSON.parse(answer.text)).toEqual(answer.result);
-    expect(icloud.writes).toEqual([]);
-  });
+  for (const [name, tool, args] of reads) {
+    itWith(tool)(name, async () => {
+      const answer = await call(tool, args);
+      await expect(
+        stored(answer.isError ? { error: answer.text } : { result: answer.result }),
+      ).toMatchFileSnapshot(file(name));
+      // Successful results say the same thing as text and as structured content.
+      if (!answer.isError) expect(JSON.parse(answer.text)).toEqual(answer.result);
+      expect(icloud.writes).toEqual([]);
+    });
+  }
 });
 
 /** The one audit line logged after the first `before`, without what every log line carries. */
@@ -215,24 +218,29 @@ const writes: [string, string, Record<string, unknown>][] = [
 ];
 
 describe('writing', () => {
-  it.each(writes)('%s', async (name, tool, args) => {
-    icloud.events.put('home/hosted.ics', HOSTED);
-    icloud.events.put('home/invite.ics', INVITATION);
-    await write(name, tool, args);
-  });
+  for (const [name, tool, args] of writes) {
+    itWith(tool)(name, async () => {
+      icloud.events.put('home/hosted.ics', HOSTED);
+      icloud.events.put('home/invite.ics', INVITATION);
+      await write(name, tool, args);
+    });
+  }
 
-  it('shows a new preview when the item changed after the first', async () => {
-    const args = { eventId: 'home/weekly.ics', title: 'Stand-up' };
-    const first = await call('calendar_update_event', args);
-    const { data } = icloud.events.items.get('home/weekly.ics') ?? { data: '' };
-    icloud.events.put('home/weekly.ics', data);
-    const { confirmToken } = first.result;
-    const second = await call('calendar_update_event', { ...args, confirmToken });
-    expect(second.result.status).toBe('changed');
-    expect(icloud.writes).toEqual([]);
-  });
+  itWith('calendar_update_event')(
+    'shows a new preview when the item changed after the first',
+    async () => {
+      const args = { eventId: 'home/weekly.ics', title: 'Stand-up' };
+      const first = await call('calendar_update_event', args);
+      const { data } = icloud.events.items.get('home/weekly.ics') ?? { data: '' };
+      icloud.events.put('home/weekly.ics', data);
+      const { confirmToken } = first.result;
+      const second = await call('calendar_update_event', { ...args, confirmToken });
+      expect(second.result.status).toBe('changed');
+      expect(icloud.writes).toEqual([]);
+    },
+  );
 
-  it('shows a new preview when the arguments changed', async () => {
+  itWith('calendar_delete_event')('shows a new preview when the arguments changed', async () => {
     const { result } = await call('calendar_delete_event', { eventId: 'home/weekly.ics' });
     const other = await call('calendar_delete_event', {
       eventId: 'home/allday.ics',
@@ -242,34 +250,40 @@ describe('writing', () => {
     expect(icloud.writes).toEqual([]);
   });
 
-  it('does not say a write failed when iCloud may have done it', async () => {
-    const args = { eventId: 'home/allday.ics' };
-    const before = server.logged('audit').length;
-    const { result } = await call('calendar_delete_event', args);
-    icloud.intercept = ({ method }) => (method === 'DELETE' ? { status: 504 } : undefined);
-    const { confirmToken } = result;
-    const answer = await call('calendar_delete_event', { ...args, confirmToken });
-    expect(answer.isError).toBe(true);
-    await expect(stored({ error: answer.text })).toMatchFileSnapshot(file('unconfirmed-write'));
-    expect(await lastAudit(before)).toMatchObject({ outcome: 'failed' });
-  });
+  itWith('calendar_delete_event')(
+    'does not say a write failed when iCloud may have done it',
+    async () => {
+      const args = { eventId: 'home/allday.ics' };
+      const before = server.logged('audit').length;
+      const { result } = await call('calendar_delete_event', args);
+      icloud.intercept = ({ method }) => (method === 'DELETE' ? { status: 504 } : undefined);
+      const { confirmToken } = result;
+      const answer = await call('calendar_delete_event', { ...args, confirmToken });
+      expect(answer.isError).toBe(true);
+      await expect(stored({ error: answer.text })).toMatchFileSnapshot(file('unconfirmed-write'));
+      expect(await lastAudit(before)).toMatchObject({ outcome: 'failed' });
+    },
+  );
 });
 
 describe('following changes', () => {
-  it('reports what was added, changed and removed since the cursor', async () => {
-    const args = { mail: false, timeZone: 'Europe/London' };
-    const baseline = await call('account_list_changes', args);
-    icloud.events.put('home/new.ics', fixture('ical/utc-event.ics'));
-    await call('calendar_delete_event', { eventId: 'home/allday.ics' }).then(({ result }) =>
-      call('calendar_delete_event', {
-        eventId: 'home/allday.ics',
-        confirmToken: result.confirmToken,
-      }),
-    );
-    const { cursor } = baseline.result;
-    const changes = await call('account_list_changes', { ...args, cursor });
-    await expect(
-      stored({ baseline: baseline.result, changes: changes.result }),
-    ).toMatchFileSnapshot(file('changes'));
-  });
+  itWith('account_list_changes', 'calendar_delete_event')(
+    'reports what was added, changed and removed since the cursor',
+    async () => {
+      const args = { mail: false, timeZone: 'Europe/London' };
+      const baseline = await call('account_list_changes', args);
+      icloud.events.put('home/new.ics', fixture('ical/utc-event.ics'));
+      await call('calendar_delete_event', { eventId: 'home/allday.ics' }).then(({ result }) =>
+        call('calendar_delete_event', {
+          eventId: 'home/allday.ics',
+          confirmToken: result.confirmToken,
+        }),
+      );
+      const { cursor } = baseline.result;
+      const changes = await call('account_list_changes', { ...args, cursor });
+      await expect(
+        stored({ baseline: baseline.result, changes: changes.result }),
+      ).toMatchFileSnapshot(file('changes'));
+    },
+  );
 });
