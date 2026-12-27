@@ -168,7 +168,8 @@ src/tools/calendar/          index.ts (read tools), writeTools.ts (create/update
                              feed.ts (subscribed-calendar ICS feeds), freeSlots.ts,
                              events.ts (ical.js parsing + recurrence expansion), edit.ts (builds
                              and edits .ics for writes), vtimezone.ts (VTIMEZONE from Intl data),
-                             time.ts (zones, ISO parsing)
+                             time.ts (zones, ISO parsing), recurrenceLimit.ts (ends rules that can
+                             never happen, which ical.js would step through forever)
 src/tools/contacts/          index.ts (tools), carddav.ts (CardDavClient: PROPFIND/REPORT, plus
                              one conditional PUT for writes), vcard.ts (ical.js vCard parsing +
                              local search matching), vcardWrite.ts (line-level vCard edits)

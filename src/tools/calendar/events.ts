@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import ICAL from 'ical.js';
 import { foldText } from '../../util/fold.js';
 import { FeedError } from './feed.js';
+import { limitRecurrenceSearch } from './recurrenceLimit.js';
 import {
   formatDate,
   formatFloating,
@@ -11,6 +12,8 @@ import {
   zonedWallClockToEpoch,
   type WallClock,
 } from './time.js';
+
+limitRecurrenceSearch();
 
 type IcalTime = InstanceType<typeof ICAL.Time>;
 type IcalEvent = InstanceType<typeof ICAL.Event>;

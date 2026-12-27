@@ -37,8 +37,10 @@ per line on stdout, in order. Anything else it wants to say goes to stderr.
   that doesn't exist, to know the program is up.
 - Answers are compared as JSON values. Key order doesn't matter, `null` and a missing key differ.
 - A crash or no answer within `--timeout` counts as a difference, and the program is started again.
-- ical.js never finishes some rules that can't happen, such as `FREQ=DAILY;BYMONTH=2;BYMONTHDAY=30`.
-  Those cases are counted and not compared, but the candidate must still answer.
+- ical.js on its own never finishes a rule that can't happen, such as
+  `FREQ=DAILY;BYMONTH=2;BYMONTHDAY=30`. `src/tools/calendar/recurrenceLimit.ts` ends the rule after
+  50,000 dates in a row that don't fit, or 250,000 in all, and the candidate must do the same.
+  A case the TypeScript side still doesn't finish is counted and not compared.
 
 ## Operations
 
