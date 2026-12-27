@@ -64,7 +64,7 @@ package enum VCardEditor {
         return parsed.contact
     }
 
-    fileprivate static let unreadable = ICloudError.refused("The stored contact is not a readable vCard.")
+    static let unreadable = ICloudError.refused("The stored contact is not a readable vCard.")
 
     // MARK: Name and organization
 
