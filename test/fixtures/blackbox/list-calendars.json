@@ -1,0 +1,24 @@
+{
+  "result": {
+    "calendars": [
+      {
+        "color": "#34AADC",
+        "description": "Family stuff",
+        "id": "home",
+        "name": "Home",
+        "readOnly": false,
+        "subscribed": false,
+        "timeZone": "Europe/London"
+      },
+      {
+        "color": null,
+        "description": null,
+        "id": "ABC-DEF",
+        "name": "Shared & Work",
+        "readOnly": true,
+        "subscribed": false,
+        "timeZone": null
+      }
+    ]
+  }
+}

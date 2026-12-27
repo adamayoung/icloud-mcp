@@ -1,0 +1,174 @@
+{
+  "again": {
+    "confirmToken": "<confirmToken>",
+    "expiresAt": "<time>",
+    "next": "Nothing has changed yet. Show this preview to the user. If they agree, call contacts_create_contact again with the same arguments plus this confirmToken.",
+    "note": "The arguments or the item changed since the preview, so nothing was done. This is the new preview.",
+    "preview": {
+      "action": "create contact",
+      "addressBookId": "card",
+      "contact": {
+        "addresses": [],
+        "birthday": "1990-05-17",
+        "department": null,
+        "emails": [
+          {
+            "label": "work",
+            "primary": false,
+            "value": "zoe@example.com"
+          }
+        ],
+        "jobTitle": null,
+        "name": "Zoë O'Neil",
+        "nickname": null,
+        "note": "Line one\nLine two",
+        "organization": "Acme, Ltd",
+        "phones": [
+          {
+            "label": "mobile",
+            "primary": false,
+            "value": "+44 7700 900999"
+          }
+        ],
+        "structuredName": {
+          "family": "O'Neil",
+          "given": "Zoë",
+          "middle": null,
+          "prefix": null,
+          "suffix": null
+        },
+        "subDepartments": [],
+        "urls": []
+      },
+      "possibleDuplicates": [
+        {
+          "id": "card/<id 1>.vcf",
+          "name": "Zoë O'Neil"
+        }
+      ]
+    },
+    "status": "changed"
+  },
+  "audit": {
+    "audit": "write",
+    "client": {
+      "auth": "basic"
+    },
+    "outcome": "done",
+    "target": {
+      "addressBookId": "card",
+      "contactId": "card/<id 1>.vcf",
+      "name": "Zoë O'Neil"
+    },
+    "tool": "contacts_create_contact"
+  },
+  "done": {
+    "contact": {
+      "addresses": [],
+      "birthday": "1990-05-17",
+      "dates": [],
+      "department": null,
+      "emails": [
+        {
+          "label": "work",
+          "primary": false,
+          "value": "zoe@example.com"
+        }
+      ],
+      "hasPhoto": false,
+      "id": "card/<id 1>.vcf",
+      "jobTitle": null,
+      "name": "Zoë O'Neil",
+      "nickname": null,
+      "note": "Line one\nLine two",
+      "organization": "Acme, Ltd",
+      "phones": [
+        {
+          "label": "mobile",
+          "primary": false,
+          "value": "+44 7700 900999"
+        }
+      ],
+      "relatedNames": [],
+      "structuredName": {
+        "family": "O'Neil",
+        "given": "Zoë",
+        "middle": null,
+        "prefix": null,
+        "suffix": null
+      },
+      "subDepartments": [],
+      "uid": "<id 1>",
+      "updated": "<now>",
+      "urls": []
+    },
+    "contactId": "card/<id 1>.vcf",
+    "status": "done"
+  },
+  "preview": {
+    "confirmToken": "<confirmToken>",
+    "expiresAt": "<time>",
+    "next": "Nothing has changed yet. Show this preview to the user. If they agree, call contacts_create_contact again with the same arguments plus this confirmToken.",
+    "preview": {
+      "action": "create contact",
+      "addressBookId": "card",
+      "contact": {
+        "addresses": [],
+        "birthday": "1990-05-17",
+        "department": null,
+        "emails": [
+          {
+            "label": "work",
+            "primary": false,
+            "value": "zoe@example.com"
+          }
+        ],
+        "jobTitle": null,
+        "name": "Zoë O'Neil",
+        "nickname": null,
+        "note": "Line one\nLine two",
+        "organization": "Acme, Ltd",
+        "phones": [
+          {
+            "label": "mobile",
+            "primary": false,
+            "value": "+44 7700 900999"
+          }
+        ],
+        "structuredName": {
+          "family": "O'Neil",
+          "given": "Zoë",
+          "middle": null,
+          "prefix": null,
+          "suffix": null
+        },
+        "subDepartments": [],
+        "urls": []
+      },
+      "possibleDuplicates": []
+    },
+    "status": "preview"
+  },
+  "sent": {
+    "body": [
+      "BEGIN:VCARD",
+      "VERSION:3.0",
+      "PRODID:-//icloud-mcp//<version>",
+      "N:O'Neil;Zoë;;;",
+      "ORG:Acme\\, Ltd",
+      "FN:Zoë O'Neil",
+      "NOTE:Line one\\nLine two",
+      "BDAY;VALUE=date:1990-05-17",
+      "EMAIL;type=INTERNET;type=WORK:zoe@example.com",
+      "TEL;type=CELL:+44 7700 900999",
+      "REV:<now>",
+      "UID:<id 1>",
+      "END:VCARD",
+      ""
+    ],
+    "contentType": "text/vcard; charset=utf-8",
+    "ifNoneMatch": "*",
+    "method": "PUT",
+    "path": "/123456/carddav/card/<id 1>.vcf"
+  }
+}

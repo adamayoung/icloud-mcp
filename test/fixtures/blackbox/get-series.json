@@ -1,0 +1,31 @@
+{
+  "result": {
+    "event": {
+      "alarms": [],
+      "allDay": false,
+      "attachments": [],
+      "attendees": [],
+      "availability": "busy",
+      "calendarId": "home",
+      "calendarName": "Home",
+      "categories": [],
+      "created": null,
+      "description": null,
+      "end": "2026-11-02T10:00:00+00:00",
+      "id": "home/weekly.ics",
+      "lastModified": null,
+      "location": null,
+      "myResponse": null,
+      "organizer": null,
+      "recurrenceId": null,
+      "recurrenceRule": "FREQ=WEEKLY;COUNT=10;BYDAY=MO",
+      "recurring": true,
+      "start": "2026-11-02T09:30:00+00:00",
+      "status": "confirmed",
+      "timeZone": "Europe/London",
+      "title": "Standup",
+      "uid": "weekly-1",
+      "url": null
+    }
+  }
+}
