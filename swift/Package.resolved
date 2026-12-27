@@ -1,5 +1,5 @@
 {
-  "originHash" : "8b6e7ef8b92eb27c074b8dcc757bc9ee26e4e49b94a581f0f054261e9e697883",
+  "originHash" : "36f058629289ac1584e735ead3a90d6f7bf823e189f7f60eaf29aa425969af99",
   "pins" : [
     {
       "identity" : "async-http-client",
@@ -161,6 +161,15 @@
       "state" : {
         "revision" : "30efce726c37be82312b79e8126d3032cf7cd702",
         "version" : "1.47.0"
+      }
+    },
+    {
+      "identity" : "swift-nio-imap",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/apple/swift-nio-imap.git",
+      "state" : {
+        "revision" : "a136f54cf8bfc996103219ebdf34434f0fbc9311",
+        "version" : "0.5.0"
       }
     },
     {

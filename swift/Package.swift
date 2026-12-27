@@ -74,7 +74,20 @@ let shared: [Target] =
 // MARK: Layer 2, iCloud modules. Plain Swift APIs that know nothing about MCP or each other.
 
 let iCloud: [Target] =
-    library("ICloudMail", ["ICloudCore", "HTMLText"])
+    // The IMAP client is ours, on Apple's IMAP parser and encoder: it can send only the commands
+    // the mail rules allow, and there is no SMTP code anywhere in the package.
+    library(
+        "ICloudMail",
+        [
+            "ICloudCore", "HTMLText",
+            .product(name: "NIOIMAP", package: "swift-nio-imap"),
+            .product(name: "NIOCore", package: "swift-nio"),
+            .product(name: "NIOPosix", package: "swift-nio"),
+            .product(name: "NIOSSL", package: "swift-nio-ssl"),
+            // The IMAP parser hands out its parameter lists as ordered dictionaries.
+            .product(name: "OrderedCollections", package: "swift-collections"),
+        ]
+    )
     + library(
         "ICloudCalendar",
         ["ICloudCore", "DAVKit", "ContentLineKit", "ICalRecurrence"],
@@ -210,6 +223,10 @@ let package = Package(
     ],
     dependencies: [
         .package(url: "https://github.com/hummingbird-project/hummingbird.git", from: "2.30.0"),
+        // Still pre-1.0, so pinned exactly.
+        .package(url: "https://github.com/apple/swift-nio-imap.git", exact: "0.5.0"),
+        .package(url: "https://github.com/apple/swift-nio-ssl.git", from: "2.37.1"),
+        .package(url: "https://github.com/apple/swift-collections.git", from: "1.7.8"),
         .package(url: "https://github.com/swift-server/async-http-client.git", from: "1.37.1"),
         .package(url: "https://github.com/modelcontextprotocol/swift-sdk.git", from: "1.0.0"),
         .package(url: "https://github.com/apple/swift-crypto.git", from: "5.4.0"),
