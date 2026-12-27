@@ -181,6 +181,9 @@ test/                        mirrors src; test/mail/fakeSession.ts, test/calenda
                              test/contacts/fakeICloud.ts are the fakes for IMAP, CalDAV, CardDAV
 test/parity/                 differential runner for the Swift port (docs/parity.md); its stored cases
                              are in test/fixtures/parity, read by the Swift tests too
+test/fixtures/               plain files both test suites read: iCloud answers (ical, vcard, attachment),
+                             tokens and cursors to keep opening (tokens), and what clients are told
+                             about the server and its tools (mcp, checked by test/golden.test.ts)
 scripts/smoke.ts             manual smoke test against real iCloud (not part of `check`); never
                              sends a confirmToken, so it changes nothing
 docs/                        architecture.md (how it fits together), deploy.md

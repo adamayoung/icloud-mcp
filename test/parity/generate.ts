@@ -1,4 +1,7 @@
+import { editCase } from './calendarEdit.js';
+import { contactsReadCase, contactsWriteCase } from './contacts.js';
 import { expandCase, ruleCase, seriesCase } from './generateRecurrence.js';
+import { mailHtmlCase, mailTidyCase } from './mailText.js';
 import type { ParityCase } from './protocol.js';
 import { Random } from './random.js';
 
@@ -6,6 +9,11 @@ const generators: Readonly<Record<string, (random: Random, id: string) => Parity
   'recur.rule': ruleCase,
   'recur.series': seriesCase,
   'calendar.expand': expandCase,
+  'calendar.edit': editCase,
+  'contacts.read': contactsReadCase,
+  'contacts.write': contactsWriteCase,
+  'mail.html': mailHtmlCase,
+  'mail.tidy': mailTidyCase,
 };
 
 export const generatedOperations = Object.keys(generators);

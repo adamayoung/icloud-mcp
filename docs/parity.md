@@ -48,14 +48,35 @@ per line on stdout, in order. Anything else it wants to say goes to stderr.
 after that was asked for); or `error`, when anything threw, while parsing or later. Whatever came
 before the error is still listed. Error text is never compared.
 
-Times are the wall clock in their own zone, with no zone name: `2026-03-27`, `2026-03-27T09:00:00`,
+`calendar.edit` runs as uid `NEW-1` for a create, and as `me@example.com` for a reply. `zone` is both
+the zone floating times are read in and the one used when nothing else names one.
+
+Times in `recur.*` are the wall clock in their own zone, with no zone name: `2026-03-27`, `2026-03-27T09:00:00`,
 or `2026-03-27T09:00:00Z` for UTC.
 
-| Operation         | Input                                                      | Output                                                         |
-| ----------------- | ---------------------------------------------------------- | -------------------------------------------------------------- |
-| `recur.rule`      | `start` (a time as above), `rule`, `limit`                 | `times`, `end`. The RRULE iterator alone                       |
-| `recur.series`    | `ics` (one master and its overrides), `limit`              | `occurrences` (`recurrenceId`, `start`, `end`, `title`), `end` |
-| `calendar.expand` | `ics`, `start`, `end`, `rangeTimeZone`, `displayTimeZone?` | `events`, `unreadable`: what `expandEvents` returns            |
+| Operation         | Input                                                                                                         | Output                                                                                                                                                             |
+| ----------------- | ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `recur.rule`      | `start` (a time as above), `rule`, `limit`                                                                    | `times`, `end`. The RRULE iterator alone                                                                                                                           |
+| `recur.series`    | `ics` (one master and its overrides), `limit`                                                                 | `occurrences` (`recurrenceId`, `start`, `end`, `title`), `end`                                                                                                     |
+| `calendar.expand` | `ics`, `start`, `end`, `rangeTimeZone`, `displayTimeZone?`                                                    | `events`, `unreadable`: what `expandEvents` returns                                                                                                                |
+| `calendar.edit`   | `change` (`create`, `update`, `cancel` or `reply`), `ics`, `fields`, `recurrenceId?`, `reply?`, `zone`, `now` | The `.ics` that would be saved, with `keptOccurrences` for an update; `refused` with the message the model sees; `missing` when there is no such event; or `error` |
+| `contacts.read`   | `vcard`                                                                                                       | `contact` and `isGroup`, or `null` when it isn't a readable vCard                                                                                                  |
+| `contacts.write`  | `vcard?` (none creates a card), `fields`                                                                      | `vcard`, before REV and UID are set; `refused` with the message; or `error`                                                                                        |
+| `mail.html`       | `html`                                                                                                        | `text`, what the model reads, and `stripped`, the HTML without its hidden parts                                                                                    |
+| `mail.tidy`       | `text`                                                                                                        | `text`                                                                                                                                                             |
+
+## Shared fixtures
+
+Both test suites read `test/fixtures`, byte for byte (git leaves line endings alone there).
+
+- `ical/`, `vcard/`, `attachment/`: calendar objects, contacts and small files, as iCloud sends them.
+- `mcp/`: what a client is told in each protocol: `initialize`, `server/discover` and `tools/list`,
+  with the version number replaced by `<version>`. A deliberate change to a tool is stored with
+  `npx vitest run test/golden.test.ts -u`.
+- `tokens/`: tokens sealed with a made-up key (`sealed.json`, `confirm.json`), the hashes they are
+  bound to (`hashes.json`) and changes-feed cursors (`cursors.json`), each with what must open and
+  what must be refused. They stand for the tokens people already hold, so don't mint new ones to
+  make a test pass. `test/tokens/mint.ts` made them.
 
 ## Adding an operation
 

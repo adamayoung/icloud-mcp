@@ -1,171 +1,36 @@
-const NEW_YORK = `BEGIN:VTIMEZONE
-TZID:America/New_York
-BEGIN:DAYLIGHT
-TZOFFSETFROM:-0500
-TZOFFSETTO:-0400
-DTSTART:20070311T020000
-RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=2SU
-TZNAME:EDT
-END:DAYLIGHT
-BEGIN:STANDARD
-TZOFFSETFROM:-0400
-TZOFFSETTO:-0500
-DTSTART:20071104T020000
-RRULE:FREQ=YEARLY;BYMONTH=11;BYDAY=1SU
-TZNAME:EST
-END:STANDARD
-END:VTIMEZONE`;
-
-const wrap = (...parts: string[]) =>
-  ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Apple Inc.//iCloud//EN', ...parts, 'END:VCALENDAR']
-    .join('\n')
-    .replace(/\n/g, '\r\n');
+import { fixture } from '../fixtures.js';
 
 /** A one-off meeting in New York time with a VTIMEZONE, attendees and an alarm. */
-export const singleEvent = wrap(
-  NEW_YORK,
-  `BEGIN:VEVENT
-UID:single-1
-DTSTAMP:20261101T120000Z
-CREATED:20261101T120000Z
-LAST-MODIFIED:20261102T080000Z
-DTSTART;TZID=America/New_York:20261203T090000
-DTEND;TZID=America/New_York:20261203T100000
-SUMMARY:Design review
-LOCATION:Room 4
-DESCRIPTION:Bring the mocks.\\nAnd coffee.
-URL:https://example.com/meet
-STATUS:CONFIRMED
-CATEGORIES:Work,Design
-ORGANIZER;CN=Jo Bloggs:mailto:jo@example.com
-ATTENDEE;CN=Alex;PARTSTAT=ACCEPTED;ROLE=REQ-PARTICIPANT:mailto:alex@example.com
-ATTENDEE;PARTSTAT=NEEDS-ACTION;ROLE=OPT-PARTICIPANT:mailto:sam@example.com
-BEGIN:VALARM
-ACTION:DISPLAY
-TRIGGER:-PT15M
-DESCRIPTION:Reminder
-END:VALARM
-END:VEVENT`,
-);
+export const singleEvent = fixture('ical/single-event.ics');
 
 /** An all-day event spanning two days (DTEND exclusive). */
-export const allDayEvent = wrap(`BEGIN:VEVENT
-UID:allday-1
-DTSTAMP:20261101T120000Z
-DTSTART;VALUE=DATE:20261205
-DTEND;VALUE=DATE:20261207
-SUMMARY:Weekend away
-TRANSP:TRANSPARENT
-END:VEVENT`);
+export const allDayEvent = fixture('ical/all-day-event.ics');
 
 /**
  * Weekly standup on Mondays 09:30 London time from 2 Nov 2026, with 16 Nov cancelled (EXDATE)
  * and 23 Nov moved to 11:00 with a new title. The TZID has no VTIMEZONE in the file.
  */
-export const weeklyEvent = wrap(
-  `BEGIN:VEVENT
-UID:weekly-1
-DTSTAMP:20261101T120000Z
-DTSTART;TZID=Europe/London:20261102T093000
-DTEND;TZID=Europe/London:20261102T100000
-RRULE:FREQ=WEEKLY;BYDAY=MO;COUNT=10
-EXDATE;TZID=Europe/London:20261116T093000
-SUMMARY:Standup
-END:VEVENT`,
-  `BEGIN:VEVENT
-UID:weekly-1
-DTSTAMP:20261101T120000Z
-RECURRENCE-ID;TZID=Europe/London:20261123T093000
-DTSTART;TZID=Europe/London:20261123T110000
-DTEND;TZID=Europe/London:20261123T113000
-SUMMARY:Standup (moved)
-END:VEVENT`,
-);
+export const weeklyEvent = fixture('ical/weekly-event.ics');
 
 /** A daily all-day series that started long ago, to exercise the recurrence walk. */
-export const oldDailyEvent = wrap(`BEGIN:VEVENT
-UID:daily-1
-DTSTAMP:20000101T000000Z
-DTSTART;VALUE=DATE:20000101
-RRULE:FREQ=DAILY
-SUMMARY:Take vitamins
-END:VEVENT`);
+export const oldDailyEvent = fixture('ical/old-daily-event.ics');
 
 /** A floating time (no zone) and a UTC event. */
-export const floatingEvent = wrap(`BEGIN:VEVENT
-UID:floating-1
-DTSTAMP:20261101T120000Z
-DTSTART:20261203T080000
-DTEND:20261203T083000
-SUMMARY:Gym
-END:VEVENT`);
+export const floatingEvent = fixture('ical/floating-event.ics');
 
-export const utcEvent = wrap(`BEGIN:VEVENT
-UID:utc-1
-DTSTAMP:20261101T120000Z
-DTSTART:20261203T140000Z
-DURATION:PT45M
-SUMMARY:Call with Tokyo
-END:VEVENT`);
+export const utcEvent = fixture('ical/utc-event.ics');
 
 /** An invitation to one occurrence of someone else's series: an override with no master. */
-export const orphanOccurrence = wrap(`BEGIN:VEVENT
-UID:orphan-1
-DTSTAMP:20261101T120000Z
-RECURRENCE-ID:20261204T150000Z
-DTSTART:20261204T160000Z
-DTEND:20261204T170000Z
-SUMMARY:Quarterly sync
-END:VEVENT`);
+export const orphanOccurrence = fixture('ical/orphan-occurrence.ics');
 
 /** A cancelled meeting: never busy. */
-export const cancelledEvent = wrap(`BEGIN:VEVENT
-UID:cancelled-1
-DTSTAMP:20261101T120000Z
-DTSTART:20261201T100000Z
-DTEND:20261201T120000Z
-SUMMARY:Cancelled offsite
-STATUS:CANCELLED
-END:VEVENT`);
+export const cancelledEvent = fixture('ical/cancelled-event.ics');
 
 /** An all-day event left as busy (no TRANSP), e.g. a day off. */
-export const busyAllDayEvent = wrap(`BEGIN:VEVENT
-UID:dayoff-1
-DTSTAMP:20261101T120000Z
-DTSTART;VALUE=DATE:20261202
-DTEND;VALUE=DATE:20261203
-SUMMARY:Day off
-END:VEVENT`);
+export const busyAllDayEvent = fixture('ical/busy-all-day-event.ics');
 
 /**
  * A Google-style subscription feed: one VCALENDAR holding a weekly stand-up (with one moved
  * occurrence) and a one-off meeting.
  */
-export const googleFeed = wrap(
-  'X-WR-CALNAME:Work',
-  'X-WR-TIMEZONE:Europe/London',
-  `BEGIN:VEVENT
-UID:standup@google.com
-DTSTAMP:20261201T000000Z
-DTSTART;TZID=Europe/London:20261130T093000
-DTEND;TZID=Europe/London:20261130T094500
-RRULE:FREQ=WEEKLY;BYDAY=MO,WE
-SUMMARY:Stand-up
-END:VEVENT`,
-  `BEGIN:VEVENT
-UID:standup@google.com
-DTSTAMP:20261201T000000Z
-RECURRENCE-ID;TZID=Europe/London:20261202T093000
-DTSTART;TZID=Europe/London:20261202T110000
-DTEND;TZID=Europe/London:20261202T111500
-SUMMARY:Stand-up (moved)
-END:VEVENT`,
-  `BEGIN:VEVENT
-UID:planning@google.com
-DTSTAMP:20261201T000000Z
-DTSTART:20261203T140000Z
-DTEND:20261203T150000Z
-SUMMARY:Sprint planning
-LOCATION:Zoom
-END:VEVENT`,
-);
+export const googleFeed = fixture('ical/google-feed.ics');

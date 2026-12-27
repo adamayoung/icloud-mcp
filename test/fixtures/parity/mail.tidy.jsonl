@@ -1,0 +1,100 @@
+{"id":"mail.tidy/20261227/0","op":"mail.tidy","input":{"text":"é​a👩‍👧﻿\f\n\n\n  \u000b é\n\n\n﻿é‌👩‍👧‌ "},"expected":{"text":"éa👩‍👧\n\n  \u000b é\n\né‌👩‍👧"}}
+{"id":"mail.tidy/20261227/1","op":"mail.tidy","input":{"text":"é\f\r\n​\r⁠­\u000b​"},"expected":{"text":"é\f\n\n"}}
+{"id":"mail.tidy/20261227/2","op":"mail.tidy","input":{"text":"\u000b\ra\t⁠\n\n\n\n\n\n\t‍  \n\n\n　\t\r\n　  \u000b　\n‍é👩‍👧­  \r​­"},"expected":{"text":"a\n\n\n\né👩‍👧"}}
+{"id":"mail.tidy/20261227/3","op":"mail.tidy","input":{"text":"‌  word﻿\n\n\na\na‍‌\r\n \n­"},"expected":{"text":"word\n\na\na"}}
+{"id":"mail.tidy/20261227/4","op":"mail.tidy","input":{"text":"👩‍👧   é  ‍⁠\t  ﻿word👩‍👧͏\n‍\r　é\f\r\n﻿⁠"},"expected":{"text":"👩‍👧   é  \t  word👩‍👧\n\n　é"}}
+{"id":"mail.tidy/20261227/5","op":"mail.tidy","input":{"text":"　\t\r\n 　é\f​　‌\naé \r\na‍‌\r\n  ﻿\t­é"},"expected":{"text":"é\naé\na\n  \té"}}
+{"id":"mail.tidy/20261227/6","op":"mail.tidy","input":{"text":" ﻿\n\f\u000b"},"expected":{"text":""}}
+{"id":"mail.tidy/20261227/7","op":"mail.tidy","input":{"text":"⁠é⁠\n‍ééé͏\fword word\r👩‍👧é‍"},"expected":{"text":"é\nééé\fword word\n👩‍👧é"}}
+{"id":"mail.tidy/20261227/8","op":"mail.tidy","input":{"text":"  ﻿⁠éa‍\r"},"expected":{"text":"éa"}}
+{"id":"mail.tidy/20261227/9","op":"mail.tidy","input":{"text":"\t­"},"expected":{"text":""}}
+{"id":"mail.tidy/20261227/10","op":"mail.tidy","input":{"text":"­‌éa　­é​͏　﻿\u000b\r\n\n\té\r "},"expected":{"text":"éa　é\n\n\té"}}
+{"id":"mail.tidy/20261227/11","op":"mail.tidy","input":{"text":"​é\f \t é ​\f﻿ \fééworda ⁠‍\t\r\n word\r\n"},"expected":{"text":"é\f \t é \f \fééworda\n word"}}
+{"id":"mail.tidy/20261227/12","op":"mail.tidy","input":{"text":"‌word﻿\r ‌  👩‍👧👩‍👧\u000b ‍﻿\n"},"expected":{"text":"word\n   👩‍👧👩‍👧"}}
+{"id":"mail.tidy/20261227/13","op":"mail.tidy","input":{"text":"　\tword\n\n\n​\rword­​­‍é\r\n͏‍é‌\n"},"expected":{"text":"　\tword\n\nwordé\né"}}
+{"id":"mail.tidy/20261227/14","op":"mail.tidy","input":{"text":"\n\n\n"},"expected":{"text":""}}
+{"id":"mail.tidy/20261227/15","op":"mail.tidy","input":{"text":" word﻿\n\n\n   👩‍👧é\n\n\n  \r­  　­👩‍👧"},"expected":{"text":"word\n\n   👩‍👧é\n\n  　👩‍👧"}}
+{"id":"mail.tidy/20261227/16","op":"mail.tidy","input":{"text":"word﻿wordé　    a　\n\u000b\n\n\n\t\u000b͏👩‍👧\f　 ​\t﻿👩‍👧"},"expected":{"text":"wordwordé　    a\n\n\t\u000b👩‍👧\f　 \t👩‍👧"}}
+{"id":"mail.tidy/20261227/17","op":"mail.tidy","input":{"text":"﻿ \n\n\nword\n\n\n ​  é​é \t͏﻿  "},"expected":{"text":"word\n\n   éé"}}
+{"id":"mail.tidy/20261227/18","op":"mail.tidy","input":{"text":"  \n͏word\fwordé　 \u000baéé  ­ é ­​"},"expected":{"text":"word\fwordé　 \u000baéé   é"}}
+{"id":"mail.tidy/20261227/19","op":"mail.tidy","input":{"text":"͏  \r\né\r  ‍͏wordé   "},"expected":{"text":"é\n  wordé"}}
+{"id":"mail.tidy/20261227/20","op":"mail.tidy","input":{"text":"﻿͏͏­​é﻿a👩‍👧\u000b‍"},"expected":{"text":"éa👩‍👧"}}
+{"id":"mail.tidy/20261227/21","op":"mail.tidy","input":{"text":"  é \r\n\tword⁠﻿⁠ ‍\féa  ﻿"},"expected":{"text":"é\n\tword \féa"}}
+{"id":"mail.tidy/20261227/22","op":"mail.tidy","input":{"text":"\r͏‍­    \t⁠ ­͏"},"expected":{"text":""}}
+{"id":"mail.tidy/20261227/23","op":"mail.tidy","input":{"text":"　\n\n\n\r"},"expected":{"text":""}}
+{"id":"mail.tidy/20261227/24","op":"mail.tidy","input":{"text":"a͏\u000bword\t\n\n\n\n­\r\n­"},"expected":{"text":"a\u000bword"}}
+{"id":"mail.tidy/20261227/25","op":"mail.tidy","input":{"text":"\r 　﻿  é ‌"},"expected":{"text":"é"}}
+{"id":"mail.tidy/20261227/26","op":"mail.tidy","input":{"text":"   ‍word⁠­é  ﻿\f\u000b­͏‍"},"expected":{"text":"wordé"}}
+{"id":"mail.tidy/20261227/27","op":"mail.tidy","input":{"text":"\n\n\n﻿é͏﻿\ré👩‍👧​͏­⁠\r\n\f　é͏͏\r\n \n\n\n   👩‍👧﻿ "},"expected":{"text":"é\né👩‍👧\n\f　é\n\n   👩‍👧"}}
+{"id":"mail.tidy/20261227/28","op":"mail.tidy","input":{"text":" ⁠﻿͏é"},"expected":{"text":"é"}}
+{"id":"mail.tidy/20261227/29","op":"mail.tidy","input":{"text":"﻿\u000b　worda‍word\f﻿​é wordé‌　  👩‍👧　​­﻿"},"expected":{"text":"worda‍word\fé wordé　  👩‍👧　"}}
+{"id":"mail.tidy/20261227/30","op":"mail.tidy","input":{"text":"\n\n\n⁠\r\n　⁠"},"expected":{"text":""}}
+{"id":"mail.tidy/20261227/31","op":"mail.tidy","input":{"text":"⁠⁠é‍​\t ͏⁠͏\n​ é⁠\n👩‍👧　\n﻿éword　­  "},"expected":{"text":"é\n é\n👩‍👧\néword"}}
+{"id":"mail.tidy/20261227/32","op":"mail.tidy","input":{"text":"   ​\r\n\f\u000b\u000b⁠é👩‍👧​"},"expected":{"text":"é👩‍👧"}}
+{"id":"mail.tidy/20261227/33","op":"mail.tidy","input":{"text":"é éword👩‍👧⁠\u000b👩‍👧­　 \t ‌\n"},"expected":{"text":"é éword👩‍👧\u000b👩‍👧"}}
+{"id":"mail.tidy/20261227/34","op":"mail.tidy","input":{"text":"\r‍  ‌  👩‍👧\r\fword\n\n\n‌\f\fword éé­\f﻿  a⁠͏"},"expected":{"text":"👩‍👧\n\fword\n\n\f\fword éé\f  a"}}
+{"id":"mail.tidy/20261227/35","op":"mail.tidy","input":{"text":"\r\t👩‍👧‍\u000b"},"expected":{"text":"👩‍👧"}}
+{"id":"mail.tidy/20261227/36","op":"mail.tidy","input":{"text":"﻿  \r\n﻿ ​­​͏aé\r\n"},"expected":{"text":"aé"}}
+{"id":"mail.tidy/20261227/37","op":"mail.tidy","input":{"text":"é"},"expected":{"text":"é"}}
+{"id":"mail.tidy/20261227/38","op":"mail.tidy","input":{"text":"﻿\ta\r \n\n\na\f​é⁠　a\n\n\na　\f\r\u000bword"},"expected":{"text":"a\n\na\fé　a\n\na\n\u000bword"}}
+{"id":"mail.tidy/20261227/39","op":"mail.tidy","input":{"text":"\né͏ é⁠­\t\r\n﻿é \n\n\n\u000b"},"expected":{"text":"é é\né"}}
+{"id":"mail.tidy/20261227/40","op":"mail.tidy","input":{"text":"\n⁠​\t‍ \n\n\n​‍aé\t ͏\u000b\ré"},"expected":{"text":"aé\né"}}
+{"id":"mail.tidy/20261227/41","op":"mail.tidy","input":{"text":"​​‌　 \t\n\n\nwordword👩‍👧"},"expected":{"text":"\n\nwordword👩‍👧"}}
+{"id":"mail.tidy/20261227/42","op":"mail.tidy","input":{"text":"­\t\n"},"expected":{"text":""}}
+{"id":"mail.tidy/20261227/43","op":"mail.tidy","input":{"text":"é﻿    \r\n  ⁠\n\t"},"expected":{"text":"é"}}
+{"id":"mail.tidy/20261227/44","op":"mail.tidy","input":{"text":"‍     ​👩‍👧­é⁠　\r\r\n ­­"},"expected":{"text":"👩‍👧é"}}
+{"id":"mail.tidy/20261227/45","op":"mail.tidy","input":{"text":"é\t"},"expected":{"text":"é"}}
+{"id":"mail.tidy/20261227/46","op":"mail.tidy","input":{"text":"　\r\n 　͏\f　\f　  "},"expected":{"text":""}}
+{"id":"mail.tidy/20261227/47","op":"mail.tidy","input":{"text":"\u000b\u000bé\u000b ﻿\néwordword👩‍👧​é ​　é\u000b‍"},"expected":{"text":"é\néwordword👩‍👧é 　é"}}
+{"id":"mail.tidy/20261227/48","op":"mail.tidy","input":{"text":"   ͏ ﻿éworda‍⁠\n\n\n"},"expected":{"text":"éworda"}}
+{"id":"mail.tidy/20261227/49","op":"mail.tidy","input":{"text":"　wordé\t﻿﻿\n\n\n‌   　 a⁠wordword\u000b‌­"},"expected":{"text":"wordé\n\n   　 awordword\u000b"}}
+{"id":"mail.tidy/20261227/50","op":"mail.tidy","input":{"text":"­"},"expected":{"text":""}}
+{"id":"mail.tidy/20261227/51","op":"mail.tidy","input":{"text":"\t👩‍👧\tword‌　\f​é​‍é"},"expected":{"text":"👩‍👧\tword　\féé"}}
+{"id":"mail.tidy/20261227/52","op":"mail.tidy","input":{"text":"\n\n\n͏\f﻿﻿\r\r\n‍­ \r\n\n\n\né͏\u000b"},"expected":{"text":"é"}}
+{"id":"mail.tidy/20261227/53","op":"mail.tidy","input":{"text":"  \t \r\r͏ "},"expected":{"text":""}}
+{"id":"mail.tidy/20261227/54","op":"mail.tidy","input":{"text":"­\rword\u000b͏\u000bé  \f  \té\n\n\n\n\n\n👩‍👧 "},"expected":{"text":"word\u000b\u000bé  \f  \té\n\n👩‍👧"}}
+{"id":"mail.tidy/20261227/55","op":"mail.tidy","input":{"text":"word﻿éé ‍"},"expected":{"text":"wordéé"}}
+{"id":"mail.tidy/20261227/56","op":"mail.tidy","input":{"text":"‍﻿  \fé \n  \t\n\n\n\n\né"},"expected":{"text":"é\n\né"}}
+{"id":"mail.tidy/20261227/57","op":"mail.tidy","input":{"text":"‌éword­\r\n  \n\n\n👩‍👧‍　é\r\n‌"},"expected":{"text":"éword\n\n👩‍👧　é\n"}}
+{"id":"mail.tidy/20261227/58","op":"mail.tidy","input":{"text":" ﻿   ⁠‌‍ ⁠‌\f\r \f  ͏word  　\u000b  é"},"expected":{"text":"word  　\u000b  é"}}
+{"id":"mail.tidy/20261227/59","op":"mail.tidy","input":{"text":"\u000ba⁠­ \u000b\ré‍ ‍­͏  ‍‍⁠\f͏­⁠​\n\n\n👩‍👧"},"expected":{"text":"a\né\n\n👩‍👧"}}
+{"id":"mail.tidy/20261227/60","op":"mail.tidy","input":{"text":"\f\n\n\n\r\f\rword ﻿\t\u000b‍é͏\f　\r\n \u000b‍"},"expected":{"text":"word \t\u000bé"}}
+{"id":"mail.tidy/20261227/61","op":"mail.tidy","input":{"text":"­a"},"expected":{"text":"a"}}
+{"id":"mail.tidy/20261227/62","op":"mail.tidy","input":{"text":"a͏‍‍͏  "},"expected":{"text":"a"}}
+{"id":"mail.tidy/20261227/63","op":"mail.tidy","input":{"text":" \n\n\né\n\n\n\r⁠ word\r﻿͏"},"expected":{"text":"\n\né\n\n word"}}
+{"id":"mail.tidy/20261227/64","op":"mail.tidy","input":{"text":"  ‌"},"expected":{"text":""}}
+{"id":"mail.tidy/20261227/65","op":"mail.tidy","input":{"text":"\n  👩‍👧é\n\n\n\u000bé \n\n\n ﻿‌é\fword  \r\n\f͏\n͏a　　\u000b"},"expected":{"text":"👩‍👧é\n\n\u000bé\n\n é\fword\n\na　"}}
+{"id":"mail.tidy/20261227/66","op":"mail.tidy","input":{"text":"‍"},"expected":{"text":""}}
+{"id":"mail.tidy/20261227/67","op":"mail.tidy","input":{"text":"👩‍👧\r﻿⁠word   é"},"expected":{"text":"👩‍👧\nword   é"}}
+{"id":"mail.tidy/20261227/68","op":"mail.tidy","input":{"text":"‍﻿  ‌\r\n\r\n　\n\r\n ‍͏͏\n\n\n"},"expected":{"text":""}}
+{"id":"mail.tidy/20261227/69","op":"mail.tidy","input":{"text":"⁠\n\n\n­👩‍👧é \f​ "},"expected":{"text":"👩‍👧é"}}
+{"id":"mail.tidy/20261227/70","op":"mail.tidy","input":{"text":"‌   ­　"},"expected":{"text":""}}
+{"id":"mail.tidy/20261227/71","op":"mail.tidy","input":{"text":"é\n\n\n\n\u000b​͏﻿  \r  👩‍👧"},"expected":{"text":"é\n\n  👩‍👧"}}
+{"id":"mail.tidy/20261227/72","op":"mail.tidy","input":{"text":"‍\n\r\n͏word👩‍👧　  \f   ‌͏a  ͏👩‍👧  ‍👩‍👧\n\n\n\n\u000b"},"expected":{"text":"word👩‍👧　  \f   a  👩‍👧  👩‍👧"}}
+{"id":"mail.tidy/20261227/73","op":"mail.tidy","input":{"text":" a\n\n\n­\f͏\u000b\r  \tword﻿⁠ \n\n\n  \r͏\u000b\n"},"expected":{"text":"a\n\n  \tword"}}
+{"id":"mail.tidy/20261227/74","op":"mail.tidy","input":{"text":"‍﻿​éword͏͏　éé‍\r­\r\u000b  👩‍👧é͏éé\t \r\n ͏a͏"},"expected":{"text":"éword　éé\n\n\u000b  👩‍👧ééé\n a"}}
+{"id":"mail.tidy/20261227/75","op":"mail.tidy","input":{"text":"⁠\ra\t­\r⁠é­\t\r\n͏‍\u000b​‍\u000b‍  \t\u000b\r\n　‌　\u000b  ­a"},"expected":{"text":"a\né\n\n　　\u000b  a"}}
+{"id":"mail.tidy/20261227/76","op":"mail.tidy","input":{"text":"\r‌\n​​\n\n\n"},"expected":{"text":""}}
+{"id":"mail.tidy/20261227/77","op":"mail.tidy","input":{"text":"\n\t\u000b⁠‌\n\n\n"},"expected":{"text":""}}
+{"id":"mail.tidy/20261227/78","op":"mail.tidy","input":{"text":"⁠é　word\f 👩‍👧‍ ‍word­­  \u000b　\n\n\n"},"expected":{"text":"é　word\f 👩‍👧 ‍word"}}
+{"id":"mail.tidy/20261227/79","op":"mail.tidy","input":{"text":"\f͏é\t"},"expected":{"text":"é\t"}}
+{"id":"mail.tidy/20261227/80","op":"mail.tidy","input":{"text":"word­\r\r\n⁠‌word­\t"},"expected":{"text":"word\n\nword"}}
+{"id":"mail.tidy/20261227/81","op":"mail.tidy","input":{"text":"⁠​  ‌\r\na\u000béa ‍\u000bword⁠"},"expected":{"text":"a\u000béa \u000bword"}}
+{"id":"mail.tidy/20261227/82","op":"mail.tidy","input":{"text":"‍word\t‍\n\n\nword\n\n\na "},"expected":{"text":"word\n\nword\n\na"}}
+{"id":"mail.tidy/20261227/83","op":"mail.tidy","input":{"text":"éworda\u000b é"},"expected":{"text":"éworda\u000b é"}}
+{"id":"mail.tidy/20261227/84","op":"mail.tidy","input":{"text":"\r\n "},"expected":{"text":""}}
+{"id":"mail.tidy/20261227/85","op":"mail.tidy","input":{"text":"﻿a👩‍👧é\t\n\n\n  \u000b‍\t　word👩‍👧⁠é͏\r\n word­﻿word"},"expected":{"text":"a👩‍👧é\n\n  \u000b\t　word👩‍👧é\n wordword"}}
+{"id":"mail.tidy/20261227/86","op":"mail.tidy","input":{"text":"\r‌‍⁠ \f\n\n\n‌­ ­\u000b﻿﻿\n͏👩‍👧\t‌‍é﻿‍"},"expected":{"text":"\n\n👩‍👧\té"}}
+{"id":"mail.tidy/20261227/87","op":"mail.tidy","input":{"text":"word ‍﻿​­\n\n\n\n\n\né👩‍👧͏​\n"},"expected":{"text":"word\n\né👩‍👧"}}
+{"id":"mail.tidy/20261227/88","op":"mail.tidy","input":{"text":"﻿👩‍👧\f\n  \r"},"expected":{"text":"👩‍👧"}}
+{"id":"mail.tidy/20261227/89","op":"mail.tidy","input":{"text":"éword͏  a"},"expected":{"text":"éword  a"}}
+{"id":"mail.tidy/20261227/90","op":"mail.tidy","input":{"text":"éworda  aaé\f\n\n\n\f‍   ­ ​⁠\r　‌\t a"},"expected":{"text":"éworda  aaé\n\n　\t a"}}
+{"id":"mail.tidy/20261227/91","op":"mail.tidy","input":{"text":"‌\t  \r\nwordéa\n\n\n　\r \r\n"},"expected":{"text":"wordéa"}}
+{"id":"mail.tidy/20261227/92","op":"mail.tidy","input":{"text":" \u000b ‌​word \r\n  　\té⁠\u000b\n"},"expected":{"text":"word\n  　\té\u000b"}}
+{"id":"mail.tidy/20261227/93","op":"mail.tidy","input":{"text":"\t 👩‍👧👩‍👧 é   \r\n\taé͏​͏ \r"},"expected":{"text":"👩‍👧👩‍👧 é\n\taé"}}
+{"id":"mail.tidy/20261227/94","op":"mail.tidy","input":{"text":"  \n­ ‍"},"expected":{"text":""}}
+{"id":"mail.tidy/20261227/95","op":"mail.tidy","input":{"text":"\n    ‍﻿ ‍\f👩‍👧\r\u000b"},"expected":{"text":"👩‍👧"}}
+{"id":"mail.tidy/20261227/96","op":"mail.tidy","input":{"text":"  \r\né‍\t\n\r\n　 ‍\r\f‍­­ 　⁠\f👩‍👧　\u000b"},"expected":{"text":"é\n\n\n\f 　\f👩‍👧"}}
+{"id":"mail.tidy/20261227/97","op":"mail.tidy","input":{"text":"a　‌ \f　   \r\n \r\n‍\f\n\n\né"},"expected":{"text":"a\n\né"}}
+{"id":"mail.tidy/20261227/98","op":"mail.tidy","input":{"text":"͏a\r\n\r\n\u000b ͏ \r\n\n é​­\n﻿　‍\t"},"expected":{"text":"a\n\n é"}}
+{"id":"mail.tidy/20261227/99","op":"mail.tidy","input":{"text":"word \r"},"expected":{"text":"word"}}
