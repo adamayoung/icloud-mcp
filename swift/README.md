@@ -17,8 +17,18 @@ Swift 6.4.4, language mode 6. CI (`.github/workflows/swift.yml`) runs `scripts/c
 
 ## Server and image
 
-`App` is an empty server so far: Hummingbird, answering `/healthz` with the same JSON as the
-TypeScript server, on `HOST` and `PORT` (default `0.0.0.0:3000`).
+`App` reads the same environment variables as the TypeScript server (see `ServerConfig`) and serves
+`/healthz` and `POST /mcp`, in protocol version 2026-07-28 and the earlier ones that start with
+`initialize`. Every request to `/mcp` goes through these steps, each in its own file:
+
+1. `HostCheck` (in `Endpoints.swift`): the `Host` must be in `ALLOWED_HOSTS`, when that is set.
+2. `Authenticator`: Basic credentials or an access token, and the limit on failed sign-ins. This is
+   before the body is read.
+3. `MCPEndpoint`: reads up to 1 MB, then makes an MCP server for this one request with its
+   credentials. Nothing is kept when it has been answered.
+
+Add a tool area to the server in `Modules.swift`. In debug builds only, `ICLOUD_DAV_URL` points
+calendar and contacts at a test server.
 
 ```sh
 swift run icloud-mcp                    # http://localhost:3000/healthz
@@ -26,8 +36,8 @@ scripts/build-release.sh                # Linux: stripped release binary in .bui
 docker build -f Dockerfile -t icloud-mcp-swift .build/image
 ```
 
-The image is `ubuntu:noble` plus `libcurl4`, `ca-certificates`, `tzdata` and `poppler-utils`, with
-the one binary, run as a non-root user. CI builds it and checks `/healthz` in a running container.
+The image is `ubuntu:noble` plus `libcurl4`, `libxml2`, `ca-certificates`, `tzdata` and
+`poppler-utils`, with the one binary, run as a non-root user. CI builds it and checks `/healthz` in a running container.
 It is not pushed or deployed anywhere.
 
 ## Modules
@@ -58,7 +68,8 @@ in the PR.
   `ICloudEndpoints` (credentials only go to `*.icloud.com` over HTTPS), `Change` and the diagnosis
   types. `ICloudEndpoints.testing(dav:)` and `HostRule.testServer(_:)` only exist in debug builds,
   so a release build cannot be pointed away from iCloud.
-- `ICloudMail`, `ICloudCalendar`, `ICloudContacts`, `AttachmentContent` and `DAVKit` have their
+- `DAVKit` is implemented, see below.
+- `ICloudMail`, `ICloudCalendar`, `ICloudContacts` and `AttachmentContent` have their
   public types and protocols. Only the vCard part of `ICloudContacts` is implemented so far. Tool
   targets depend on the protocols (`MailConnecting`, `CalendarProviding`, `ContactsProviding`,
   `AttachmentConverting`) and tests pass fakes, as the TypeScript factories do.
@@ -72,6 +83,16 @@ in the PR.
   confirm token to bind to.
 - Event times and recurrence ids are still the strings the tools show. `ICalRecurrence` now has
   the date types (`ICalTime`, `ICalDuration`, `ICalZone`) for them to become typed.
+
+## Tokens
+
+`ServerSupport` holds the sealed tokens: `TokenSealer` (OAuth client ids, codes, access and refresh
+tokens), `WriteConfirmer` (confirm tokens for writes, behind the `WriteConfirmations` protocol) and
+`UsedTokens` (ids of single-use tokens already spent, the only thing kept in memory). Layout, keys
+and hashes are those of the TypeScript server, so each server opens the other's tokens and nobody
+has to sign in again at cutover. `Tests/ServerSupportTests` holds that to the vectors in
+`test/fixtures/tokens`, which the TypeScript tests read too: they stand for tokens people already
+hold, so never mint new ones to make a test pass.
 
 ## Tokens
 
@@ -120,6 +141,8 @@ TypeScript server says about it.
 - `ToolTestSupport`: `ToolTester`, `FakeConfirmations` and `GoldenTools`, for the tool targets' tests.
 - `TestSupport`: helpers for tests. `RepoPaths.fixtures` is `test/fixtures/` at the repository
   root, shared with the TypeScript tests.
+- `DAVTestSupport`: `FakeICloud`, a fake at the DAV transport seam that records requests and answers
+  from routes. The DAV, calendar and contacts tests share it.
 - `ParityRunner` (`parity-runner`) and `RecurParity` (`recur-parity`): executables the Node
   comparison runners start. They are separate products and are never in the server image.
 - `RecurParityTests` runs the stored recurrence cases through `RecurParity`, so `swift test`
@@ -144,6 +167,27 @@ calendar module reads properties with `ContentLineKit` and builds `ICalEventTime
 
 Every file in `Sources/ICalRecurrence`, and `Sources/RecurParity/MiniCalendar.swift`, is ported
 from ical.js, carries its MPL-2.0 header and stays under that licence (`LICENSES/MPL-2.0.txt`).
+
+## DAVKit
+
+The WebDAV client that calendar and contacts share. `DAVClient` is made per tool call with that
+call's credentials and a service (`.calendar` or `.contacts`), which sets the start address, the
+home-set property, the multiget report and the content type.
+
+- Reads: `principalURL()`, `home()`, `propfind`, `report`, `multiget`, `resource(at:)` and
+  `syncCollection`. A `DAVMultistatus` holds the URL that answered and, for each response, the
+  properties of its `200 OK` propstats, found by local name.
+- Writes: `put` and `delete`, always conditional (`DAVPrecondition`), only for a single resource
+  inside the caller's own home (`DAVURL.requireResource`), and never following a redirect. The
+  caller passes the words for a failed write (`DAVWriteMessages`).
+- `download` is the one GET, for a managed attachment. A redirect to `*.icloud-content.com` is
+  followed without credentials, and none are sent after it.
+- Every request and every redirect hop is checked against `ICloudEndpoints.hostRule` before it is
+  sent. The transport (`DAVTransport`) never follows a redirect; `HTTPClientTransport` is the real
+  one, on AsyncHTTPClient, and tests pass a fake.
+- Errors are `ICloudError` in our own words: 401 is `authenticationRejected`, 404 `notFound`, 412
+  `changedSincePreview`, a write that timed out or got a 5xx `unconfirmedWrite`, anything else
+  `unavailable` with a status or a code. Nothing the server or the socket said is passed on.
 
 ## HTMLText
 
