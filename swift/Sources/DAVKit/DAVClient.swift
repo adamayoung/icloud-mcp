@@ -435,7 +435,7 @@ public actor DAVClient {
     }
 
     /// `512 B`, `1.5 KB`, `10.0 MB`: the same as the TypeScript server's messages.
-    static func formatBytes(_ bytes: Int) -> String {
+    public static func formatBytes(_ bytes: Int) -> String {
         if bytes < 1024 { return "\(bytes) B" }
         let value = bytes < 1024 * 1024 ? Double(bytes) / 1024 : Double(bytes) / (1024 * 1024)
         let tenths = Int((value * 10).rounded())

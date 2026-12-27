@@ -1,6 +1,8 @@
+import CalendarTools
 import ContactsTools
 import DAVKit
 import Foundation
+import ICloudCalendar
 import ICloudContacts
 import ICloudCore
 import ICloudMail
@@ -16,6 +18,9 @@ func toolModules(endpoints: ICloudEndpoints, transport: any DAVTransport) -> [an
     let userAgent = "\(App.name)/\(ServerVersion.current)"
     return [
         MailTools(mail: ICloudMailConnector(endpoints: endpoints)),
+        CalendarTools(
+            calendar: ICloudCalendarProvider(
+                endpoints: endpoints, transport: transport, userAgent: userAgent)),
         ContactsTools(
             contacts: ICloudContactsProvider(
                 endpoints: endpoints, transport: transport, userAgent: userAgent)),

@@ -10,30 +10,35 @@ public struct EventID: Sendable, Hashable, RawRepresentable {
     }
 }
 
-/// The address of a subscribed calendar's feed. It holds a secret token, so every way of turning
-/// it into text is redacted. Read `url` only to fetch the feed.
+/// The address of a subscribed calendar's feed, as iCloud gives it. It holds a secret token, so
+/// every way of turning it into text is redacted. Read `href` only to fetch the feed.
 public struct FeedURL: Sendable, Equatable, CustomStringConvertible, CustomDebugStringConvertible,
     CustomReflectable
 {
     private let box: Box
 
     public init(_ url: URL) {
-        box = Box(url: url)
+        box = Box(href: url.absoluteString)
     }
 
-    public var url: URL { box.url }
+    /// The address as text, which may not be a usable URL.
+    public init(href: String) {
+        box = Box(href: href)
+    }
+
+    public var href: String { box.href }
 
     public var description: String { "FeedURL([REDACTED])" }
     public var debugDescription: String { description }
     public var customMirror: Mirror { Mirror(self, children: [], displayStyle: .struct) }
 
-    public static func == (lhs: FeedURL, rhs: FeedURL) -> Bool { lhs.box.url == rhs.box.url }
+    public static func == (lhs: FeedURL, rhs: FeedURL) -> Bool { lhs.box.href == rhs.box.href }
 
     private final class Box: Sendable, CustomReflectable {
-        let url: URL
+        let href: String
 
-        init(url: URL) {
-            self.url = url
+        init(href: String) {
+            self.href = href
         }
 
         var customMirror: Mirror { Mirror(self, children: [], displayStyle: .class) }
@@ -68,8 +73,9 @@ public struct CalendarCollection: Sendable, Equatable {
         }
     }
 
-    /// Whether the calendar holds events (rather than only reminders).
-    public var holdsEvents: Bool { components.contains("VEVENT") }
+    /// Whether the calendar holds events (rather than only reminders). One that does not say what
+    /// it holds counts.
+    public var holdsEvents: Bool { components.isEmpty || components.contains("VEVENT") }
 
     public init(
         id: String,
@@ -428,18 +434,43 @@ public struct EventQuery: Sendable, Equatable {
     }
 }
 
+/// A calendar whose events could not be read this time, such as a subscribed feed that failed.
+public struct UnavailableCalendar: Sendable, Equatable {
+    public var calendarID: String
+    public var name: String?
+    /// Why, in words that are safe to show. Never holds the feed's address.
+    public var reason: String
+
+    public init(calendarID: String, name: String? = nil, reason: String) {
+        self.calendarID = calendarID
+        self.name = name
+        self.reason = reason
+    }
+}
+
+/// An event left out because its data is malformed, such as one with no valid start.
+public struct UnreadableEvent: Sendable, Equatable {
+    public var calendarID: String
+    public var calendarName: String?
+    public var title: String?
+
+    public init(calendarID: String, calendarName: String? = nil, title: String? = nil) {
+        self.calendarID = calendarID
+        self.calendarName = calendarName
+        self.title = title
+    }
+}
+
 /// Occurrences sorted by start, and what could not be read.
 public struct EventListing: Sendable, Equatable {
     public var events: [ExpandedEvent]
-    /// Calendars that could not be read, such as a subscribed feed that failed.
-    public var unavailableCalendars: [String]
-    /// The title, if known, of each event left out because it could not be read.
-    public var unreadableEvents: [String?]
+    public var unavailableCalendars: [UnavailableCalendar]
+    public var unreadableEvents: [UnreadableEvent]
 
     public init(
         events: [ExpandedEvent],
-        unavailableCalendars: [String] = [],
-        unreadableEvents: [String?] = []
+        unavailableCalendars: [UnavailableCalendar] = [],
+        unreadableEvents: [UnreadableEvent] = []
     ) {
         self.events = events
         self.unavailableCalendars = unavailableCalendars

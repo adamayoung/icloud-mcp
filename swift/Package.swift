@@ -90,8 +90,15 @@ let iCloud: [Target] =
     )
     + library(
         "ICloudCalendar",
-        ["ICloudCore", "DAVKit", "ContentLineKit", "ICalRecurrence", crypto],
-        tests: ["DAVTestSupport"]
+        [
+            "ICloudCore", "DAVKit", "ContentLineKit", "ICalRecurrence", crypto,
+            // For a subscribed calendar's feed, which is fetched without credentials.
+            .product(name: "AsyncHTTPClient", package: "async-http-client"),
+            .product(name: "NIOCore", package: "swift-nio"),
+            .product(name: "NIOHTTP1", package: "swift-nio"),
+            .product(name: "NIOPosix", package: "swift-nio"),
+        ],
+        tests: ["DAVTestSupport", "DAVKit", "ICloudCore"]
     )
     + library(
         "ICloudContacts",
@@ -124,7 +131,7 @@ let mcp: [Target] =
     + library(
         "CalendarTools",
         ["MCPToolKit", "JSONKit", "ICloudCore", "ICloudCalendar", "AttachmentContent"],
-        tests: toolTests
+        tests: toolTests + ["ICloudCalendar", "AttachmentContent", "DAVKit", "DAVTestSupport"]
     )
     + library(
         "ContactsTools",
@@ -149,8 +156,9 @@ let app: [Target] = [
     .executableTarget(
         name: "App",
         dependencies: [
-            "ICloudCore", "DAVKit", "JSONKit", "ServerSupport", "ICloudMail", "ICloudContacts",
-            "MCPToolKit", "OAuthServer", "MailTools", "CalendarTools", "ContactsTools", "AccountTools",
+            "ICloudCore", "DAVKit", "JSONKit", "ServerSupport", "ICloudMail", "ICloudCalendar",
+            "ICloudContacts", "MCPToolKit", "OAuthServer", "MailTools", "CalendarTools", "ContactsTools",
+            "AccountTools",
             .product(name: "Hummingbird", package: "hummingbird"),
             .product(name: "HTTPTypes", package: "swift-http-types"),
             .product(name: "Logging", package: "swift-log"),
