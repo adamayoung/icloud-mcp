@@ -93,7 +93,9 @@ struct AllFoldersSearcher<Client: IMAPReadClient>: Sendable {
             totalMatches += matches
             hits += dated
             if matches > dated.count { cappedFolders.append(.init(folder: folder, matches: matches)) }
-            if let index = workers.firstIndex(where: { $0.worker === worker }) { workers[index].consecutiveFailures = 0 }
+            if let index = workers.firstIndex(where: { $0.worker === worker }) {
+                workers[index].consecutiveFailures = 0
+            }
         }
 
         func failed(_ folder: String, error: any Error, by worker: Worker) {
@@ -203,7 +205,8 @@ struct AllFoldersSearcher<Client: IMAPReadClient>: Sendable {
         _ started: ContinuousClock.Instant, onlyIfWork: Bool
     ) async {
         guard await progress.begin(worker, onlyIfWork: onlyIfWork) else { return }
-        while let folder = await progress.next(for: worker, outOfTime: now() - started >= criteria.timeBudget) {
+        while let folder = await progress.next(for: worker, outOfTime: now() - started >= criteria.timeBudget)
+        {
             do {
                 let reader = worker.reader
                 try await reader.examine(folder.path)
@@ -212,7 +215,9 @@ struct AllFoldersSearcher<Client: IMAPReadClient>: Sendable {
                 var dated: [Hit] = []
                 if !kept.isEmpty {
                     dated = try await reader.fetch(kept, .internalDate).map {
-                        Hit(folder: folder.path, uid: $0.uid, received: $0.internalDate ?? Date(timeIntervalSince1970: 0))
+                        Hit(
+                            folder: folder.path, uid: $0.uid,
+                            received: $0.internalDate ?? Date(timeIntervalSince1970: 0))
                     }
                 }
                 await progress.found(folder.path, matches: uids.count, dated: dated, by: worker)
@@ -248,7 +253,9 @@ struct AllFoldersSearcher<Client: IMAPReadClient>: Sendable {
         var readers = readers
         // Usually one round. Another is needed when a connection fails after the others ran out of work.
         while await work.hasPending {
-            guard !readers.isEmpty else { throw await work.failure ?? IMAPFailure.noAnswer(code: "NO_CONNECTION") }
+            guard !readers.isEmpty else {
+                throw await work.failure ?? IMAPFailure.noAnswer(code: "NO_CONNECTION")
+            }
             readers = try await withThrowingTaskGroup(of: MailReader<Client>?.self) { group in
                 for reader in readers {
                     group.addTask {
@@ -277,7 +284,9 @@ struct AllFoldersSearcher<Client: IMAPReadClient>: Sendable {
         let summaries = await work.summaries
         // A message deleted between the two passes just drops out of the page.
         return page.compactMap { hit in
-            summaries[PageWork.Key(folder: hit.folder, uid: hit.uid)].map { FolderMessage(folder: hit.folder, summary: $0) }
+            summaries[PageWork.Key(folder: hit.folder, uid: hit.uid)].map {
+                FolderMessage(folder: hit.folder, summary: $0)
+            }
         }
     }
 
@@ -328,7 +337,8 @@ struct AllFoldersSearcher<Client: IMAPReadClient>: Sendable {
         } else {
             scope = all.filter {
                 $0.selectable
-                    && (criteria.includeTrashAndJunk || !noisySpecialUse.contains(($0.specialUse ?? "").lowercased()))
+                    && (criteria.includeTrashAndJunk
+                        || !noisySpecialUse.contains(($0.specialUse ?? "").lowercased()))
             }
         }
         scope.removeAll { folder in criteria.excludeFolders.contains { isAtOrUnder(folder, $0) } }

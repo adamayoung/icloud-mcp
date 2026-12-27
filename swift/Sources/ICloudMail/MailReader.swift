@@ -56,7 +56,8 @@ final class MailReader<Client: IMAPReadClient>: Sendable {
                     path: folder.path,
                     name: folder.delimiter.isEmpty
                         ? folder.path
-                        : String(folder.path.split(separator: folder.delimiter).last ?? Substring(folder.path)),
+                        : String(
+                            folder.path.split(separator: folder.delimiter).last ?? Substring(folder.path)),
                     delimiter: folder.delimiter, specialUse: folder.specialUse,
                     subscribed: folder.subscribed, selectable: folder.selectable,
                     messages: folder.messages, unseen: folder.unseen)
@@ -95,7 +96,9 @@ final class MailReader<Client: IMAPReadClient>: Sendable {
     }
 
     /// FETCH in chunks, so no command line names more than ``fetchChunk`` UIDs.
-    func fetch(_ uids: [UInt32], _ items: IMAPFetchItems, headers: [String] = []) async throws -> [IMAPMessage] {
+    func fetch(_ uids: [UInt32], _ items: IMAPFetchItems, headers: [String] = []) async throws
+        -> [IMAPMessage]
+    {
         var messages: [IMAPMessage] = []
         var rest = uids[...]
         while !rest.isEmpty {
@@ -146,7 +149,10 @@ final class MailReader<Client: IMAPReadClient>: Sendable {
         async throws -> IMAPMessage
     {
         try await examine(folder)
-        guard let message = try await client.fetch(uids: [uid], items: items, headers: headers).first(where: { $0.uid == uid })
+        guard
+            let message = try await client.fetch(uids: [uid], items: items, headers: headers).first(where: {
+                $0.uid == uid
+            })
         else { throw ICloudError.notFound("No message with UID \(uid) in \"\(folder)\"") }
         return message
     }
@@ -157,7 +163,8 @@ final class MailReader<Client: IMAPReadClient>: Sendable {
         let read = try await body(uid: uid, sections: layout.body, maxCharacters: maxBodyCharacters)
         let cut = read.body.truncated(toUTF16: maxBodyCharacters)
         return MailMessage(
-            folder: folder, summary: Self.summary(fetched), cc: fetched.envelope.cc, bcc: fetched.envelope.bcc,
+            folder: folder, summary: Self.summary(fetched), cc: fetched.envelope.cc,
+            bcc: fetched.envelope.bcc,
             replyTo: fetched.envelope.replyTo, inReplyTo: fetched.envelope.inReplyTo, bodyFormat: read.format,
             body: cut.text, bodyTruncated: cut.truncated || read.incomplete,
             attachments: layout.attachments.map(\.info))
@@ -184,7 +191,8 @@ final class MailReader<Client: IMAPReadClient>: Sendable {
                     break
                 }
                 let html = part.kind == .html
-                let raw = try await downloadText(uid: uid, part: part, maxBytes: html ? budget : min(budget, Self.maxBodyPartBytes))
+                let raw = try await downloadText(
+                    uid: uid, part: part, maxBytes: html ? budget : min(budget, Self.maxBodyPartBytes))
                 budget -= raw.bytes
                 if raw.cut { incomplete = true }
                 var source = raw.text
@@ -234,7 +242,8 @@ final class MailReader<Client: IMAPReadClient>: Sendable {
         }
         let decoded = MIMEDecoding.transferDecoded(stored, encoding: part.encoding)
         // Cut on the wire (the stored size says there was more) or after decoding.
-        let cut = decoded.count > maxBytes || (stored.count >= asked && (part.size ?? stored.count) > maxBytes)
+        let cut =
+            decoded.count > maxBytes || (stored.count >= asked && (part.size ?? stored.count) > maxBytes)
         var string = MIMEDecoding.text(decoded.prefix(maxBytes), charset: part.charset)
         if part.flowed { string = MIMEDecoding.unflowed(string, delSp: part.delSp) }
         return (string, decoded.count, cut)
@@ -250,7 +259,8 @@ final class MailReader<Client: IMAPReadClient>: Sendable {
         let layout = MessageLayout(try await fetchOne(folder, uid, .bodyStructure).structure)
         guard let attachment = layout.attachments.first(where: { $0.info.part == part }) else {
             throw ICloudError.notFound(
-                "Message \(uid) has no attachment with part \"\(part)\". Use mail_get_attachments to list them.")
+                "Message \(uid) has no attachment with part \"\(part)\". Use mail_get_attachments to list them."
+            )
         }
         // The structure gives the encoded size. Only refuse on it when the attachment must be over
         // the limit; the exact check is on the decoded bytes below.
@@ -263,7 +273,9 @@ final class MailReader<Client: IMAPReadClient>: Sendable {
         }
         // Text attachments stay bytes: the caller decodes them with their charset.
         let data = MIMEDecoding.transferDecoded(stored, encoding: attachment.encoding)
-        if data.count > maxBytes || stored.count > encodedLimit { throw Self.tooLarge(max(data.count, maxBytes + 1), limit: maxBytes) }
+        if data.count > maxBytes || stored.count > encodedLimit {
+            throw Self.tooLarge(max(data.count, maxBytes + 1), limit: maxBytes)
+        }
         return DownloadedMailAttachment(info: attachment.info, charset: attachment.charset, data: data)
     }
 
@@ -338,10 +350,12 @@ final class MailReader<Client: IMAPReadClient>: Sendable {
     func replySource(in folder: String, uid: UInt32) async throws -> MailReplySource {
         let ref = try await messageRef(in: folder, uid: uid)
         let full = try await message(in: folder, uid: uid, maxBodyCharacters: Self.quoteMaxCharacters)
-        let headers = try await client.fetch(uids: [uid], items: [], headers: ["References"]).first?.headers ?? ""
+        let headers =
+            try await client.fetch(uids: [uid], items: [], headers: ["References"]).first?.headers ?? ""
         let references = Self.header("references", in: headers)
         return MailReplySource(
-            ref: ref, messageID: full.summary.messageID, references: references?.isEmpty == false ? references : nil,
+            ref: ref, messageID: full.summary.messageID,
+            references: references?.isEmpty == false ? references : nil,
             replyTo: full.replyTo, to: full.summary.to, cc: full.cc, body: full.body)
     }
 
@@ -378,6 +392,7 @@ extension IMAPSearchQuery {
     init(_ search: MailSearch) {
         self.init(
             since: search.since, before: search.before, from: search.from, to: search.to,
-            subject: search.subject, text: search.text, unseen: search.unreadOnly, flagged: search.flaggedOnly)
+            subject: search.subject, text: search.text, unseen: search.unreadOnly, flagged: search.flaggedOnly
+        )
     }
 }

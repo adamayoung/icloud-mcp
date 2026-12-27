@@ -29,7 +29,8 @@ final class MailWriter<Client: IMAPWriteClient>: Sendable {
             try await client.store(flag, add: on, uid: message.uid)
         } catch IMAPFailure.refused {
             throw ICloudError.refused(
-                "iCloud did not apply the change. Check the message with mail_read_message before trying again.")
+                "iCloud did not apply the change. Check the message with mail_read_message before trying again."
+            )
         } catch IMAPFailure.noAnswer {
             throw ICloudError.unconfirmedWrite(
                 "iCloud did not confirm the change; it may or may not have been applied. Check the message "
@@ -53,7 +54,8 @@ final class MailWriter<Client: IMAPWriteClient>: Sendable {
 
         if capabilities.contains("MOVE") {
             do {
-                return MailMoveResult(folder: destination, uid: try await client.move(uid: message.uid, to: destination))
+                return MailMoveResult(
+                    folder: destination, uid: try await client.move(uid: message.uid, to: destination))
             } catch IMAPFailure.refused {
                 throw ICloudError.refused("iCloud did not move the message, so it was left in place.")
             } catch IMAPFailure.noAnswer {
@@ -62,7 +64,8 @@ final class MailWriter<Client: IMAPWriteClient>: Sendable {
         }
         guard capabilities.contains("UIDPLUS") else {
             throw ICloudError.refused(
-                "iCloud did not offer MOVE or UIDPLUS, so the message cannot be moved safely. Nothing was changed.")
+                "iCloud did not offer MOVE or UIDPLUS, so the message cannot be moved safely. Nothing was changed."
+            )
         }
 
         let copied: UInt32?
@@ -90,7 +93,8 @@ final class MailWriter<Client: IMAPWriteClient>: Sendable {
         } catch IMAPFailure.noAnswer {
             throw ICloudError.unconfirmedWrite(
                 "The message was copied to \"\(destination)\" but iCloud did not confirm removing the "
-                    + "original, so it may be in both folders: check \"\(message.folder)\" before trying again.")
+                    + "original, so it may be in both folders: check \"\(message.folder)\" before trying again."
+            )
         }
         return MailMoveResult(folder: destination, uid: copied)
     }
@@ -99,7 +103,8 @@ final class MailWriter<Client: IMAPWriteClient>: Sendable {
     func saveDraft(_ draft: MailDraft, in draftsFolder: String) async throws -> MailMoveResult {
         let content = try DraftComposer.message(draft)
         do {
-            return MailMoveResult(folder: draftsFolder, uid: try await client.appendDraft(content, to: draftsFolder))
+            return MailMoveResult(
+                folder: draftsFolder, uid: try await client.appendDraft(content, to: draftsFolder))
         } catch IMAPFailure.refused {
             throw ICloudError.refused(
                 "iCloud did not save the draft. Check Drafts with mail_search_messages before trying again.")

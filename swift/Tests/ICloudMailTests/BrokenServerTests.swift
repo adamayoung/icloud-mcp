@@ -10,7 +10,8 @@ import Testing
 /// code and never as a wrong password; a write that got no answer is reported as unconfirmed;
 /// nothing is retried, replayed or reconnected; and the wait and the memory used are bounded.
 struct BrokenServerTests {
-    private static let account = try? AppleCredentials(appleID: "you@icloud.com", appPassword: "secret-app-password")
+    private static let account = try? AppleCredentials(
+        appleID: "you@icloud.com", appPassword: "secret-app-password")
 
     private static func limits() -> IMAPConnection.Limits {
         var limits = IMAPConnection.Limits()
@@ -25,7 +26,8 @@ struct BrokenServerTests {
     }
 
     private static func connector(_ server: ScriptedServer) -> ICloudMailConnector {
-        ICloudMailConnector(host: "127.0.0.1", port: server.port, security: .plaintextForTests, limits: limits())
+        ICloudMailConnector(
+            host: "127.0.0.1", port: server.port, security: .plaintextForTests, limits: limits())
     }
 
     /// Runs `work`, expecting "could not reach iCloud" with this code, and never the credentials.
@@ -199,11 +201,14 @@ struct BrokenServerTests {
     // MARK: Writes
 
     private static let ref = MessageRef(
-        folder: "INBOX", uid: 7, uidValidity: 1, subject: "Hi", from: [], date: nil, seen: false, flagged: false,
+        folder: "INBOX", uid: 7, uidValidity: 1, subject: "Hi", from: [], date: nil, seen: false,
+        flagged: false,
         draft: false)
 
     /// A server that works until it sees a command starting with `dropOn`, then hangs up.
-    private static func server(dropOn: String, capabilities: String = "IMAP4rev1 UIDPLUS") throws -> ScriptedServer {
+    private static func server(dropOn: String, capabilities: String = "IMAP4rev1 UIDPLUS") throws
+        -> ScriptedServer
+    {
         try ScriptedServer { peer in
             guard peer.logIn(capabilities: capabilities) else { return }
             while let next = peer.command() {
@@ -296,7 +301,8 @@ struct BrokenServerTests {
         let commands = server.received.map { $0.split(separator: " ").dropFirst().joined(separator: " ") }
         #expect(
             commands.drop { !$0.hasPrefix("SELECT") } == [
-                "SELECT \"INBOX\"", "UID COPY 7 \"Archive\"", "UID STORE 7 +FLAGS.SILENT (\\Deleted)", "UID EXPUNGE 7",
+                "SELECT \"INBOX\"", "UID COPY 7 \"Archive\"", "UID STORE 7 +FLAGS.SILENT (\\Deleted)",
+                "UID EXPUNGE 7",
                 "LOGOUT",
             ])
     }

@@ -55,7 +55,8 @@ enum IMAPConversions {
             keys.append(make(ByteBuffer(string: value)))
         }
         if let range = query.uids {
-            let uids = MessageIdentifierRange(UID(rawValue: range.lowerBound)...UID(rawValue: range.upperBound))
+            let uids = MessageIdentifierRange(
+                UID(rawValue: range.lowerBound)...UID(rawValue: range.upperBound))
             keys.append(.uid(.set(MessageIdentifierSetNonEmpty(range: uids))))
         }
         if query.unseen { keys.append(.unseen) }
@@ -114,10 +115,13 @@ enum IMAPConversions {
             date: envelope.date.flatMap { MessageDate.parse(String($0)) },
             from: addresses(envelope.from), to: addresses(envelope.to), cc: addresses(envelope.cc),
             bcc: addresses(envelope.bcc), replyTo: addresses(envelope.reply),
-            messageID: envelope.messageID.map { String($0) }, inReplyTo: envelope.inReplyTo.map { String($0) })
+            messageID: envelope.messageID.map { String($0) }, inReplyTo: envelope.inReplyTo.map { String($0) }
+        )
     }
 
-    private static func string(_ buffer: ByteBuffer) -> String { String(decoding: buffer.readableBytesView, as: UTF8.self) }
+    private static func string(_ buffer: ByteBuffer) -> String {
+        String(decoding: buffer.readableBytesView, as: UTF8.self)
+    }
 
     /// Addresses in order. A group's members are listed; the group's name is not an address.
     static func addresses(_ list: [EmailAddressListElement]) -> [MailAddress] {
@@ -149,7 +153,8 @@ enum IMAPConversions {
         let part = path.isEmpty ? nil : path.map(String.init).joined(separator: ".")
         switch structure {
         case .multipart(let multipart):
-            var node = IMAPBodyNode(type: "multipart/\(String(multipart.mediaSubtype).lowercased())", part: part)
+            var node = IMAPBodyNode(
+                type: "multipart/\(String(multipart.mediaSubtype).lowercased())", part: part)
             if let more = multipart.extension {
                 node.parameters = lowercasedKeys(more.parameters)
                 apply(more.dispositionAndLanguage?.disposition, to: &node)
@@ -204,7 +209,9 @@ enum IMAPConversions {
 
 /// Parses the Date header of a message (RFC 5322, and the old forms mail still carries).
 enum MessageDate {
-    private static let months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+    private static let months = [
+        "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
+    ]
     private static let zones = [
         "ut": 0, "utc": 0, "gmt": 0, "z": 0, "est": -300, "edt": -240, "cst": -360, "cdt": -300, "mst": -420,
         "mdt": -360, "pst": -480, "pdt": -420,
@@ -219,7 +226,11 @@ enum MessageDate {
             let month = months.firstIndex(of: fields[1].prefix(3).lowercased()), var year = Int(fields[2])
         else { return nil }
         // Two-digit years, as RFC 5322 reads them.
-        if fields[2].count <= 2 { year += year < 50 ? 2000 : 1900 } else if fields[2].count == 3 { year += 1900 }
+        if fields[2].count <= 2 {
+            year += year < 50 ? 2000 : 1900
+        } else if fields[2].count == 3 {
+            year += 1900
+        }
         let clock = fields[3].split(separator: ":").map { Int($0) }
         guard clock.count == 2 || clock.count == 3, let hour = clock[0], let minute = clock[1],
             let second = clock.count == 3 ? clock[2] : 0, (0...23).contains(hour), (0...59).contains(minute),
@@ -228,7 +239,9 @@ enum MessageDate {
         var offset = 0
         if fields.count > 4 {
             let zone = fields[4]
-            if let sign = zone.first, sign == "+" || sign == "-", zone.count == 5, let digits = Int(zone.dropFirst()) {
+            if let sign = zone.first, sign == "+" || sign == "-", zone.count == 5,
+                let digits = Int(zone.dropFirst())
+            {
                 offset = (digits / 100 * 60 + digits % 100) * (sign == "-" ? -1 : 1)
             } else {
                 offset = zones[zone.lowercased()] ?? 0
@@ -236,7 +249,8 @@ enum MessageDate {
         }
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
-        let components = DateComponents(year: year, month: month + 1, day: day, hour: hour, minute: minute, second: second)
+        let components = DateComponents(
+            year: year, month: month + 1, day: day, hour: hour, minute: minute, second: second)
         guard let date = calendar.date(from: components),
             calendar.component(.day, from: date) == day || second == 60
         else { return nil }

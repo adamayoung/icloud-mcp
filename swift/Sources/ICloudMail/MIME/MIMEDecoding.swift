@@ -142,8 +142,11 @@ enum MIMEDecoding {
     private static func iconvToUTF8(_ data: Data, from charset: String) -> Data? {
         // Only names that look like charset names reach the C library.
         guard charset.utf8.count <= 40,
-            charset.utf8.allSatisfy({ $0 < 0x80 && (Character(UnicodeScalar($0)).isLetter
-                || Character(UnicodeScalar($0)).isNumber || "-_.:()".utf8.contains($0)) })
+            charset.utf8.allSatisfy({
+                $0 < 0x80
+                    && (Character(UnicodeScalar($0)).isLetter
+                        || Character(UnicodeScalar($0)).isNumber || "-_.:()".utf8.contains($0))
+            })
         else { return nil }
         let descriptor = iconv_open("UTF-8", charset)
         guard let descriptor, descriptor != iconv_t(bitPattern: -1) else { return nil }

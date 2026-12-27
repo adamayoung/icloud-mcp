@@ -72,7 +72,9 @@ struct DovecotWriteTests {
         try raw.command("CREATE Archive")
         let uid = try raw.append(message)
         let connector = Dovecot.connector()
-        var ref = try await connector.withWriteSession(account) { try await $0.messageRef(in: "INBOX", uid: uid) }
+        var ref = try await connector.withWriteSession(account) {
+            try await $0.messageRef(in: "INBOX", uid: uid)
+        }
         ref.uidValidity &+= 1
         let stale = ref
         await #expect(throws: ICloudError.self) {
@@ -82,7 +84,9 @@ struct DovecotWriteTests {
         #expect(try raw.uids(in: "Archive").isEmpty)
 
         // A destination that does not exist: nothing is removed.
-        let fresh = try await connector.withWriteSession(account) { try await $0.messageRef(in: "INBOX", uid: uid) }
+        let fresh = try await connector.withWriteSession(account) {
+            try await $0.messageRef(in: "INBOX", uid: uid)
+        }
         await #expect(throws: ICloudError.self) {
             try await connector.withWriteSession(account) { try await $0.move(fresh, to: "Nowhere") }
         }

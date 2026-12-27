@@ -77,7 +77,8 @@ final class IMAPConnection: Sendable {
         // A failed connection is closed at once, so a write that is stuck fails too.
         let inbox = Inbox(limit: limits.buffered) { channel.channel.close(promise: nil) }
         let (released, release) = AsyncStream<Never>.makeStream()
-        let (writers, writer) = AsyncStream<NIOAsyncChannelOutboundWriter<IMAPClientHandler.OutboundIn>>.makeStream()
+        let (writers, writer) = AsyncStream<NIOAsyncChannelOutboundWriter<IMAPClientHandler.OutboundIn>>
+            .makeStream()
         // `executeThenClose` closes the socket when its closure ends, whichever way it ends. This
         // task keeps it open until `close()`, or until the server hangs up.
         let lifetime = Task {
@@ -128,7 +129,9 @@ final class IMAPConnection: Sendable {
         await lifetime.value
     }
 
-    private static func connect(host: String, port: Int, security: Security, limits: Limits) async throws -> Channel {
+    private static func connect(host: String, port: Int, security: Security, limits: Limits) async throws
+        -> Channel
+    {
         let tls: NIOSSLContext?
         switch security {
         case .tls: tls = try NIOSSLContext(configuration: .clientDefault)
@@ -162,7 +165,9 @@ final class IMAPConnection: Sendable {
         if error is NIOSSLError || error is BoringSSLError { return "TLS_FAILED" }
         if error is NIOConnectionError { return "CONNECT_FAILED" }
         if let channel = error as? ChannelError, case .connectTimeout = channel { return "CONNECT_TIMEOUT" }
-        if error is IMAPDecoderError || error is ParserError || error is TooMuchRecursion { return "BAD_RESPONSE" }
+        if error is IMAPDecoderError || error is ParserError || error is TooMuchRecursion {
+            return "BAD_RESPONSE"
+        }
         if error is NIOTooManyBytesError || error is ByteToMessageDecoderError.PayloadTooLargeError
             || error is ExceededMaximumMessageAttributesError || error is ExceededMaximumBodySizeError
             || error is ExceededLiteralSizeLimitError
@@ -199,12 +204,14 @@ final class IMAPConnection: Sendable {
     }
 
     /// APPEND of one message with the given flags. The message is sent as one literal.
-    func append(_ message: Data, to mailbox: MailboxName, flags: [Flag]) async throws -> TaggedResponse.State {
+    func append(_ message: Data, to mailbox: MailboxName, flags: [Flag]) async throws -> TaggedResponse.State
+    {
         try await exchange(timeout: limits.command, onResponse: { _ in }) { tag in
             let options = AppendOptions(flagList: flags)
             let parts: [AppendCommand] = [
                 .start(tag: tag, appendingTo: mailbox),
-                .beginMessage(message: AppendMessage(options: options, data: AppendData(byteCount: message.count))),
+                .beginMessage(
+                    message: AppendMessage(options: options, data: AppendData(byteCount: message.count))),
                 .messageBytes(ByteBuffer(bytes: message)),
                 .endMessage,
                 .finish,
@@ -214,7 +221,8 @@ final class IMAPConnection: Sendable {
     }
 
     private func exchange(
-        timeout: Duration, onResponse: (Response) throws -> Void, send: @Sendable (Command.Tag) async throws -> Void
+        timeout: Duration, onResponse: (Response) throws -> Void,
+        send: @Sendable (Command.Tag) async throws -> Void
     ) async throws -> TaggedResponse.State {
         try inbox.checkUsable()
         guard let tag = Command.Tag("A\(nextTag.add(1, ordering: .relaxed).oldValue)") else {
@@ -344,7 +352,9 @@ final class IMAPConnection: Sendable {
                     guard state.head < state.responses.count else { return nil }
                     let response = state.responses[state.head]
                     state.head += 1
-                    if case .fetch(.streamingBytes(let bytes)) = response { state.bytes -= bytes.readableBytes }
+                    if case .fetch(.streamingBytes(let bytes)) = response {
+                        state.bytes -= bytes.readableBytes
+                    }
                     if state.head == state.responses.count {
                         state.responses.removeAll(keepingCapacity: true)
                         state.head = 0

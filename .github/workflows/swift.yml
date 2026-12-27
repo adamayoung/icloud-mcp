@@ -34,6 +34,14 @@ jobs:
             swift-6.4.4-${{ runner.os }}-${{ hashFiles('swift/Package.swift', 'swift/Package.resolved') }}-
             swift-6.4.4-${{ runner.os }}-
 
+      # A real IMAP server for the mail tests. Like iCloud it offers no MOVE, so moves take the
+      # copy-then-remove path. It listens on 127.0.0.1 only and holds no real mail.
+      - name: Start Dovecot for the mail tests
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends dovecot-imapd
+          swift/scripts/mail-test-server.sh start >> "$GITHUB_ENV"
+
       - name: Lint, build with warnings as errors, test
         run: swift/scripts/check.sh
 

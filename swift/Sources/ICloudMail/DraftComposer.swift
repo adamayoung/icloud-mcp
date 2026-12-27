@@ -6,7 +6,8 @@ import ICloudCore
 enum DraftComposer {
     /// An RFC 5322 message: plain text, UTF-8, base64 body.
     static func message(_ draft: MailDraft, now: Date = Date(), messageID: String? = nil) throws -> Data {
-        let domain = draft.from.split(separator: "@", omittingEmptySubsequences: false).dropFirst().first.map(String.init)
+        let domain = draft.from.split(separator: "@", omittingEmptySubsequences: false).dropFirst().first.map(
+            String.init)
         var headers: [(String, String)] = [
             ("From", draft.from),
             ("Date", date(now)),
@@ -17,7 +18,9 @@ enum DraftComposer {
         if !draft.cc.isEmpty { headers.append(("Cc", draft.cc.joined(separator: ", "))) }
         if !draft.bcc.isEmpty { headers.append(("Bcc", draft.bcc.joined(separator: ", "))) }
         if let inReplyTo = draft.inReplyTo { headers.append(("In-Reply-To", inReplyTo)) }
-        if !draft.references.isEmpty { headers.append(("References", draft.references.joined(separator: " "))) }
+        if !draft.references.isEmpty {
+            headers.append(("References", draft.references.joined(separator: " ")))
+        }
         headers += [
             ("MIME-Version", "1.0"),
             ("Content-Type", "text/plain; charset=utf-8"),
@@ -25,10 +28,12 @@ enum DraftComposer {
             // Lets Apple Mail open it as an editable draft.
             ("X-Uniform-Type-Identifier", "com.apple.mail-draft"),
         ]
-        for (name, value) in headers where value.unicodeScalars.contains(where: { $0 == "\r" || $0 == "\n" }) {
+        for (name, value) in headers where value.unicodeScalars.contains(where: { $0 == "\r" || $0 == "\n" })
+        {
             throw ICloudError.refused("Header \(name) contains a line break")
         }
-        let text = draft.body.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\n", with: "\r\n")
+        let text = draft.body.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(
+            of: "\n", with: "\r\n")
         let body = Data(text.utf8).base64EncodedString()
         var lines: [Substring] = []
         var rest = body[...]
@@ -51,7 +56,9 @@ enum DraftComposer {
 
     private static func randomHex(_ bytes: Int) -> String {
         var generator = SystemRandomNumberGenerator()
-        return (0..<bytes).map { _ in String(format: "%02x", UInt8.random(in: .min ... .max, using: &generator)) }.joined()
+        return (0..<bytes).map { _ in
+            String(format: "%02x", UInt8.random(in: .min ... .max, using: &generator))
+        }.joined()
     }
 
     /// RFC 2047 encodes a header value if it is not plain printable ASCII.

@@ -18,7 +18,8 @@ struct IMAPMailReadSession<Client: IMAPReadClient>: MailReadSession {
         get async {
             let identity = await reader.client.serverIdentity()
             return MailServerInfo(
-                capabilities: await reader.client.capabilities(), name: identity.name, vendor: identity.vendor,
+                capabilities: await reader.client.capabilities(), name: identity.name,
+                vendor: identity.vendor,
                 version: identity.version)
         }
     }
@@ -75,7 +76,9 @@ struct IMAPMailWriteSession<Client: IMAPWriteClient>: MailWriteSession {
 
     var serverInfo: MailServerInfo { get async { await reads.serverInfo } }
     func folders() async throws -> [MailFolder] { try await reads.folders() }
-    func mailboxState(of folder: String) async throws -> MailboxState { try await reads.mailboxState(of: folder) }
+    func mailboxState(of folder: String) async throws -> MailboxState {
+        try await reads.mailboxState(of: folder)
+    }
     func search(_ search: MailSearch) async throws -> MailSearchPage { try await reads.search(search) }
 
     func message(in folder: String, uid: UInt32, maxBodyCharacters: Int) async throws -> MailMessage {

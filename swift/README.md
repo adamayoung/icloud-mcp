@@ -69,7 +69,8 @@ in the PR.
   types. `ICloudEndpoints.testing(dav:)` and `HostRule.testServer(_:)` only exist in debug builds,
   so a release build cannot be pointed away from iCloud.
 - `DAVKit` is implemented, see below.
-- `ICloudMail`, `ICloudCalendar`, `ICloudContacts` and `AttachmentContent` have their
+- `ICloudMail` is implemented, see "Mail" below.
+- `ICloudCalendar`, `ICloudContacts` and `AttachmentContent` have their
   public types and protocols. Only the vCard part of `ICloudContacts` is implemented so far. Tool
   targets depend on the protocols (`MailConnecting`, `CalendarProviding`, `ContactsProviding`,
   `AttachmentConverting`) and tests pass fakes, as the TypeScript factories do.
@@ -84,15 +85,37 @@ in the PR.
 - Event times and recurrence ids are still the strings the tools show. `ICalRecurrence` now has
   the date types (`ICalTime`, `ICalDuration`, `ICalZone`) for them to become typed.
 
-## Tokens
+## Mail
 
-`ServerSupport` holds the sealed tokens: `TokenSealer` (OAuth client ids, codes, access and refresh
-tokens), `WriteConfirmer` (confirm tokens for writes, behind the `WriteConfirmations` protocol) and
-`UsedTokens` (ids of single-use tokens already spent, the only thing kept in memory). Layout, keys
-and hashes are those of the TypeScript server, so each server opens the other's tokens and nobody
-has to sign in again at cutover. `Tests/ServerSupportTests` holds that to the vectors in
-`test/fixtures/tokens`, which the TypeScript tests read too: they stand for tokens people already
-hold, so never mint new ones to make a test pass.
+`ICloudMail` talks IMAP with a small client of its own, built on Apple's swift-nio-imap parser and
+encoder. No mail library is used: the package holds no SMTP code at all, and the client logs nothing.
+`ICloudMailConnector` is the real `MailConnecting`; sign-in uses its `verifyLogin`.
+
+- `IMAP/IMAPClient.swift` is the seam: `IMAPReadClient` and `IMAPWriteClient` list every IMAP
+  operation the mail code may use. `MailReader`, `MailWriter` and `AllFoldersSearcher` are written
+  against them and tested with `FakeIMAP`.
+- `IMAP/IMAPSession.swift` is the only file that builds IMAP commands, and its header lists them
+  all. Bodies are fetched with `BODY.PEEK` under `EXAMINE`. Only `\Seen` and `\Flagged` can be set.
+  The one expunge is `removeCopied`: `UID EXPUNGE` of one UID, after `COPYUID` confirmed the copy,
+  only with UIDPLUS; if the server refuses it, the `\Deleted` mark is taken off again. Read tools get
+  `ReadOnlyIMAPSession`, which cannot reach a write.
+- `IMAP/IMAPConnection.swift` is one connection: TLS with certificate and host name checks, a
+  timeout on the connect, the greeting and every command, and limits on line, literal and buffered
+  sizes. It never reconnects and never sends a command twice. After any failure it is closed and
+  every later call fails without touching the network, so a write that got no answer is reported
+  as unconfirmed (`ICloudError.unconfirmedWrite`) and never replayed.
+- Errors carry a short code (`TIMEOUT`, `CONNECTION_CLOSED`, `RESPONSE_TOO_LARGE`...) and never
+  the server's text, the Apple ID or the password, which is read in one place: the LOGIN command.
+- iCloud has no SPECIAL-USE, so Trash, Archive, Drafts, Sent and Junk are found by their English
+  names (`IMAPConversions.specialUse`). imapflow knows more languages; iCloud's own folders are
+  always named in English.
+- `Tests/ICloudMailTests/MailSafetyTests.swift` holds the mail rules by reading the source (no
+  SMTP, no stray expunge or `\Deleted`, no fetch without PEEK). Keep the rule when it fails.
+- `BrokenServerTests` plays a broken server from a script: silence, a dropped connection, nonsense,
+  far too much data, a write with no answer.
+- The `Dovecot…Tests` run the public API against a real IMAP server and are skipped without one.
+  `scripts/mail-test-server.sh start` runs a throwaway Dovecot that, like iCloud, offers no MOVE;
+  then `export ICLOUD_MAIL_TEST_IMAP=127.0.0.1:11143`. CI does this.
 
 ## Tokens
 

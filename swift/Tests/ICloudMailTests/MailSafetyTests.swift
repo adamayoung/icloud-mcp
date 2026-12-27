@@ -10,7 +10,8 @@ struct MailSafetyTests {
         var found: [(String, String)] = []
         for module in ["ICloudMail", "MailTools"] {
             let directory = RepoPaths.package.appending(path: "Sources/\(module)")
-            guard let files = FileManager.default.enumerator(at: directory, includingPropertiesForKeys: nil) else {
+            guard let files = FileManager.default.enumerator(at: directory, includingPropertiesForKeys: nil)
+            else {
                 continue
             }
             for case let file as URL in files where file.pathExtension == "swift" {
@@ -32,11 +33,15 @@ struct MailSafetyTests {
 
     @Test func mailIsNeverSent() throws {
         for (name, code) in try Self.sources() {
-            #expect(!code.contains(/(?i)smtp|submission|\bMAIL FROM\b|\bRCPT TO\b|sendmail/), "\(name) mentions sending mail")
+            #expect(
+                !code.contains(/(?i)smtp|submission|\bMAIL FROM\b|\bRCPT TO\b|sendmail/),
+                "\(name) mentions sending mail")
         }
         // No package that can send mail is a dependency either.
-        let manifest = try String(contentsOf: RepoPaths.package.appending(path: "Package.swift"), encoding: .utf8)
-        let declared = manifest.split(separator: "\n").map { $0.replacing(/\s*\/\/.*$/, with: "") }.joined(separator: "\n")
+        let manifest = try String(
+            contentsOf: RepoPaths.package.appending(path: "Package.swift"), encoding: .utf8)
+        let declared = manifest.split(separator: "\n").map { $0.replacing(/\s*\/\/.*$/, with: "") }.joined(
+            separator: "\n")
         #expect(!declared.contains(/(?i)smtp|swiftmail|swift-mail/))
     }
 
@@ -60,7 +65,10 @@ struct MailSafetyTests {
             }
             // Never the plain EXPUNGE or CLOSE, which remove every marked message, and never a
             // command that deletes or renames a folder.
-            #expect(!code.contains(/Command\.expunge|run\(\.expunge|run\(\.close|\.delete\(|\.rename\(|\.create\(/), "\(name)")
+            #expect(
+                !code.contains(
+                    /Command\.expunge|run\(\.expunge|run\(\.close|\.delete\(|\.rename\(|\.create\(/),
+                "\(name)")
             #expect(!code.contains(/(?i)\\\\Deleted/), "\(name) names \\Deleted")
         }
     }
@@ -68,7 +76,9 @@ struct MailSafetyTests {
     @Test func readsNeverMarkAsRead() throws {
         for (name, code) in try Self.sources() {
             #expect(!code.contains(/peek:\s*false/), "\(name) fetches a body without PEEK")
-            #expect(!code.contains(/\.rfc822\b|\.rfc822Text\b|\.binary\(/), "\(name) uses a fetch item that sets \\Seen")
+            #expect(
+                !code.contains(/\.rfc822\b|\.rfc822Text\b|\.binary\(/),
+                "\(name) uses a fetch item that sets \\Seen")
         }
         // The read-only view of a session cannot reach a command that changes anything.
         let session = try #require(try Self.sources().first { $0.name == "IMAPSession.swift" }).code

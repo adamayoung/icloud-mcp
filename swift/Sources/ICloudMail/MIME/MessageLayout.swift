@@ -54,12 +54,15 @@ struct MessageLayout: Sendable, Equatable {
         if type.hasPrefix("multipart/") {
             var children: [[BodySection]] = []
             for child in node.children { children.append(visit(child)) }
-            return type == "multipart/alternative" ? Self.mergeAlternatives(children) : children.flatMap { $0 }
+            return type == "multipart/alternative"
+                ? Self.mergeAlternatives(children) : children.flatMap { $0 }
         }
 
         // A single-part message's root has no number; it is fetched as part 1.
         let part = node.part ?? "1"
-        let disposition = node.disposition.flatMap { MailAttachmentInfo.Disposition(rawValue: $0.lowercased()) }
+        let disposition = node.disposition.flatMap {
+            MailAttachmentInfo.Disposition(rawValue: $0.lowercased())
+        }
         let filename = node.dispositionParameters["filename"] ?? node.parameters["name"]
         let charset = node.parameters["charset"]?.lowercased()
         let encoding = node.encoding?.lowercased()

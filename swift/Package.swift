@@ -86,9 +86,6 @@ let iCloud: [Target] =
             .product(name: "OrderedCollections", package: "swift-collections"),
         ]
     )
-    + library("ICloudCalendar", ["ICloudCore", "DAVKit", "ContentLineKit", "ICalRecurrence"])
-    + library("ICloudContacts", ["ICloudCore", "DAVKit", "ContentLineKit"])
-    library("ICloudMail", ["ICloudCore", "HTMLText"])
     + library(
         "ICloudCalendar",
         ["ICloudCore", "DAVKit", "ContentLineKit", "ICalRecurrence"],

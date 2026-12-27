@@ -138,7 +138,9 @@ struct DovecotReadTests {
         let account = try Dovecot.newAccount()
         let connector = Dovecot.connector()
         await #expect(throws: ICloudError.self) {
-            try await connector.withReadSession(account) { try await $0.search(MailSearch(folder: "Nope", limit: 5)) }
+            try await connector.withReadSession(account) {
+                try await $0.search(MailSearch(folder: "Nope", limit: 5))
+            }
         }
         do {
             _ = try await connector.withReadSession(account) {

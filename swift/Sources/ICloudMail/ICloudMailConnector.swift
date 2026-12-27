@@ -26,7 +26,8 @@ public struct ICloudMailConnector: MailConnecting {
         /// For a test IMAP server on this machine, without TLS. Not compiled into release builds.
         public static func plaintextForTests(endpoints: ICloudEndpoints) -> ICloudMailConnector {
             ICloudMailConnector(
-                host: endpoints.imapHost, port: endpoints.imapPort, security: .plaintextForTests, limits: .init())
+                host: endpoints.imapHost, port: endpoints.imapPort, security: .plaintextForTests,
+                limits: .init())
         }
     #endif
 
@@ -99,7 +100,8 @@ public struct ICloudMailConnector: MailConnecting {
             started = clock.now
             do {
                 let value = try await work()
-                diagnosis.steps.append(.init(step: name, ok: true, elapsed: clock.now - started, detail: detail(value)))
+                diagnosis.steps.append(
+                    .init(step: name, ok: true, elapsed: clock.now - started, detail: detail(value)))
                 return value
             } catch {
                 let rejected = (error as? ICloudError) == .authenticationRejected

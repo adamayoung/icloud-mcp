@@ -117,11 +117,15 @@ final class IMAPSession: IMAPWriteClient {
         var statuses: [String: MailboxStatus] = [:]
         let options: [ReturnOption] = withStatus ? [.statusOption([.messageCount, .unseenCount])] : []
         let everything = MailboxPatterns.mailbox(ByteBuffer(string: "*"))
-        let answer = try await connection.run(.list(nil, reference: MailboxName(ByteBuffer()), everything, options)) {
+        let answer = try await connection.run(
+            .list(nil, reference: MailboxName(ByteBuffer()), everything, options)
+        ) {
             response in
             switch response {
             case .untagged(.mailboxData(.list(let info))):
-                guard folders.count < Self.maxFolders else { throw IMAPFailure.noAnswer(code: "RESPONSE_TOO_LARGE") }
+                guard folders.count < Self.maxFolders else {
+                    throw IMAPFailure.noAnswer(code: "RESPONSE_TOO_LARGE")
+                }
                 let folder = IMAPConversions.folder(info)
                 names[folder.path] = info.path.name
                 folders.append(folder)
@@ -134,7 +138,9 @@ final class IMAPSession: IMAPWriteClient {
 
         // Servers without LIST-EXTENDED (iCloud) say which folders are subscribed through LSUB.
         var subscribed: Set<String> = []
-        let lsub = try await connection.run(.lsub(reference: MailboxName(ByteBuffer()), pattern: ByteBuffer(string: "*"))) {
+        let lsub = try await connection.run(
+            .lsub(reference: MailboxName(ByteBuffer()), pattern: ByteBuffer(string: "*"))
+        ) {
             response in
             if case .untagged(.mailboxData(.lsub(let info))) = response, subscribed.count < Self.maxFolders {
                 subscribed.insert(IMAPConversions.path(info.path.name))
@@ -148,7 +154,9 @@ final class IMAPSession: IMAPWriteClient {
         for index in folders.indices {
             let path = folders[index].path
             // INBOX is always there, whatever LSUB says.
-            if knowsSubscriptions { folders[index].subscribed = subscribed.contains(path) || path.uppercased() == "INBOX" }
+            if knowsSubscriptions {
+                folders[index].subscribed = subscribed.contains(path) || path.uppercased() == "INBOX"
+            }
             if let status = statuses[path] {
                 folders[index].messages = status.messageCount
                 folders[index].unseen = status.unseenCount
@@ -166,7 +174,8 @@ final class IMAPSession: IMAPWriteClient {
 
         // No LIST-STATUS, or the server left folders out of it: ask folder by folder.
         if counts {
-            for index in folders.indices where folders[index].selectable && statuses[folders[index].path] == nil {
+            for index in folders.indices
+            where folders[index].selectable && statuses[folders[index].path] == nil {
                 guard let status = try await status(of: folders[index].path) else { continue }
                 folders[index].messages = status.messages
                 folders[index].unseen = status.unseen
@@ -198,7 +207,9 @@ final class IMAPSession: IMAPWriteClient {
     private func open(_ path: String, command: Command) async throws -> UInt32? {
         var validity: UInt32?
         let answer = try await connection.run(command) { response in
-            if case .untagged(.conditionalState(.ok(let text))) = response, case .uidValidity(let value)? = text.code {
+            if case .untagged(.conditionalState(.ok(let text))) = response,
+                case .uidValidity(let value)? = text.code
+            {
                 validity = UInt32(value)
             }
         }
@@ -217,7 +228,9 @@ final class IMAPSession: IMAPWriteClient {
     /// The wire name of a folder: as LIST sent it when it was listed, modified UTF-7 otherwise.
     private func name(_ path: String) throws -> MailboxName {
         if let listed = state.withLock({ $0.listedNames[path] }) { return listed }
-        guard let made = try? MailboxPath.makeRootMailbox(displayName: path) else { throw IMAPFailure.noSuchMailbox }
+        guard let made = try? MailboxPath.makeRootMailbox(displayName: path) else {
+            throw IMAPFailure.noSuchMailbox
+        }
         return made.name
     }
 
@@ -228,7 +241,8 @@ final class IMAPSession: IMAPWriteClient {
         let extended = await capabilities().contains("ESEARCH")
         var uids: [UInt32] = []
         let command = Command.uidSearch(
-            key: key, charset: needsCharset ? CharacterSetName("UTF-8") : nil, returnOptions: extended ? [.all] : [])
+            key: key, charset: needsCharset ? CharacterSetName("UTF-8") : nil,
+            returnOptions: extended ? [.all] : [])
         let answer = try await connection.run(command) { response in
             switch response {
             case .untagged(.mailboxData(.search(let found, _))):
@@ -289,7 +303,8 @@ final class IMAPSession: IMAPWriteClient {
 
     func fetchPart(uid: UInt32, part: String, maxBytes: Int) async throws -> Data? {
         let numbers = part.split(separator: ".").compactMap { Int($0) }
-        guard !numbers.isEmpty, numbers.count == part.split(separator: ".", omittingEmptySubsequences: false).count,
+        guard !numbers.isEmpty,
+            numbers.count == part.split(separator: ".", omittingEmptySubsequences: false).count,
             numbers.allSatisfy({ $0 > 0 }), maxBytes > 0, let last = UInt32(exactly: maxBytes - 1),
             let set = Self.set([uid])
         else { return nil }
@@ -356,12 +371,14 @@ final class IMAPSession: IMAPWriteClient {
         guard await capabilities().contains("UIDPLUS"), let set = Self.set([uid]) else {
             throw IMAPFailure.refused(code: "NO_UIDPLUS")
         }
-        let marked = try await connection.run(.uidStore(.set(set), [], .flags(.add(silent: true, list: [.deleted]))))
+        let marked = try await connection.run(
+            .uidStore(.set(set), [], .flags(.add(silent: true, list: [.deleted]))))
         try Self.require(marked, "STORE_REFUSED")
         guard case .ok = try await connection.run(.uidExpunge(.set(set))) else {
             // Not removed, so take the mark off again: left on, another mail app's clean-up would
             // delete the original for good.
-            _ = try await connection.run(.uidStore(.set(set), [], .flags(.remove(silent: true, list: [.deleted]))))
+            _ = try await connection.run(
+                .uidStore(.set(set), [], .flags(.remove(silent: true, list: [.deleted]))))
             throw IMAPFailure.refused(code: "EXPUNGE_REFUSED")
         }
     }
