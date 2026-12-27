@@ -85,7 +85,7 @@ public struct ICloudMailConnector: MailConnecting {
     }
 
     public func verifyLogin(_ credentials: AppleCredentials) async throws {
-        await open(credentials).logout()
+        try await open(credentials).logout()
     }
 
     public func diagnose(_ credentials: AppleCredentials) async -> MailDiagnosis {
