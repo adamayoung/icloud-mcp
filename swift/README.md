@@ -129,11 +129,22 @@ static let limit = Parameter.defaulted("limit", .integer(1...100), 25, "Messages
 - Throw `ICloudError` as it comes, or `ToolError` for a message of the tool's own. The registry reports
   rejected credentials, logs what needs logging and answers. `message(for:)` on the module replaces the
   words. Never catch `authenticationRejected` without calling `reportAuthFailure()`.
+- `.timeZone` is an IANA zone name in any case; the tool gets it in the case Foundation needs.
 - The registry checks arguments and counts calls against the account's limits before a handler runs.
 
 Tests use `ToolTester`, which calls tools through the registry and records the log, the audit lines and
 reported sign-in failures. Compare each tool's `listing` with `GoldenTools.listing(of:)`, what the
 TypeScript server says about it.
+
+## AccountTools
+
+The tools that span mail, calendar and contacts: `account_list_changes`, `account_get_identity` and the
+two connection checks. It takes the three iCloud modules as protocols and only reads.
+
+The changes feed keeps nothing on the server. `ChangeCursor` holds each folder's UID counters and each
+calendar's sync token, in the TypeScript server's format, so cursors go on working after the switch in
+either direction. It is deflated with the system's zlib (`CZlib`), which the Swift and Ubuntu images
+already have, and never inflates past 256 KB.
 
 ## Test-only targets
 

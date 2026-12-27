@@ -99,9 +99,14 @@ let mcp: [Target] =
     // Tools that span areas: changes feed, identity, diagnostics.
     + library(
         "AccountTools",
-        ["MCPToolKit", "JSONKit", "ICloudCore", "ICloudMail", "ICloudCalendar", "ICloudContacts"],
-        tests: toolTests
+        [
+            "MCPToolKit", "JSONKit", "ServerSupport", "ICloudCore", "ICloudMail", "ICloudCalendar",
+            "ICloudContacts", "CZlib",
+        ],
+        tests: toolTests + ["ICloudMail", "ICloudCalendar", "ICloudContacts"]
     )
+    // The system's zlib, for the changes feed's cursors.
+    + [.systemLibrary(name: "CZlib", pkgConfig: "zlib", providers: [.apt(["zlib1g-dev"])])]
 
 // MARK: Layer 4, the HTTP edge. The only target that may import the HTTP framework.
 

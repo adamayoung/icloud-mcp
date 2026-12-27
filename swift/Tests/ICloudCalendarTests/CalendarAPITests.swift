@@ -33,7 +33,9 @@ struct FakeCalendar: CalendarWriting {
         throw ICloudError.notFound("The event has no attachment \(index)")
     }
 
-    func changes(in calendarID: String, since syncToken: String, limit: Int) async throws -> CalendarChanges {
+    func changes(
+        in calendarID: String, since syncToken: String, limit: Int, displayTimeZone: String?
+    ) async throws -> CalendarChanges {
         .expired
     }
 

@@ -26,8 +26,15 @@ public protocol CalendarReading: Sendable {
         maxBytes: Int
     ) async throws -> EventAttachmentContent
 
-    /// What changed in one calendar since `syncToken`, with at most `limit` changed events read.
-    func changes(in calendarID: String, since syncToken: String, limit: Int) async throws -> CalendarChanges
+    /// What changed in one calendar since `syncToken`. At most `limit` changed events are read, but
+    /// every change is counted and every removed id is given. Times are in `displayTimeZone`, or in
+    /// each event's own zone when it is nil.
+    func changes(
+        in calendarID: String,
+        since syncToken: String,
+        limit: Int,
+        displayTimeZone: String?
+    ) async throws -> CalendarChanges
 
     /// Checks the CalDAV connection step by step. Never throws: a failure is a failed step.
     func diagnose() async -> DAVDiagnosis

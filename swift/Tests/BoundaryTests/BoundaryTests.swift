@@ -34,7 +34,8 @@ enum Boundaries {
         "CalendarTools": ["MCPToolKit", "JSONKit", "ICloudCore", "ICloudCalendar", "AttachmentContent"],
         "ContactsTools": ["MCPToolKit", "JSONKit", "ICloudCore", "ICloudContacts"],
         "AccountTools": [
-            "MCPToolKit", "JSONKit", "ICloudCore", "ICloudMail", "ICloudCalendar", "ICloudContacts",
+            "MCPToolKit", "JSONKit", "ServerSupport", "ICloudCore", "ICloudMail", "ICloudCalendar",
+            "ICloudContacts",
         ],
     ]
 
