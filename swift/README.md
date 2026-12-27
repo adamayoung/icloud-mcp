@@ -38,9 +38,9 @@ is inside the MCP layer, where the tool targets use `MCPToolKit`.
 | Layer            | Targets                                                                                    | Rule                                                                  |
 | ---------------- | ------------------------------------------------------------------------------------------ | --------------------------------------------------------------------- |
 | HTTP edge        | `App`                                                                                      | The only target that imports the HTTP framework                       |
-| MCP and sign-in  | `MailTools`, `CalendarTools`, `ContactsTools`, `AccountTools`, `MCPToolKit`, `OAuthServer` | No HTTP framework. `OAuthServer` sees no iCloud module and no MCP SDK |
+| MCP and sign-in  | `MailTools`, `CalendarTools`, `ContactsTools`, `AccountTools`, `MCPToolKit`, `OAuthServer` | No HTTP framework. Only `MCPToolKit` sees the MCP SDK, and `OAuthServer` sees no iCloud module |
 | iCloud modules   | `ICloudMail`, `ICloudCalendar`, `ICloudContacts`, `AttachmentContent`                      | No MCP, no HTTP server, no knowledge of each other                    |
-| Shared libraries | `ICloudCore`, `DAVKit`, `ContentLineKit`, `ICalRecurrence`, `HTMLText`, `ServerSupport`    | `ICalRecurrence` imports Foundation only                              |
+| Shared libraries | `ICloudCore`, `DAVKit`, `ContentLineKit`, `ICalRecurrence`, `HTMLText`, `JSONKit`, `ServerSupport` | `ICalRecurrence` imports Foundation only                              |
 
 Every target has its own test target, `<Target>Tests`.
 
@@ -69,8 +69,41 @@ in the PR.
 - Event times and recurrence ids are still the strings the tools show. They become typed when
   `ICalRecurrence` has its date types.
 
+## Writing tools
+
+A tool area is a `ToolModule` made with the iCloud module it uses, so tests pass a fake. It lists
+`ToolDefinition`s and imports `MCPToolKit` and `JSONKit`, never the MCP SDK.
+`Tests/MCPToolKitTests/SampleTools.swift` is a complete small area.
+
+```swift
+static let folder = Parameter.required("folder", .string(min: 1, max: 512), "Folder path.")
+static let limit = Parameter.defaulted("limit", .integer(1...100), 25, "Messages per page.")
+
+.read("mail_search_messages", title: "...", description: "...", parameters: [folder, limit]) { arguments, context in
+    let page = try await search(try arguments[folder], limit: try arguments[limit], context.credentials)
+    return .json(["count": JSON(page.count), "nextOffset": JSON(page.nextOffset)])
+}
+```
+
+- A `Parameter` is an argument's schema, check, default and Swift type in one place: `required`,
+  `defaulted`, `optional` (nil when left out) and `clearable` (a `Change`: left out keeps, null clears).
+- `.write` tools get a `WriteContext`, and `confirm(plan:preview:commit:audit:)` is the only way they
+  can answer. It makes the preview, checks and uses up the confirm token, commits and writes the audit
+  line. The `confirmToken` argument is added for them.
+- In a `JSONObject` literal a nil value leaves the key out and `.null` is null. `JSON(optional)` gives
+  null for nil. Keys keep their order in the text a model reads.
+- Throw `ICloudError` as it comes, or `ToolError` for a message of the tool's own. The registry reports
+  rejected credentials, logs what needs logging and answers. `message(for:)` on the module replaces the
+  words. Never catch `authenticationRejected` without calling `reportAuthFailure()`.
+- The registry checks arguments and counts calls against the account's limits before a handler runs.
+
+Tests use `ToolTester`, which calls tools through the registry and records the log, the audit lines and
+reported sign-in failures. Compare each tool's `listing` with `GoldenTools.listing(of:)`, what the
+TypeScript server says about it.
+
 ## Test-only targets
 
+- `ToolTestSupport`: `ToolTester`, `FakeConfirmations` and `GoldenTools`, for the tool targets' tests.
 - `TestSupport`: helpers for tests. `RepoPaths.fixtures` is `test/fixtures/` at the repository
   root, shared with the TypeScript tests.
 - `ParityRunner` (`parity-runner`) and `RecurParity` (`recur-parity`): executables the Node

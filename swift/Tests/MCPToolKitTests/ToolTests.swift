@@ -189,8 +189,9 @@ extension ToolOutput {
                 == [
                     "status": "preview", "preview": ["from": "old", "to": "new"], "confirmToken": "token-1",
                     "expiresAt": "2027-01-15T08:00:00.000Z",
-                    "next": "Nothing has changed yet. Show this preview to the user. If they agree, call "
-                        + "sample_edit again with the same arguments plus this confirmToken.",
+                    "next": .string(
+                        "Nothing has changed yet. Show this preview to the user. If they agree, call "
+                            + "sample_edit again with the same arguments plus this confirmToken."),
                 ])
         #expect(done.structured == ["status": "done", "text": "new"])
         #expect(store.writes == 1)
