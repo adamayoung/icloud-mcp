@@ -36,8 +36,8 @@ scripts/build-release.sh                # Linux: stripped release binary in .bui
 docker build -f Dockerfile -t icloud-mcp-swift .build/image
 ```
 
-The image is `ubuntu:noble` plus `libcurl4`, `ca-certificates`, `tzdata` and `poppler-utils`, with
-the one binary, run as a non-root user. CI builds it and checks `/healthz` in a running container.
+The image is `ubuntu:noble` plus `libcurl4`, `libxml2`, `ca-certificates`, `tzdata` and
+`poppler-utils`, with the one binary, run as a non-root user. CI builds it and checks `/healthz` in a running container.
 It is not pushed or deployed anywhere.
 
 ## Modules
@@ -197,21 +197,6 @@ calendar module reads properties with `ContentLineKit` and builds `ICalEventTime
 Every file in `Sources/ICalRecurrence`, and `Sources/RecurParity/MiniCalendar.swift`, is ported
 from ical.js, carries its MPL-2.0 header and stays under that licence (`LICENSES/MPL-2.0.txt`).
 
-## HTMLText
-
-`PlainText` turns HTML into the text a model reads, for mail bodies and HTML attachments. It has its
-own parser and layout instead of a library: they follow htmlparser2 and html-to-text, which the
-TypeScript server uses, so both servers give the same text for the same mail, broken markup included.
-`EntityTable.swift` is the HTML standard's list of character references.
-
-It differs from the TypeScript server on purpose in these places:
-
-- Elements nested more than 100 deep are read as plain text, and spans, padding and indents stop
-  growing at a fixed budget. The TypeScript code runs out of stack or memory on such mail.
-- A list with a `start` that isn't a number counts from 1, not `NaN`.
-- A tag cut off by the end of the mail leaves nothing behind, where htmlparser2 sometimes leaves part of
-  its name.
-
 ## DAVKit
 
 The WebDAV client that calendar and contacts share. `DAVClient` is made per tool call with that
@@ -247,6 +232,21 @@ since iCloud ignores parts of CardDAV filters. Its one write is a conditional PU
   this module may import `JSONKit`: one shape, held to the TypeScript answers, instead of two.
 - `ContactsTools` is held to the listings and answers recorded from the TypeScript server
   (`test/fixtures/mcp` and `test/fixtures/blackbox`).
+
+## HTMLText
+
+`PlainText` turns HTML into the text a model reads, for mail bodies and HTML attachments. It has its
+own parser and layout instead of a library: they follow htmlparser2 and html-to-text, which the
+TypeScript server uses, so both servers give the same text for the same mail, broken markup included.
+`EntityTable.swift` is the HTML standard's list of character references.
+
+It differs from the TypeScript server on purpose in these places:
+
+- Elements nested more than 100 deep are read as plain text, and spans, padding and indents stop
+  growing at a fixed budget. The TypeScript code runs out of stack or memory on such mail.
+- A list with a `start` that isn't a number counts from 1, not `NaN`.
+- A tag cut off by the end of the mail leaves nothing behind, where htmlparser2 sometimes leaves part of
+  its name.
 
 ## ContentLineKit
 
