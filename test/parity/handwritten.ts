@@ -1,0 +1,55 @@
+import type { ParityCase } from './protocol.js';
+
+/** Rules worth keeping whatever the generator does: RFC 5545 examples and known trouble spots. */
+const RULES: readonly (readonly [id: string, start: string, rule: string])[] = [
+  ['daily-dst', '2026-03-27T09:00:00', 'FREQ=DAILY;COUNT=5'],
+  ['weekly-mwf', '2026-01-05T09:00:00', 'FREQ=WEEKLY;BYDAY=MO,WE,FR;COUNT=10'],
+  ['biweekly-wkst-su', '2026-01-06T09:00:00', 'FREQ=WEEKLY;INTERVAL=2;BYDAY=TU,TH;WKST=SU;COUNT=8'],
+  ['rfc-wkst-mo', '1997-08-05T09:00:00', 'FREQ=WEEKLY;INTERVAL=2;COUNT=4;BYDAY=TU,SU;WKST=MO'],
+  ['rfc-wkst-su', '1997-08-05T09:00:00', 'FREQ=WEEKLY;INTERVAL=2;COUNT=4;BYDAY=TU,SU;WKST=SU'],
+  ['last-friday', '2026-01-30T17:00:00', 'FREQ=MONTHLY;BYDAY=-1FR;COUNT=6'],
+  ['monthday-31', '2026-01-31T10:00:00', 'FREQ=MONTHLY;BYMONTHDAY=31;COUNT=6'],
+  ['monthly-from-31', '2026-01-31T10:00:00', 'FREQ=MONTHLY;COUNT=6'],
+  ['last-weekday', '2026-01-30T10:00:00', 'FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1;COUNT=6'],
+  ['leap-bymonthday', '2024-02-29T10:00:00', 'FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=29;COUNT=3'],
+  ['leap-plain-yearly', '2024-02-29T10:00:00', 'FREQ=YEARLY;COUNT=4'],
+  ['first-mon-sept', '2026-09-07T10:00:00', 'FREQ=YEARLY;BYMONTH=9;BYDAY=1MO;COUNT=4'],
+  ['until-utc', '2026-03-16T09:00:00', 'FREQ=WEEKLY;UNTIL=20260420T080000Z'],
+  ['last-day', '2026-01-31T10:00:00', 'FREQ=MONTHLY;BYMONTHDAY=-1;COUNT=5'],
+  ['weekno', '2026-05-11T10:00:00', 'FREQ=YEARLY;BYWEEKNO=20;BYDAY=MO;COUNT=3'],
+  ['yearday', '2026-04-10T10:00:00', 'FREQ=YEARLY;BYYEARDAY=100;COUNT=3'],
+  ['daily-weekends', '2026-01-03T10:00:00', 'FREQ=DAILY;BYDAY=SA,SU;COUNT=6'],
+  ['2nd-4th-tue', '2026-01-13T10:00:00', 'FREQ=MONTHLY;BYDAY=2TU,4TU;COUNT=6'],
+  ['hourly-dst', '2026-03-28T20:00:00', 'FREQ=HOURLY;INTERVAL=6;COUNT=6'],
+  ['gap-0130', '2026-03-27T01:30:00', 'FREQ=DAILY;COUNT=4'],
+  ['overlap-0130', '2026-10-23T01:30:00', 'FREQ=DAILY;COUNT=4'],
+  ['quarterly-3rd-wed', '2026-01-21T10:00:00', 'FREQ=MONTHLY;INTERVAL=3;BYDAY=3WE;COUNT=4'],
+  ['yearly-multi-month', '2026-01-15T10:00:00', 'FREQ=YEARLY;BYMONTH=1,4,7,10;COUNT=6'],
+  ['weekly-no-byday', '2026-10-21T18:30:00', 'FREQ=WEEKLY;COUNT=4'],
+  ['monthly-multi-day', '2026-01-01T10:00:00', 'FREQ=MONTHLY;BYMONTHDAY=1,15;COUNT=6'],
+  ['yearly-byday-only', '2026-01-05T10:00:00', 'FREQ=YEARLY;BYDAY=MO;COUNT=4'],
+  ['monthly-interval-2-31', '2026-01-31T10:00:00', 'FREQ=MONTHLY;INTERVAL=2;COUNT=5'],
+  ['friday-13th', '1997-09-02T09:00:00', 'FREQ=MONTHLY;BYDAY=FR;BYMONTHDAY=13;COUNT=5'],
+  [
+    'us-election-day',
+    '1996-11-05T09:00:00',
+    'FREQ=YEARLY;INTERVAL=4;BYMONTH=11;BYDAY=TU;BYMONTHDAY=2,3,4,5,6,7,8;COUNT=3',
+  ],
+  ['20th-monday', '1997-05-19T09:00:00', 'FREQ=YEARLY;BYDAY=20MO;COUNT=3'],
+  ['week-53', '2020-12-28', 'FREQ=YEARLY;BYWEEKNO=53;BYDAY=MO;COUNT=3'],
+  ['year-day-366', '2024-12-31', 'FREQ=YEARLY;BYYEARDAY=366;COUNT=3'],
+  ['start-not-in-rule', '2026-01-07T09:00:00', 'FREQ=WEEKLY;BYDAY=MO;COUNT=3'],
+  ['fifth-friday', '2026-01-30', 'FREQ=MONTHLY;BYDAY=5FR;COUNT=4'],
+  ['until-date-timed-start', '2026-01-05T09:00:00', 'FREQ=DAILY;UNTIL=20260108'],
+  ['until-utc-date-start', '2026-01-05', 'FREQ=DAILY;UNTIL=20260108T120000Z'],
+  ['until-before-start', '2026-01-05', 'FREQ=DAILY;UNTIL=20251231'],
+  ['impossible-31-feb', '2026-01-05', 'FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=31;COUNT=2'],
+];
+
+export const handwrittenCases: Readonly<Record<string, readonly ParityCase[]>> = {
+  'recur.rule': RULES.map(([id, start, rule]) => ({
+    id: `recur.rule/${id}`,
+    op: 'recur.rule',
+    input: { start, rule, limit: 40 },
+  })),
+};
