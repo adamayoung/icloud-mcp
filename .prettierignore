@@ -2,5 +2,6 @@ dist
 coverage
 node_modules
 package-lock.json
+test/fixtures
 swift/.build
 swift/.swiftpm
