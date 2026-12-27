@@ -83,10 +83,14 @@ final class MailWriter<Client: IMAPWriteClient>: Sendable {
         // Copy confirmed: remove the original, and only it.
         do {
             try await client.removeCopied(uid: message.uid)
-        } catch let failure as IMAPFailure where failure != .authenticationRejected {
+        } catch IMAPFailure.refused {
             throw ICloudError.refused(
                 "The message was copied to \"\(destination)\" but the original could not be removed, so "
                     + "it is now in both folders.")
+        } catch IMAPFailure.noAnswer {
+            throw ICloudError.unconfirmedWrite(
+                "The message was copied to \"\(destination)\" but iCloud did not confirm removing the "
+                    + "original, so it may be in both folders: check \"\(message.folder)\" before trying again.")
         }
         return MailMoveResult(folder: destination, uid: copied)
     }

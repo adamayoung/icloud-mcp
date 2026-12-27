@@ -96,13 +96,18 @@ final class TestSocket: Sendable {
         }
     }
 
+    /// Hangs up. The descriptor itself is only released when nothing can use this socket any
+    /// more: released here, its number could go to another connection while a thread of this one
+    /// is still sending, and that thread would then write into a stranger's connection.
     func close() {
         guard !closed.exchange(true, ordering: .relaxed) else { return }
         _ = shutdown(descriptor, Int32(SHUT_RDWR))
-        _ = systemClose(descriptor)
     }
 
-    deinit { close() }
+    deinit {
+        close()
+        _ = systemClose(descriptor)
+    }
 }
 
 private func systemClose(_ descriptor: Int32) -> Int32 {
@@ -162,10 +167,17 @@ final class ScriptedServer: Sendable {
         self.listener = listener
         self.port = Int(in_port_t(bigEndian: actual.sin_port))
 
-        let accepting = Thread { [state] in
+        // The accepting thread owns the listening socket and is the only one to close it. Were it
+        // closed from outside, its number could be handed to another test's server while this
+        // thread is still accepting on it.
+        let accepting = Thread { [state, stopped] in
             while true {
                 let descriptor = accept(listener, nil, nil)
-                guard descriptor >= 0 else { return }
+                if stopped.isSet || descriptor < 0 {
+                    if descriptor >= 0 { _ = systemClose(descriptor) }
+                    _ = systemClose(listener)
+                    return
+                }
                 let socket = TestSocket(descriptor: descriptor)
                 state.withLock {
                     $0.connections += 1
@@ -186,9 +198,19 @@ final class ScriptedServer: Sendable {
     /// Every line the client sent, on any connection, in order.
     var received: [String] { state.withLock { $0.lines } }
 
+    private let stopped = Flag()
+
+    final class Flag: Sendable {
+        private let value = Atomic<Bool>(false)
+        var isSet: Bool { value.load(ordering: .relaxed) }
+        func set() -> Bool { value.exchange(true, ordering: .relaxed) }
+    }
+
+    /// Stops accepting and closes every connection. Safe to call twice.
     func stop() {
-        _ = shutdown(listener, Int32(SHUT_RDWR))
-        _ = systemClose(listener)
+        guard !stopped.set() else { return }
+        // Wake the accepting thread with one last connection, so it sees the flag and closes up.
+        (try? TestSocket.connect(port: port))?.close()
         for socket in state.withLock({ $0.sockets }) { socket.close() }
     }
 
@@ -233,4 +255,36 @@ final class ScriptedServer: Sendable {
 
         func close() { socket.close() }
     }
+}
+
+/// A port on this machine that refuses connections for as long as this object lives: it is
+/// bound, so no other test can be given it, but nothing listens on it.
+final class RefusingPort: Sendable {
+    let port: Int
+    private let descriptor: Int32
+
+    init() throws {
+        #if os(Linux)
+            let descriptor = socket(AF_INET, Int32(SOCK_STREAM.rawValue), 0)
+        #else
+            let descriptor = socket(AF_INET, SOCK_STREAM, 0)
+        #endif
+        guard descriptor >= 0 else { throw POSIXError(.EADDRNOTAVAIL) }
+        var address = TestSocket.loopback(port: 0)
+        let bound = withUnsafePointer(to: &address) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                bind(descriptor, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        guard bound == 0 else { throw POSIXError(.EADDRNOTAVAIL) }
+        var actual = sockaddr_in()
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        _ = withUnsafeMutablePointer(to: &actual) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(descriptor, $0, &length) }
+        }
+        self.descriptor = descriptor
+        self.port = Int(in_port_t(bigEndian: actual.sin_port))
+    }
+
+    deinit { _ = systemClose(descriptor) }
 }

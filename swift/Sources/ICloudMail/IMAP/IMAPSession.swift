@@ -358,7 +358,12 @@ final class IMAPSession: IMAPWriteClient {
         }
         let marked = try await connection.run(.uidStore(.set(set), [], .flags(.add(silent: true, list: [.deleted]))))
         try Self.require(marked, "STORE_REFUSED")
-        try Self.require(try await connection.run(.uidExpunge(.set(set))), "EXPUNGE_REFUSED")
+        guard case .ok = try await connection.run(.uidExpunge(.set(set))) else {
+            // Not removed, so take the mark off again: left on, another mail app's clean-up would
+            // delete the original for good.
+            _ = try await connection.run(.uidStore(.set(set), [], .flags(.remove(silent: true, list: [.deleted]))))
+            throw IMAPFailure.refused(code: "EXPUNGE_REFUSED")
+        }
     }
 
     func appendDraft(_ message: Data, to folder: String) async throws -> UInt32? {
