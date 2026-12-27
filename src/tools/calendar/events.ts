@@ -169,6 +169,12 @@ export function occurrenceAt(series: IcalEvent, time: IcalTime): Occurrence {
   };
 }
 
+/** Without a DTSTART, ical.js would start the series in the year 0. */
+export function iteratorOf(series: IcalEvent) {
+  if (!series.component.hasProperty('dtstart')) throw new Error('The series has no DTSTART');
+  return series.iterator();
+}
+
 export interface Occurrence {
   event: IcalEvent;
   start: IcalTime;
@@ -373,7 +379,7 @@ function* occurrences(
   }
 
   // Overrides can move an occurrence later than its original slot, so look a little past the end.
-  const iterator = event.iterator();
+  const iterator = iteratorOf(event);
   const lookahead = 366 * 24 * 60 * 60 * 1000;
   for (let step = 0; step < MAX_RECURRENCE_STEPS; step++) {
     const next = iterator.next();
@@ -940,7 +946,7 @@ function locate(
       continue;
     }
 
-    const iterator = series.iterator();
+    const iterator = iteratorOf(series);
     for (let step = 0; step < MAX_RECURRENCE_STEPS; step++) {
       const next = iterator.next();
       if (!next) break;
