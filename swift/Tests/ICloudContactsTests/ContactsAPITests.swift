@@ -17,10 +17,14 @@ struct FakeContacts: ContactsWriting {
     }
 
     func planCreate(_ fields: ContactChanges) async throws -> PlannedContactWrite {
-        let id = ContactID(rawValue: "card/new.vcf")
+        let id = ContactID(rawValue: "")
         let after = Contact(summary: ContactSummary(id: id, name: fields.given.applied(to: nil) ?? ""))
         return PlannedContactWrite(
-            kind: .create, id: id, after: after, changed: [.name], vCard: "BEGIN:VCARD")
+            action: .create(addressBook: "card", possibleDuplicates: []),
+            after: after,
+            changed: [.name],
+            vCard: "BEGIN:VCARD"
+        )
     }
 
     func planUpdate(_ id: ContactID, changes: ContactChanges) async throws -> PlannedContactWrite {
@@ -51,12 +55,5 @@ struct FakeContactsProvider: ContactsProviding {
     @Test func changesKeepEverythingByDefault() {
         let changes = ContactChanges()
         #expect(changes.given.isKeep && changes.note.isKeep && changes.emails == nil)
-    }
-
-    /// There is no way to ask for a delete.
-    @Test func writesAreCreateAndUpdateOnly() {
-        #expect(PlannedContactWrite.Kind.create.rawValue == "create")
-        #expect(PlannedContactWrite.Kind.update.rawValue == "update")
-        #expect(ContactField.allCases.count == 13)
     }
 }
