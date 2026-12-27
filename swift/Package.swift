@@ -19,12 +19,16 @@ let settings: [SwiftSetting] =
     ] + (strict ? [.treatAllWarnings(as: .error)] : [])
 
 /// A library target with its own test target, `<name>Tests`.
-func library(_ name: String, _ dependencies: [Target.Dependency] = []) -> [Target] {
+func library(
+    _ name: String,
+    _ dependencies: [Target.Dependency] = [],
+    tests: [Target.Dependency] = []
+) -> [Target] {
     [
         .target(name: name, dependencies: dependencies, swiftSettings: settings),
         .testTarget(
             name: "\(name)Tests",
-            dependencies: [.target(name: name), "TestSupport"],
+            dependencies: [.target(name: name), "TestSupport"] + tests,
             swiftSettings: settings
         ),
     ]
@@ -36,7 +40,21 @@ let shared: [Target] =
     // Credentials that redact themselves, error types, the *.icloud.com host rule.
     library("ICloudCore")
     // WebDAV client used by calendar and contacts.
-    + library("DAVKit", ["ICloudCore"])
+    + library(
+        "DAVKit",
+        [
+            "ICloudCore",
+            .product(name: "AsyncHTTPClient", package: "async-http-client"),
+            .product(name: "NIOCore", package: "swift-nio"),
+            .product(name: "NIOHTTP1", package: "swift-nio"),
+        ],
+        tests: [
+            "DAVTestSupport",
+            .product(name: "NIOCore", package: "swift-nio"),
+            .product(name: "NIOPosix", package: "swift-nio"),
+            .product(name: "NIOHTTP1", package: "swift-nio"),
+        ]
+    )
     // iCalendar and vCard content-line parser and serialiser.
     + library("ContentLineKit")
     // Dates, durations, time zones and recurrence rules. Foundation only.
@@ -50,8 +68,12 @@ let shared: [Target] =
 
 let iCloud: [Target] =
     library("ICloudMail", ["ICloudCore", "HTMLText"])
-    + library("ICloudCalendar", ["ICloudCore", "DAVKit", "ContentLineKit", "ICalRecurrence"])
-    + library("ICloudContacts", ["ICloudCore", "DAVKit", "ContentLineKit"])
+    + library(
+        "ICloudCalendar",
+        ["ICloudCore", "DAVKit", "ContentLineKit", "ICalRecurrence"],
+        tests: ["DAVTestSupport"]
+    )
+    + library("ICloudContacts", ["ICloudCore", "DAVKit", "ContentLineKit"], tests: ["DAVTestSupport"])
     // Turns attachment bytes into images, text and PDF text.
     + library("AttachmentContent", ["HTMLText"])
 
@@ -99,6 +121,13 @@ let app: [Target] = [
 let testOnly: [Target] = [
     // Helpers shared by the test targets, such as the path of the repo's test/fixtures folder.
     .target(name: "TestSupport", path: "Tests/TestSupport", swiftSettings: settings),
+    // A fake iCloud for the DAV transport seam, shared by the DAV, calendar and contacts tests.
+    .target(
+        name: "DAVTestSupport",
+        dependencies: ["DAVKit", "ICloudCore"],
+        path: "Tests/DAVTestSupport",
+        swiftSettings: settings
+    ),
     // Answers one JSON request per line so the Node runner can diff the two implementations.
     .executableTarget(
         name: "ParityRunner",
@@ -122,7 +151,9 @@ let package = Package(
         .executable(name: "recur-parity", targets: ["RecurParity"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/hummingbird-project/hummingbird.git", from: "2.30.0")
+        .package(url: "https://github.com/hummingbird-project/hummingbird.git", from: "2.30.0"),
+        .package(url: "https://github.com/swift-server/async-http-client.git", from: "1.37.1"),
+        .package(url: "https://github.com/apple/swift-nio.git", from: "2.80.0"),
     ],
     targets: shared + iCloud + mcp + app + testOnly
 )

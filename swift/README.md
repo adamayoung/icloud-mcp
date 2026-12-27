@@ -58,14 +58,11 @@ in the PR.
   `ICloudEndpoints` (credentials only go to `*.icloud.com` over HTTPS), `Change` and the diagnosis
   types. `ICloudEndpoints.testing(dav:)` and `HostRule.testServer(_:)` only exist in debug builds,
   so a release build cannot be pointed away from iCloud.
-- `ICloudMail`, `ICloudCalendar`, `ICloudContacts`, `AttachmentContent` and `DAVKit` have their
-  public types and protocols. Only the vCard part of `ICloudContacts` is implemented so far. Tool
-  targets depend on the protocols (`MailConnecting`, `CalendarProviding`, `ContactsProviding`,
+- `DAVKit` and `ICloudContacts` are implemented, see below.
+- `ICloudMail`, `ICloudCalendar` and `AttachmentContent` have their public types and protocols,
+  with no implementation yet.
+- Tool targets depend on the protocols (`MailConnecting`, `CalendarProviding`, `ContactsProviding`,
   `AttachmentConverting`) and tests pass fakes, as the TypeScript factories do.
-- `ICloudContacts` reads, matches and edits vCards (`VCardReader`, `ContactMatching`, `VCardEditor`).
-  Edits work on `ContentLine`, so every line an edit isn't about goes back as it was stored, and
-  text is compared by its bytes (`ExactText`), because Swift's `==` calls two encodings of é equal.
-  Its connection to iCloud is still to come.
 - Reads and writes are separate types. `MailReadSession` has no write method and
   `MailWriteSession` adds only flags, move and save draft. Calendar and contacts writes are
   plan, then commit: a plan changes nothing, and planning twice gives an equal plan for the
@@ -77,8 +74,43 @@ in the PR.
 
 - `TestSupport`: helpers for tests. `RepoPaths.fixtures` is `test/fixtures/` at the repository
   root, shared with the TypeScript tests.
+- `DAVTestSupport`: `FakeICloud`, a fake at the DAV transport seam that records requests and answers
+  from routes. The DAV, calendar and contacts tests share it.
 - `ParityRunner` (`parity-runner`) and `RecurParity` (`recur-parity`): executables the Node
   comparison runners start. They are separate products and are never in the server image.
+
+## DAVKit
+
+The WebDAV client that calendar and contacts share. `DAVClient` is made per tool call with that
+call's credentials and a service (`.calendar` or `.contacts`), which sets the start address, the
+home-set property, the multiget report and the content type.
+
+- Reads: `principalURL()`, `home()`, `propfind`, `report`, `multiget`, `resource(at:)` and
+  `syncCollection`. A `DAVMultistatus` holds the URL that answered and, for each response, the
+  properties of its `200 OK` propstats, found by local name.
+- Writes: `put` and `delete`, always conditional (`DAVPrecondition`), only for a single resource
+  inside the caller's own home (`DAVURL.requireResource`), and never following a redirect. The
+  caller passes the words for a failed write (`DAVWriteMessages`).
+- `download` is the one GET, for a managed attachment. A redirect to `*.icloud-content.com` is
+  followed without credentials, and none are sent after it.
+- Every request and every redirect hop is checked against `ICloudEndpoints.hostRule` before it is
+  sent. The transport (`DAVTransport`) never follows a redirect; `HTTPClientTransport` is the real
+  one, on AsyncHTTPClient, and tests pass a fake.
+- Errors are `ICloudError` in our own words: 401 is `authenticationRejected`, 404 `notFound`, 412
+  `changedSincePreview`, a write that timed out or got a 5xx `unconfirmedWrite`, anything else
+  `unavailable` with a status or a code. Nothing the server or the socket said is passed on.
+
+## ICloudContacts
+
+`ICloudContactsProvider` makes a reader or writer for one tool call. `CardDAVContacts` is both: it
+lists an address book, fetches the cards 100 at a time and matches them here (`ContactMatching`),
+since iCloud ignores parts of CardDAV filters. Its one write is a conditional PUT in `commit`.
+
+- `VCardReader` parses a card and `VCardEditor` changes one. Edits work on `ContentLine`, so every
+  line an edit isn't about goes back as it was stored.
+- Text is compared by its bytes (`ExactText`), because Swift's `==` calls two encodings of é equal.
+- A plan to create has no id: the card's UID is chosen in `commit`, or no two plans would be equal.
+- `ContactCoding.swift` is how contacts look as JSON, for the tools and the parity runner.
 
 ## ContentLineKit
 
