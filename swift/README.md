@@ -25,7 +25,7 @@ is inside the MCP layer, where the tool targets use `MCPToolKit`.
 | HTTP edge        | `App`                                                                                      | The only target that imports the HTTP framework                       |
 | MCP and sign-in  | `MailTools`, `CalendarTools`, `ContactsTools`, `AccountTools`, `MCPToolKit`, `OAuthServer` | No HTTP framework. `OAuthServer` sees no iCloud module and no MCP SDK |
 | iCloud modules   | `ICloudMail`, `ICloudCalendar`, `ICloudContacts`, `AttachmentContent`                      | No MCP, no HTTP server, no knowledge of each other                    |
-| Shared libraries | `ICloudCore`, `DAVKit`, `ContentLineKit`, `ICalRecurrence`, `ServerSupport`                | `ICalRecurrence` imports Foundation only                              |
+| Shared libraries | `ICloudCore`, `DAVKit`, `ContentLineKit`, `ICalRecurrence`, `HTMLText`, `ServerSupport`    | `ICalRecurrence` imports Foundation only                              |
 
 Every target has its own test target, `<Target>Tests`.
 
@@ -35,6 +35,24 @@ imports something its row does not allow. SwiftPM alone lets an undeclared impor
 module happens to be built, so the test is the one to trust. It also fails on `print(` in server
 code. To change a boundary, change `Package.swift` and the table in the test together, and say why
 in the PR.
+
+## Public APIs
+
+- `ICloudCore` is implemented: `AppleCredentials` (redacts itself everywhere), `ICloudError` (the
+  one error type the iCloud modules throw, with messages that are safe to show), `HostRule` and
+  `ICloudEndpoints` (credentials only go to `*.icloud.com` over HTTPS), `Change` and the diagnosis
+  types. `ICloudEndpoints.testing(dav:)` and `HostRule.testServer(_:)` only exist in debug builds,
+  so a release build cannot be pointed away from iCloud.
+- `ICloudMail`, `ICloudCalendar`, `ICloudContacts`, `AttachmentContent` and `DAVKit` have their
+  public types and protocols, with no implementation yet. Tool targets depend on the protocols
+  (`MailConnecting`, `CalendarProviding`, `ContactsProviding`, `AttachmentConverting`) and tests
+  pass fakes, as the TypeScript factories do.
+- Reads and writes are separate types. `MailReadSession` has no write method and
+  `MailWriteSession` adds only flags, move and save draft. Calendar and contacts writes are
+  plan, then commit: a plan changes nothing, and planning twice gives an equal plan for the
+  confirm token to bind to.
+- Event times and recurrence ids are still the strings the tools show. They become typed when
+  `ICalRecurrence` has its date types.
 
 ## Test-only targets
 
