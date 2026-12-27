@@ -48,7 +48,11 @@ struct Setup {
         self.home = home
         self.feeds = feeds
         tester = ToolTester(
-            CalendarTools(calendar: ICloudCalendarProvider(transport: home.iCloud, feeds: feeds)))
+            CalendarTools(
+                calendar: ICloudCalendarProvider(
+                    transport: home.iCloud, feeds: feeds, productID: "-//icloud-mcp//test//EN",
+                    // 3 December 2026, 12:00 UTC.
+                    clock: { Date(timeIntervalSince1970: 1_796_299_200) }, newUID: { "NEW-UID-1" })))
     }
 
     init(_ events: [String: String] = [:], routes: [FakeICloud.Route] = []) {

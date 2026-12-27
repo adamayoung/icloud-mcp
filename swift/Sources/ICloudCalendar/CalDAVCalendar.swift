@@ -10,6 +10,11 @@ import ICloudCore
 struct CalDAVCalendar: CalendarReading {
     let dav: DAVClient
     let feeds: FeedFetcher
+    /// PRODID of the calendars this writes.
+    var productID = "-//icloud-mcp//EN"
+    /// The time a write is stamped with, and the UID of a new event.
+    var clock: @Sendable () -> Date = { Date() }
+    var newUID: @Sendable () -> String = { UUID().uuidString.uppercased() }
 
     /// The most two time zones' clocks can differ: UTC+14 against UTC-12.
     private static let maxZoneDifference: TimeInterval = 26 * 60 * 60
@@ -51,7 +56,7 @@ struct CalDAVCalendar: CalendarReading {
     }
 
     /// Every address that is the account owner: the principal's plus any the caller names.
-    private func ownerEmails(_ extra: [String]) async throws(ICloudError) -> Set<String> {
+    func ownerEmails(_ extra: [String]) async throws(ICloudError) -> Set<String> {
         Set((try await owner().emails + extra).map { Values.trim($0).lowercased() })
     }
 

@@ -398,7 +398,7 @@ public enum EventReader {
         return String(decoding: units, as: UTF16.self)
     }
 
-    private static func person(_ property: ICalProperty) -> EventPerson {
+    static func person(_ property: ICalProperty) -> EventPerson {
         let email = Values.string(property).map { removingMailto($0, everywhere: false) }
         return EventPerson(
             name: Values.nonEmptyParameter(property, "cn"),

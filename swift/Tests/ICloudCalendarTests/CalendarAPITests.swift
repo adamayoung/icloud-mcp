@@ -60,7 +60,7 @@ struct FakeCalendar: CalendarWriting {
     ) async throws -> PlannedEventWrite {
         PlannedEventWrite(
             kind: .delete, id: id, version: "\"1\"",
-            notifies: [EventPerson(name: "Sam", email: "sam@example.com")])
+            notifies: ["sam@example.com"])
     }
 
     func planReply(
@@ -101,7 +101,7 @@ struct FakeCalendarProvider: CalendarProviding {
     @Test func aStalePlanIsNotWritten() async throws {
         let calendar = try writer()
         var plan = try await calendar.planDelete(FakeCalendar.id, recurrenceID: nil, options: options)
-        #expect(plan.notifies.map(\.email) == ["sam@example.com"])
+        #expect(plan.notifies == ["sam@example.com"])
         plan.version = "stale"
         await #expect(throws: ICloudError.self) { try await calendar.commit(plan) }
     }

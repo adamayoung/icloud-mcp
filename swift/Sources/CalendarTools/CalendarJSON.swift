@@ -41,6 +41,46 @@ extension EventPerson {
     var json: JSONObject { ["name": JSON(name), "email": JSON(email)] }
 }
 
+extension EventAlarm {
+    var json: JSON {
+        [
+            "action": JSON(action),
+            "minutesBefore": JSON(minutesBefore),
+            "relativeTo": JSON(relativeTo?.rawValue),
+            "at": JSON(at.map(CalendarTime.eventText)),
+        ]
+    }
+}
+
+extension EventView {
+    /// One field by the name previews use for it.
+    func json(_ field: String) -> JSON {
+        switch field {
+        case "title": JSON(title)
+        case "start": JSON(time.start)
+        case "end": JSON(time.end)
+        case "allDay": JSON(time.allDay)
+        case "timeZone": JSON(time.timeZone)
+        case "location": JSON(location)
+        case "description": JSON(description)
+        case "availability": JSON(availability.rawValue)
+        case "alarms": .array(alarms.map(\.json))
+        default: JSON(recurrenceRule)
+        }
+    }
+
+    static let fields = [
+        "title", "start", "end", "allDay", "timeZone", "location", "description", "availability", "alarms",
+        "recurrenceRule",
+    ]
+
+    var json: JSONObject {
+        var object: JSONObject = [:]
+        for field in Self.fields { object[field] = json(field) }
+        return object
+    }
+}
+
 extension EventDetail {
     var json: JSONObject {
         summary.json.merging([
@@ -54,15 +94,7 @@ extension EventDetail {
             "recurrenceRule": JSON(recurrenceRule),
             "availability": JSON(availability.rawValue),
             "categories": JSON(categories),
-            "alarms": .array(
-                alarms.map {
-                    [
-                        "action": JSON($0.action),
-                        "minutesBefore": JSON($0.minutesBefore),
-                        "relativeTo": JSON($0.relativeTo?.rawValue),
-                        "at": JSON($0.at.map(CalendarTime.eventText)),
-                    ]
-                }),
+            "alarms": .array(alarms.map(\.json)),
             "attachments": .array(
                 attachments.map {
                     [

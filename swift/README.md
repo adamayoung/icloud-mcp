@@ -69,7 +69,7 @@ in the PR.
   types. `ICloudEndpoints.testing(dav:)` and `HostRule.testServer(_:)` only exist in debug builds,
   so a release build cannot be pointed away from iCloud.
 - `DAVKit`, `ICloudMail`, `ICloudContacts` and `AttachmentContent` are implemented, see below.
-- `ICloudCalendar` reads calendars, events, feeds and attachments. Its writes refuse for now.
+- `ICloudCalendar` reads calendars, events, feeds and attachments, and plans and commits event writes.
 - Tool targets depend on the protocols (`MailConnecting`, `CalendarProviding`, `ContactsProviding`,
   `AttachmentConverting`) and tests pass fakes, as the TypeScript factories do.
 - Reads and writes are separate types. `MailReadSession` has no write method and
@@ -244,9 +244,21 @@ from ical.js, carries its MPL-2.0 header and stays under that licence (`LICENSES
 
 ## ICloudCalendar
 
-The calendar module. Reading is in: the iCloud connection, subscribed feeds, and plain functions
-over iCalendar text that give what the TypeScript `events.ts`, `time.ts` and `freeSlots.ts` give.
-Writes are still to come: every plan and commit refuses, and sends nothing.
+The calendar module: the iCloud connection, subscribed feeds, plain functions over iCalendar text
+that give what the TypeScript `events.ts`, `time.ts` and `freeSlots.ts` give, and event writes.
+
+- A write is a plan and then a commit (`CalDAVCalendarWrites.swift`). Planning only reads: it finds
+  the calendar, refuses one that is subscribed or read-only, reads the event with its ETag, builds
+  the new `.ics` with `EventEdits` and returns a `PlannedEventWrite`. Planning the same write twice
+  gives an equal plan, which is what the confirm token is bound to. Only `commit` writes: one `PUT`
+  with `If-None-Match: *` for a new event, one `PUT` with `If-Match` for an update, a reply or one
+  deleted occurrence, one `DELETE` with `If-Match` for a whole event. An event that changed since
+  the plan is not written.
+- An event with an organizer who is not the caller is an invitation: it can be answered, never
+  updated or deleted. The caller's addresses are the ones iCloud gives for the principal plus
+  `EventWriteOptions.myEmails`. When the caller organized an event with attendees, the plan lists
+  them in `notifies`, because iCloud emails them. A new event never has attendees.
+- The provider takes the product id, the clock and the maker of new UIDs, so tests fix them.
 
 - `ICloudCalendarProvider` is what the server passes to `CalendarTools`. Each tool call gets a
   `CalDAVCalendar` with its own `DAVClient`. It sends only `PROPFIND` and `REPORT`, plus the `GET`
@@ -290,9 +302,11 @@ for generated cases: `npm run parity -- --candidate "$BIN/parity-runner" --op ca
 
 `CalendarTools` has the six read tools (`calendar_list_calendars`, `calendar_list_events`,
 `calendar_search_events`, `calendar_find_free_slots`, `calendar_get_event`,
-`calendar_read_attachment`). Its tests check what clients are told about them against the
-TypeScript listing, and the black-box suite compares their answers with the TypeScript server's.
-The write tools come with the writes. Known differences from TypeScript: a failing feed is not
+`calendar_read_attachment`) and the four write tools (`calendar_create_event`,
+`calendar_update_event`, `calendar_delete_event`, `calendar_respond_to_invitation`), which go
+through `WriteContext.confirm` and nothing else. Its tests check what clients are told about them
+against the TypeScript listing, and the black-box suite compares their answers, the `.ics` sent to
+iCloud and the audit lines with the TypeScript server's. Known differences from TypeScript: a failing feed is not
 logged, only reported in the answer, and events with the same start are ordered by Foundation's
 English comparison of titles, which has not been compared with JavaScript's on unusual titles.
 

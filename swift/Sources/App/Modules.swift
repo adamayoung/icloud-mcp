@@ -18,7 +18,9 @@ import OAuthServer
 func toolModules(endpoints: ICloudEndpoints, transport: any DAVTransport) -> [any ToolModule] {
     let userAgent = "\(App.name)/\(ServerVersion.current)"
     let mail = ICloudMailConnector(endpoints: endpoints)
-    let calendar = ICloudCalendarProvider(endpoints: endpoints, transport: transport, userAgent: userAgent)
+    let calendar = ICloudCalendarProvider(
+        endpoints: endpoints, transport: transport, userAgent: userAgent,
+        productID: "-//\(App.name)//\(ServerVersion.current)//EN")
     let contacts = ICloudContactsProvider(endpoints: endpoints, transport: transport, userAgent: userAgent)
     return [
         MailTools(mail: mail),
