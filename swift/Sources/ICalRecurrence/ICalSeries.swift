@@ -225,9 +225,12 @@ public struct ICalSeries: Sendable {
 
     /// Starts listing the series' occurrences: RRULEs and RDATEs merged, EXDATEs dropped.
     /// Overrides are not applied here; pass each occurrence to `details(for:)`.
+    ///
+    /// A master without a DTSTART is expanded from the year 0, as ical.js does. The server refuses
+    /// such a series before it gets here (`iteratorOf` in events.ts); the calendar module must too.
     public func iterator() throws -> ICalSeriesIterator {
-        // ical.js builds a default time (year 0) when the master has no DTSTART.
-        let dtstart = try master.workingStart() ?? WorkingTime(nil)
+        // Without a DTSTART ical.js starts the series from a default time in the year 0.
+        let dtstart = try master.workingStart() ?? WorkingTime()
         return ICalSeriesIterator(try RecurExpansion(event: master, dtstart: dtstart))
     }
 

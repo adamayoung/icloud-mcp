@@ -7,8 +7,11 @@
 
 /// A DATE or DATE-TIME value: wall-clock fields plus the zone they are read in.
 ///
-/// The fields are normalised (a 13th month, a 32nd day or a 61st second has already been folded
-/// into the larger units), the way `ICAL.Time` reads back.
+/// The fields read back normalised: a 13th month, a 32nd day or a 25th hour has been folded into
+/// the larger units, the way `ICAL.Time` reads back. The value also remembers the fields as they
+/// were written, because ical.js starts a rule from the written fields of DTSTART and only then
+/// normalises them, so `20261340T250000` repeats differently from the date it normalises to.
+/// Two values are equal when they were written the same way in the same zone.
 public struct ICalTime: Sendable, Hashable, CustomStringConvertible {
     public let year: Int
     public let month: Int
@@ -19,18 +22,42 @@ public struct ICalTime: Sendable, Hashable, CustomStringConvertible {
     /// True for a DATE value. Its time of day is always midnight.
     public let isDate: Bool
     public let zone: ICalZone
+    /// The fields as written, before normalisation.
+    let written: WorkingTime.Fields
 
-    init(
-        year: Int, month: Int, day: Int, hour: Int, minute: Int, second: Int, isDate: Bool,
-        zone: ICalZone
-    ) {
-        self.year = year
-        self.month = month
-        self.day = day
-        self.hour = hour
-        self.minute = minute
-        self.second = second
-        self.isDate = isDate
+    /// A snapshot of a working time, whose fields are read (and so normalised) here.
+    init(_ time: WorkingTime) {
+        year = time.year
+        month = time.month
+        day = time.day
+        hour = time.hour
+        minute = time.minute
+        second = time.second
+        isDate = time.isDate
+        zone = time.zone
+        var fields = WorkingTime.Fields()
+        fields.year = year
+        fields.month = month
+        fields.day = day
+        fields.hour = hour
+        fields.minute = minute
+        fields.second = second
+        fields.isDate = isDate
+        written = fields
+    }
+
+    /// `new ICAL.Time({ ... }, zone)`: keeps the fields as given and reads them back normalised.
+    init(written fields: WorkingTime.Fields, zone: ICalZone) {
+        let time = WorkingTime(written: fields, zone: zone)
+        // A date is normalised as soon as ical.js builds it; a date-time keeps what was written.
+        written = fields.isDate ? time.rawFields : fields
+        year = time.year
+        month = time.month
+        day = time.day
+        hour = time.hour
+        minute = time.minute
+        second = time.second
+        isDate = time.isDate
         self.zone = zone
     }
 
@@ -39,16 +66,24 @@ public struct ICalTime: Sendable, Hashable, CustomStringConvertible {
         year: Int, month: Int, day: Int, hour: Int, minute: Int, second: Int,
         zone: ICalZone = .floating
     ) {
-        self =
-            WorkingTime(
-                year: year, month: month, day: day, hour: hour, minute: minute, second: second,
-                isDate: false, zone: zone
-            ).snapshot
+        var fields = WorkingTime.Fields()
+        fields.year = year
+        fields.month = month
+        fields.day = day
+        fields.hour = hour
+        fields.minute = minute
+        fields.second = second
+        self.init(written: fields, zone: zone)
     }
 
     /// A date.
     public init(year: Int, month: Int, day: Int) {
-        self = WorkingTime(year: year, month: month, day: day, isDate: true).snapshot
+        var fields = WorkingTime.Fields()
+        fields.year = year
+        fields.month = month
+        fields.day = day
+        fields.isDate = true
+        self.init(written: fields, zone: .floating)
     }
 
     /// Parses a DATE or DATE-TIME value in iCalendar form (`20261203`, `20261203T090000`,
@@ -90,24 +125,19 @@ public struct ICalTime: Sendable, Hashable, CustomStringConvertible {
                 throw ICalRecurrenceError.invalidValue("invalid date-time value: \"\(aValue)\"")
             }
             let isUTC = chars.last == 0x5A
-            self =
-                WorkingTime(
-                    year: try strictParseInt(slice(0, 4)),
-                    month: try strictParseInt(slice(5, 7)),
-                    day: try strictParseInt(slice(8, 10)),
-                    hour: try strictParseInt(slice(11, 13)),
-                    minute: try strictParseInt(slice(14, 16)),
-                    second: try strictParseInt(slice(17, 19)),
-                    zone: isUTC ? .utc : zone
-                ).snapshot
+            self.init(
+                year: try strictParseInt(slice(0, 4)),
+                month: try strictParseInt(slice(5, 7)),
+                day: try strictParseInt(slice(8, 10)),
+                hour: try strictParseInt(slice(11, 13)),
+                minute: try strictParseInt(slice(14, 16)),
+                second: try strictParseInt(slice(17, 19)),
+                zone: isUTC ? .utc : zone)
         } else {
-            self =
-                WorkingTime(
-                    year: try strictParseInt(slice(0, 4)),
-                    month: try strictParseInt(slice(5, 7)),
-                    day: try strictParseInt(slice(8, 10)),
-                    isDate: true
-                ).snapshot
+            self.init(
+                year: try strictParseInt(slice(0, 4)),
+                month: try strictParseInt(slice(5, 7)),
+                day: try strictParseInt(slice(8, 10)))
         }
     }
 
@@ -177,9 +207,7 @@ public struct ICalTime: Sendable, Hashable, CustomStringConvertible {
 
     /// The same wall-clock fields in another zone.
     public func replacingZone(_ zone: ICalZone) -> ICalTime {
-        ICalTime(
-            year: year, month: month, day: day, hour: hour, minute: minute, second: second,
-            isDate: isDate, zone: zone)
+        ICalTime(written: written, zone: zone)
     }
 
     /// 1 = Sunday ... 7 = Saturday.

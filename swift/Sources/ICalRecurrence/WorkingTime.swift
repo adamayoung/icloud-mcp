@@ -12,7 +12,7 @@
 /// the Unix time. The iterator's results depend on all three, so this type keeps them. It never
 /// leaves the module: the public API speaks `ICalTime`.
 final class WorkingTime {
-    struct Fields {
+    struct Fields: Sendable, Hashable {
         var year = 0
         var month = 1
         var day = 1
@@ -38,8 +38,8 @@ final class WorkingTime {
     /// Assigning the zone does not clear the cached Unix time, as in ical.js.
     var zone: ICalZone = .floating
 
-    /// `new ICAL.Time()`, and `new ICAL.Time(null)`.
-    init(_ data: Never? = nil) {}
+    /// `new ICAL.Time()`.
+    init() {}
 
     /// `new ICAL.Time({ year, month, day, hour?, minute?, second?, isDate? }, zone)`. A time built
     /// without an hour is a date, as in ical.js.
@@ -57,18 +57,26 @@ final class WorkingTime {
         self.isDate = isDate ?? (hour == nil)
     }
 
+    /// A fresh `ICAL.Time` with a value's fields as they were written.
     convenience init(_ value: ICalTime) {
-        self.init(
-            year: value.year, month: value.month, day: value.day, hour: value.hour,
-            minute: value.minute, second: value.second, isDate: value.isDate, zone: value.zone)
+        self.init(written: value.written, zone: value.zone)
     }
 
-    /// A normalised, immutable copy for the public API.
-    var snapshot: ICalTime {
-        ICalTime(
-            year: year, month: month, day: day, hour: hour, minute: minute, second: second,
-            isDate: isDate, zone: zone)
+    convenience init(written fields: Fields, zone: ICalZone) {
+        if fields.isDate {
+            self.init(year: fields.year, month: fields.month, day: fields.day, isDate: true, zone: zone)
+        } else {
+            self.init(
+                year: fields.year, month: fields.month, day: fields.day, hour: fields.hour,
+                minute: fields.minute, second: fields.second, isDate: false, zone: zone)
+        }
     }
+
+    /// The fields as they stand, without normalising them.
+    var rawFields: Fields { time }
+
+    /// A normalised, immutable copy for the public API.
+    var snapshot: ICalTime { ICalTime(self) }
 
     // MARK: Fields
 

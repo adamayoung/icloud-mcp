@@ -68,14 +68,14 @@ final class RecurIterator {
     private var days: [Int] = []
     private var daysIndex = 0
 
-    /// How many candidates in a row may fail the rule before it is taken to have no more, and how
-    /// many in the iterator's whole life. ical.js itself has no such limit and never returns for a
-    /// rule like `FREQ=DAILY;BYMONTH=2;BYMONTHDAY=30`; the TypeScript server adds these limits in
-    /// `src/tools/calendar/recurrenceLimit.ts`, and this matches it.
-    static let maxFruitlessSteps = 50_000
-    static let maxTotalFruitlessSteps = 250_000
-    private var fruitlessInARow = 0
-    private var fruitlessTotal = 0
+    /// How many candidates may be tried for one occurrence before the rule is taken to have no
+    /// more, and how many in the iterator's whole life. ical.js itself has no such limit and never
+    /// returns for a rule like `FREQ=DAILY;BYMONTH=2;BYMONTHDAY=30`; the TypeScript server adds
+    /// these limits in `src/tools/calendar/recurrenceLimit.ts`, and this matches it step for step.
+    static let maxStepsPerOccurrence = 50_000
+    static let maxSteps = 250_000
+    private var stepsSinceLast = 0
+    private var stepsTotal = 0
 
     /// Thrown when a limit above is passed. `next()` turns it into the end of the rule.
     private struct RuleExhaustedError: Error {}
@@ -278,7 +278,9 @@ final class RecurIterator {
     /// the following call changes.
     func next(_ again: Bool = false) throws -> WorkingTime? {
         do {
-            return try uncheckedNext(again)
+            let time = try uncheckedNext(again)
+            stepsSinceLast = 0
+            return time
         } catch is RuleExhaustedError {
             completed = true
             return nil
@@ -1288,18 +1290,14 @@ final class RecurIterator {
     }
 
     private func checkContractingRules() throws -> Bool {
-        if try matchesContractingRules() {
-            fruitlessInARow = 0
-            return true
-        }
-        fruitlessInARow += 1
-        fruitlessTotal += 1
-        if fruitlessInARow > RecurIterator.maxFruitlessSteps
-            || fruitlessTotal > RecurIterator.maxTotalFruitlessSteps
-        {
+        // Counted even when the date fits: ical.js also passes over the ones before the series
+        // starts.
+        stepsSinceLast += 1
+        stepsTotal += 1
+        if stepsSinceLast > RecurIterator.maxStepsPerOccurrence || stepsTotal > RecurIterator.maxSteps {
             throw RuleExhaustedError()
         }
-        return false
+        return try matchesContractingRules()
     }
 
     private func matchesContractingRules() throws -> Bool {
