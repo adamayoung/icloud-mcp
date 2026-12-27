@@ -8,7 +8,7 @@
 /// Steps through the occurrences of one rule: a line-for-line port of `ICAL.RecurIterator`.
 ///
 /// The port keeps ical.js's behaviour where it departs from RFC 5545, so that the Swift server
-/// lists the same occurrences as the TypeScript one. `docs/recurrence-parity.md` lists the known
+/// lists the same occurrences as the TypeScript one. `swift/docs/recurrence-parity.md` lists the known
 /// departures. Don't "fix" one here without updating that list and the parity fixtures.
 final class RecurIterator {
     private enum Expand {

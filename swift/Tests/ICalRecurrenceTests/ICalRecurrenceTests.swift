@@ -28,7 +28,7 @@ func expand(start: String, rule: String, limit: Int = 8) -> (times: [String], en
 }
 
 /// Rules where ical.js departs from RFC 5545 or is lenient, with the answers ical.js 2.2.1 gives
-/// (behind the server's loop limit). They are listed in `docs/recurrence-parity.md`.
+/// (behind the server's loop limit). They are listed in `swift/docs/recurrence-parity.md`.
 @Suite struct RuleQuirkTests {
     static let cases: [(start: String, rule: String, times: [String], end: String)] = [
         (
@@ -279,10 +279,23 @@ func expand(start: String, rule: String, limit: Int = 8) -> (times: [String], en
         let series = ICalSeries(
             master: ICalEventTimes(
                 start: .value(try Self.utc("20260105T090000Z")),
+                rules: .value([try ICalRecurrenceRule(icalendar: "FREQ=DAILY;COUNT=2")]),
                 extraDates: .value([.period(try ICalPeriod(icalendar: "20260106T120000Z/PT1H"))])))
         let iterator = try series.iterator()
         #expect(try iterator.next()?.description == "2026-01-05T09:00:00Z")
+        #expect(try iterator.next()?.description == "2026-01-06T09:00:00Z")
         #expect(throws: ICalRecurrenceError.periodOccurrence) { try iterator.next() }
+    }
+
+    /// ical.js leaves out the start of an event that has extra dates and no rule.
+    @Test func extraDatesWithoutARuleSkipTheStart() throws {
+        let series = ICalSeries(
+            master: ICalEventTimes(
+                start: .value(try Self.utc("20260105T090000Z")),
+                extraDates: .value([.time(try Self.utc("20260106T120000Z"))])))
+        let iterator = try series.iterator()
+        #expect(try iterator.next()?.description == "2026-01-06T12:00:00Z")
+        #expect(try iterator.next() == nil)
     }
 
     @Test func aSingleEventHasOneOccurrence() throws {

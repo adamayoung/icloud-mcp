@@ -66,8 +66,8 @@ in the PR.
   `MailWriteSession` adds only flags, move and save draft. Calendar and contacts writes are
   plan, then commit: a plan changes nothing, and planning twice gives an equal plan for the
   confirm token to bind to.
-- Event times and recurrence ids are still the strings the tools show. They become typed when
-  `ICalRecurrence` has its date types.
+- Event times and recurrence ids are still the strings the tools show. `ICalRecurrence` now has
+  the date types (`ICalTime`, `ICalDuration`, `ICalZone`) for them to become typed.
 
 ## Test-only targets
 
@@ -75,6 +75,29 @@ in the PR.
   root, shared with the TypeScript tests.
 - `ParityRunner` (`parity-runner`) and `RecurParity` (`recur-parity`): executables the Node
   comparison runners start. They are separate products and are never in the server image.
+
+- `RecurParityTests` runs the stored recurrence cases through `RecurParity`, so `swift test`
+  needs no Node.
+
+## ICalRecurrence
+
+Dates, durations, time zones built from a VTIMEZONE, RRULE and the expansion of a repeating event
+with its excluded dates, extra dates and overrides. It is a port of ical.js 2.2.1 and gives its
+answers, right or wrong: `docs/recurrence-parity.md` lists the wrong ones and how the port is
+checked against ical.js. It imports Foundation only and knows nothing of content lines: the
+calendar module reads properties with `ContentLineKit` and builds `ICalEventTimes` from them.
+
+- `ICalTime(icalendar:type:zone:)`, `ICalDuration(icalendar:)`, `ICalRecurrenceRule(icalendar:)`,
+  `ICalPeriod(icalendar:zone:)` and `ICalObservance.offsetSeconds(icalendar:)` read values the way
+  ical.js does, and throw where it throws.
+- `ICalZone.resolve(tzid:definitions:)` picks the zone of a time as ical.js does. A TZID with no
+  VTIMEZONE in the file is floating.
+- `ICalSeries(master:)`, `relate(override:)`, `iterator()` and `details(for:)` stand for
+  `ICAL.Event`, `relateException`, `iterator` and `getOccurrenceDetails`.
+- `ICalRecurrenceRule.iterator(start:)` steps through one rule.
+
+Every file in `Sources/ICalRecurrence`, and `Sources/RecurParity/MiniCalendar.swift`, is ported
+from ical.js, carries its MPL-2.0 header and stays under that licence (`LICENSES/MPL-2.0.txt`).
 
 ## ContentLineKit
 

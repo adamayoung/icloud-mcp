@@ -10,7 +10,7 @@ import Foundation
 /// A RECUR value (the value of an RRULE): a port of `ICAL.Recur`.
 ///
 /// Parsing accepts and rejects what `ICAL.Recur.fromString` does, including its quirks (see
-/// `docs/recurrence-parity.md`), because a rule ical.js rejects makes the event unreadable today.
+/// `swift/docs/recurrence-parity.md`), because a rule ical.js rejects makes the event unreadable today.
 public struct ICalRecurrenceRule: Sendable, Hashable, CustomStringConvertible {
     public enum Frequency: String, Sendable, CaseIterable {
         case secondly = "SECONDLY"
