@@ -1,0 +1,120 @@
+{
+  "again": "That confirmToken has already been used. Nothing was changed. Call calendar_create_event again without confirmToken to get a new preview.",
+  "audit": {
+    "audit": "write",
+    "client": {
+      "auth": "basic"
+    },
+    "outcome": "done",
+    "target": {
+      "calendarId": "home",
+      "eventId": "home/<id 1>.ics",
+      "start": "2026-12-15T12:30:00+00:00",
+      "title": "Lunch, with Zoë; maybe"
+    },
+    "tool": "calendar_create_event"
+  },
+  "done": {
+    "created": {
+      "alarms": [
+        {
+          "action": "display",
+          "at": null,
+          "minutesBefore": 15,
+          "relativeTo": "start"
+        }
+      ],
+      "allDay": false,
+      "availability": "busy",
+      "description": "A long note that has to be folded over more than one line, naïvely: 🎉🎉🎉🎉",
+      "end": "2026-12-15T13:30:00+00:00",
+      "id": "home/<id 1>.ics",
+      "location": "Café\nHigh Street",
+      "recurrenceRule": null,
+      "start": "2026-12-15T12:30:00+00:00",
+      "timeZone": "Europe/London",
+      "title": "Lunch, with Zoë; maybe"
+    },
+    "status": "done"
+  },
+  "preview": {
+    "confirmToken": "<confirmToken>",
+    "expiresAt": "<time>",
+    "next": "Nothing has changed yet. Show this preview to the user. If they agree, call calendar_create_event again with the same arguments plus this confirmToken.",
+    "preview": {
+      "action": "create",
+      "calendar": {
+        "id": "home",
+        "name": "Home"
+      },
+      "event": {
+        "alarms": [
+          {
+            "action": "display",
+            "at": null,
+            "minutesBefore": 15,
+            "relativeTo": "start"
+          }
+        ],
+        "allDay": false,
+        "availability": "busy",
+        "description": "A long note that has to be folded over more than one line, naïvely: 🎉🎉🎉🎉",
+        "end": "2026-12-15T13:30:00+00:00",
+        "location": "Café\nHigh Street",
+        "recurrenceRule": null,
+        "start": "2026-12-15T12:30:00+00:00",
+        "timeZone": "Europe/London",
+        "title": "Lunch, with Zoë; maybe"
+      }
+    },
+    "status": "preview"
+  },
+  "sent": {
+    "body": [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "PRODID:-//icloud-mcp//<version>//EN",
+      "CALSCALE:GREGORIAN",
+      "BEGIN:VTIMEZONE",
+      "TZID:Europe/London",
+      "BEGIN:DAYLIGHT",
+      "TZOFFSETFROM:+0000",
+      "TZOFFSETTO:+0100",
+      "DTSTART:20250330T010000",
+      "RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=-1SU",
+      "END:DAYLIGHT",
+      "BEGIN:STANDARD",
+      "TZOFFSETFROM:+0100",
+      "TZOFFSETTO:+0000",
+      "DTSTART:20251026T020000",
+      "RRULE:FREQ=YEARLY;BYMONTH=10;BYDAY=-1SU",
+      "END:STANDARD",
+      "END:VTIMEZONE",
+      "BEGIN:VEVENT",
+      "UID:<id 1>",
+      "DTSTAMP:<now>",
+      "CREATED:<now>",
+      "LAST-MODIFIED:<now>",
+      "SEQUENCE:0",
+      "DTSTART;TZID=Europe/London:20261215T123000",
+      "DTEND;TZID=Europe/London:20261215T133000",
+      "SUMMARY:Lunch\\, with Zoë\\; maybe",
+      "LOCATION:Café\\nHigh Street",
+      "DESCRIPTION:A long note that has to be folded over more than one line\\, na",
+      " ïvely: 🎉🎉🎉🎉",
+      "TRANSP:OPAQUE",
+      "BEGIN:VALARM",
+      "ACTION:DISPLAY",
+      "DESCRIPTION:Reminder",
+      "TRIGGER:-PT15M",
+      "END:VALARM",
+      "END:VEVENT",
+      "END:VCALENDAR",
+      ""
+    ],
+    "contentType": "text/calendar; charset=utf-8",
+    "ifNoneMatch": "*",
+    "method": "PUT",
+    "path": "/123456/calendars/home/<id 1>.ics"
+  }
+}

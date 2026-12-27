@@ -78,6 +78,28 @@ Both test suites read `test/fixtures`, byte for byte (git leaves line endings al
   what must be refused. They stand for the tokens people already hold, so don't mint new ones to
   make a test pass. `test/tokens/mint.ts` made them.
 
+## The whole server, over HTTP
+
+`test/blackbox` starts a server as a process of its own and talks to it the way Claude does: both
+protocols, the sign-in endpoints, tokens, limits, restarts, and every calendar and contacts tool. It is
+part of `npm test`, against the TypeScript server. To run it against another one:
+
+```sh
+BLACKBOX_SERVER="$BIN/icloud-mcp" npm run blackbox
+```
+
+- iCloud is `test/blackbox/icloud.ts`, a CalDAV and CardDAV server on this machine that keeps what is
+  written to it. `npx tsx test/blackbox/icloud.ts` runs it on its own, for trying a server by hand.
+- The server gets the usual environment variables plus `ICLOUD_DAV_URL`, the fake's address. Only a
+  debug build of the Swift server may read it. Nothing in `src/` does: `tsServer.ts` starts the
+  TypeScript server with its connections redirected.
+- Answers are stored in `test/fixtures/blackbox`, with new ids, current times, tokens and timings
+  replaced (`normalise.ts`), including the `.ics` or `.vcf` sent to iCloud and the audit line.
+  After a deliberate change, `npm run blackbox -- -u` stores the TypeScript server's new answers.
+  Never use `-u` together with `BLACKBOX_SERVER`.
+- There is no fake IMAP server, so mail tools and checking a password at sign-in aren't covered.
+  Sign-in is tested from the authorization code on, with codes sealed by the test.
+
 ## Adding an operation
 
 1. Write a function from input to JSON output that calls the code in `src/`, and list it in
@@ -85,3 +107,5 @@ Both test suites read `test/fixtures`, byte for byte (git leaves line endings al
 2. Write a generator in `test/parity/` and list it in `generate.ts`; add cases worth keeping
    forever to `handwritten.ts`.
 3. Run `npm run parity -- --write-corpus` and add a row to the table above.
+4. When the Swift code can answer it, add it to `swift/Sources/ParityRunner/Operations.swift`. An
+   error thrown there comes back as `{"unexpectedError": ...}`, which counts as a difference.
