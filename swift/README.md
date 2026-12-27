@@ -68,16 +68,11 @@ in the PR.
   `ICloudEndpoints` (credentials only go to `*.icloud.com` over HTTPS), `Change` and the diagnosis
   types. `ICloudEndpoints.testing(dav:)` and `HostRule.testServer(_:)` only exist in debug builds,
   so a release build cannot be pointed away from iCloud.
-- `DAVKit` is implemented, see below.
-- `ICloudMail` is implemented, see "Mail" below.
-- `ICloudCalendar`, `ICloudContacts` and `AttachmentContent` have their
-  public types and protocols. Only the vCard part of `ICloudContacts` is implemented so far. Tool
-  targets depend on the protocols (`MailConnecting`, `CalendarProviding`, `ContactsProviding`,
+- `DAVKit`, `ICloudMail` and `ICloudContacts` are implemented, see below.
+- `ICloudCalendar` and `AttachmentContent` have their public types and protocols, with no
+  implementation yet.
+- Tool targets depend on the protocols (`MailConnecting`, `CalendarProviding`, `ContactsProviding`,
   `AttachmentConverting`) and tests pass fakes, as the TypeScript factories do.
-- `ICloudContacts` reads, matches and edits vCards (`VCardReader`, `ContactMatching`, `VCardEditor`).
-  Edits work on `ContentLine`, so every line an edit isn't about goes back as it was stored, and
-  text is compared by its bytes (`ExactText`), because Swift's `==` calls two encodings of é equal.
-  Its connection to iCloud is still to come.
 - Reads and writes are separate types. `MailReadSession` has no write method and
   `MailWriteSession` adds only flags, move and save draft. Calendar and contacts writes are
   plan, then commit: a plan changes nothing, and planning twice gives an equal plan for the
@@ -107,8 +102,8 @@ encoder. No mail library is used: the package holds no SMTP code at all, and the
 - Errors carry a short code (`TIMEOUT`, `CONNECTION_CLOSED`, `RESPONSE_TOO_LARGE`...) and never
   the server's text, the Apple ID or the password, which is read in one place: the LOGIN command.
 - iCloud has no SPECIAL-USE, so Trash, Archive, Drafts, Sent and Junk are found by their English
-  names (`IMAPConversions.specialUse`). imapflow knows more languages; iCloud's own folders are
-  always named in English.
+  names (`IMAPConversions.specialUse`). imapflow knows more languages; that iCloud's folders
+  use the English names is from the live account, not from Apple's documentation.
 - `Tests/ICloudMailTests/MailSafetyTests.swift` holds the mail rules by reading the source (no
   SMTP, no stray expunge or `\Deleted`, no fetch without PEEK). Keep the rule when it fails.
 - `BrokenServerTests` plays a broken server from a script: silence, a dropped connection, nonsense,
@@ -116,16 +111,6 @@ encoder. No mail library is used: the package holds no SMTP code at all, and the
 - The `Dovecot…Tests` run the public API against a real IMAP server and are skipped without one.
   `scripts/mail-test-server.sh start` runs a throwaway Dovecot that, like iCloud, offers no MOVE;
   then `export ICLOUD_MAIL_TEST_IMAP=127.0.0.1:11143`. CI does this.
-
-## Tokens
-
-`ServerSupport` holds the sealed tokens: `TokenSealer` (OAuth client ids, codes, access and refresh
-tokens), `WriteConfirmer` (confirm tokens for writes, behind the `WriteConfirmations` protocol) and
-`UsedTokens` (ids of single-use tokens already spent, the only thing kept in memory). Layout, keys
-and hashes are those of the TypeScript server, so each server opens the other's tokens and nobody
-has to sign in again at cutover. `Tests/ServerSupportTests` holds that to the vectors in
-`test/fixtures/tokens`, which the TypeScript tests read too: they stand for tokens people already
-hold, so never mint new ones to make a test pass.
 
 ## Writing tools
 
@@ -165,7 +150,8 @@ TypeScript server says about it.
 - `TestSupport`: helpers for tests. `RepoPaths.fixtures` is `test/fixtures/` at the repository
   root, shared with the TypeScript tests.
 - `DAVTestSupport`: `FakeICloud`, a fake at the DAV transport seam that records requests and answers
-  from routes. The DAV, calendar and contacts tests share it.
+  from routes. The DAV, calendar and contacts tests share it. `FakeAddressBook` is an address book on
+  top of it, holding the shared vCard fixtures (`Cards`).
 - `ParityRunner` (`parity-runner`) and `RecurParity` (`recur-parity`): executables the Node
   comparison runners start. They are separate products and are never in the server image.
 - `RecurParityTests` runs the stored recurrence cases through `RecurParity`, so `swift test`
@@ -211,6 +197,21 @@ home-set property, the multiget report and the content type.
 - Errors are `ICloudError` in our own words: 401 is `authenticationRejected`, 404 `notFound`, 412
   `changedSincePreview`, a write that timed out or got a 5xx `unconfirmedWrite`, anything else
   `unavailable` with a status or a code. Nothing the server or the socket said is passed on.
+
+## ICloudContacts
+
+`ICloudContactsProvider` makes a reader or writer for one tool call. `CardDAVContacts` is both: it
+lists an address book, fetches the cards 100 at a time and matches them here (`ContactMatching`),
+since iCloud ignores parts of CardDAV filters. Its one write is a conditional PUT in `commit`.
+
+- `VCardReader` parses a card and `VCardEditor` changes one. Edits work on `ContentLine`, so every
+  line an edit isn't about goes back as it was stored.
+- Text is compared by its bytes (`ExactText`), because Swift's `==` calls two encodings of é equal.
+- A plan to create has no id: the card's UID is chosen in `commit`, or no two plans would be equal.
+- `ContactCoding.swift` is how contacts look as JSON, for the tools and the parity runner. It is why
+  this module may import `JSONKit`: one shape, held to the TypeScript answers, instead of two.
+- `ContactsTools` is held to the listings and answers recorded from the TypeScript server
+  (`test/fixtures/mcp` and `test/fixtures/blackbox`).
 
 ## HTMLText
 

@@ -91,7 +91,11 @@ let iCloud: [Target] =
         ["ICloudCore", "DAVKit", "ContentLineKit", "ICalRecurrence"],
         tests: ["DAVTestSupport"]
     )
-    + library("ICloudContacts", ["ICloudCore", "DAVKit", "ContentLineKit"], tests: ["DAVTestSupport"])
+    + library(
+        "ICloudContacts",
+        ["ICloudCore", "DAVKit", "ContentLineKit", "JSONKit"],
+        tests: ["DAVTestSupport"]
+    )
     // Turns attachment bytes into images, text and PDF text.
     + library("AttachmentContent", ["HTMLText"])
 
@@ -120,7 +124,7 @@ let mcp: [Target] =
     + library(
         "ContactsTools",
         ["MCPToolKit", "JSONKit", "ICloudCore", "ICloudContacts"],
-        tests: toolTests
+        tests: toolTests + ["DAVKit", "DAVTestSupport"]
     )
     // Tools that span areas: changes feed, identity, diagnostics.
     + library(
@@ -135,8 +139,8 @@ let app: [Target] = [
     .executableTarget(
         name: "App",
         dependencies: [
-            "ICloudCore", "JSONKit", "ServerSupport", "ICloudMail", "MCPToolKit", "OAuthServer",
-            "MailTools", "CalendarTools", "ContactsTools", "AccountTools",
+            "ICloudCore", "DAVKit", "JSONKit", "ServerSupport", "ICloudMail", "ICloudContacts",
+            "MCPToolKit", "OAuthServer", "MailTools", "CalendarTools", "ContactsTools", "AccountTools",
             .product(name: "Hummingbird", package: "hummingbird"),
             .product(name: "HTTPTypes", package: "swift-http-types"),
             .product(name: "Logging", package: "swift-log"),
@@ -168,7 +172,7 @@ let testOnly: [Target] = [
     // A fake iCloud for the DAV transport seam, shared by the DAV, calendar and contacts tests.
     .target(
         name: "DAVTestSupport",
-        dependencies: ["DAVKit", "ICloudCore"],
+        dependencies: ["DAVKit", "ICloudCore", "TestSupport"],
         path: "Tests/DAVTestSupport",
         swiftSettings: settings
     ),
@@ -183,7 +187,7 @@ let testOnly: [Target] = [
     .executableTarget(
         name: "ParityRunner",
         dependencies: [
-            "ICloudCore", "DAVKit", "ContentLineKit", "ICalRecurrence", "HTMLText",
+            "ICloudCore", "DAVKit", "ContentLineKit", "ICalRecurrence", "HTMLText", "JSONKit",
             "ICloudMail", "ICloudCalendar", "ICloudContacts", "AttachmentContent",
         ],
         swiftSettings: settings
