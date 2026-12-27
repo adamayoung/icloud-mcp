@@ -69,15 +69,17 @@ in the PR.
   types. `ICloudEndpoints.testing(dav:)` and `HostRule.testServer(_:)` only exist in debug builds,
   so a release build cannot be pointed away from iCloud.
 - `DAVKit`, `ICloudMail`, `ICloudContacts` and `AttachmentContent` are implemented, see below.
-- `ICloudCalendar` has its public types and protocols, with no implementation yet.
+- `ICloudCalendar` reads calendars, events, feeds and attachments. Its writes refuse for now.
 - Tool targets depend on the protocols (`MailConnecting`, `CalendarProviding`, `ContactsProviding`,
   `AttachmentConverting`) and tests pass fakes, as the TypeScript factories do.
 - Reads and writes are separate types. `MailReadSession` has no write method and
   `MailWriteSession` adds only flags, move and save draft. Calendar and contacts writes are
   plan, then commit: a plan changes nothing, and planning twice gives an equal plan for the
   confirm token to bind to.
-- Event times and recurrence ids are still the strings the tools show. `ICalRecurrence` now has
-  the date types (`ICalTime`, `ICalDuration`, `ICalZone`) for them to become typed.
+- What a calendar read returns keeps event times and recurrence ids as the text the tools show,
+  because that text depends on the zone the caller asked for; `ExpandedEvent` carries the instants
+  as `Date`. Inside `ICloudCalendar` times are `ICalRecurrence` types (`ICalTime`, `ICalDuration`,
+  `ICalZone`). The times a write takes become typed with the write code.
 
 ## Mail
 
@@ -212,7 +214,9 @@ already have, and never inflates past 256 KB.
   root, shared with the TypeScript tests.
 - `DAVTestSupport`: `FakeICloud`, a fake at the DAV transport seam that records requests and answers
   from routes. The DAV, calendar and contacts tests share it. `FakeAddressBook` is an address book on
-  top of it, holding the shared vCard fixtures (`Cards`).
+  top of it, holding the shared vCard fixtures (`Cards`). `FakeCalendarHome` is a calendar home: two
+  calendars, a task list, an inbox and, when asked, a subscription, with events stored by id. Like
+  the real transport, the fake refuses an answer over the request's size limit.
 - `ParityRunner` (`parity-runner`) and `RecurParity` (`recur-parity`): executables the Node
   comparison runners start. They are separate products and are never in the server image.
 - `RecurParityTests` runs the stored recurrence cases through `RecurParity`, so `swift test`
@@ -237,6 +241,53 @@ calendar module reads properties with `ContentLineKit` and builds `ICalEventTime
 
 Every file in `Sources/ICalRecurrence`, and `Sources/RecurParity/MiniCalendar.swift`, is ported
 from ical.js, carries its MPL-2.0 header and stays under that licence (`LICENSES/MPL-2.0.txt`).
+
+## ICloudCalendar
+
+The calendar module. Reading is in: the iCloud connection, subscribed feeds, and plain functions
+over iCalendar text that give what the TypeScript `events.ts`, `time.ts` and `freeSlots.ts` give.
+Writes are still to come: every plan and commit refuses, and sends nothing.
+
+- `ICloudCalendarProvider` is what the server passes to `CalendarTools`. Each tool call gets a
+  `CalDAVCalendar` with its own `DAVClient`. It sends only `PROPFIND` and `REPORT`, plus the `GET`
+  of a managed attachment of one of the user's own events, which `DAVClient.download` holds to
+  `*.icloud.com` (a redirect to `*.icloud-content.com` is followed without credentials). An
+  attachment that is a link is never fetched, and nor is a subscribed event's stored file.
+- A subscribed calendar's events come from its feed, never from iCloud. `FeedFetcher` sends no
+  credentials, turns `webcal:` and `http:` into `https:`, and follows at most five redirects by
+  hand. `PublicFeedTransport` resolves the host itself, refuses unless every address is public
+  (`PublicAddress`, the block lists of `feed.ts`), and then connects to exactly the address it
+  checked, so a second DNS answer can't swap in a private one. Answers are capped at 20 MB and 20
+  seconds. The feed address holds a secret: it lives in `FeedURL`, which prints as redacted, and
+  feed errors never quote it.
+- A calendar that can't be read (a failing feed) is left out of a listing and named in
+  `EventListing.unavailableCalendars`; the other calendars are still listed.
+- `CalendarTime` reads the dates and times tools take, with the rules of `parseInstant`,
+  including what JavaScript's `Date.parse` accepts.
+
+- `EventReader.expand` lists the occurrences of one `.ics` resource in a range, with the titles of
+  events it had to leave out; `expandFeed` does the same for a subscribed calendar's feed and works
+  out whose feed it is. `find` and `findInFeed` describe one event or occurrence in full.
+- `CalendarDocument` is the glue between `ContentLineKit` and `ICalRecurrence`: it reads each
+  property the parser kept into the engine's date types, with the file's VTIMEZONEs as zones. A
+  file the parser refuses is read again without the VEVENTs that broke it. That is for reading
+  only: never write such a document back.
+- `ZoneClock` does time zone arithmetic in milliseconds on the system's zone data, as the
+  TypeScript code does on `Intl`. A TZID with no VTIMEZONE in the file is looked up there.
+- `FreeSlotFinder.find` returns the free gaps inside working hours.
+
+`Tests/ICloudCalendarTests/ParityCorpusTests.swift` holds it to the stored TypeScript answers
+(`calendar.expand`, and `recur.series` through the real parser), and `parity-runner` answers
+`calendar.expand` for generated cases: `npm run parity -- --candidate "$BIN/parity-runner" --op
+calendar.expand --count 5000`.
+
+`CalendarTools` has the six read tools (`calendar_list_calendars`, `calendar_list_events`,
+`calendar_search_events`, `calendar_find_free_slots`, `calendar_get_event`,
+`calendar_read_attachment`). Its tests check what clients are told about them against the
+TypeScript listing, and the black-box suite compares their answers with the TypeScript server's.
+The write tools come with the writes. Known differences from TypeScript: a failing feed is not
+logged, only reported in the answer, and events with the same start are ordered by Foundation's
+English comparison of titles, which has not been compared with JavaScript's on unusual titles.
 
 ## DAVKit
 

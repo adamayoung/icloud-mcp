@@ -22,7 +22,13 @@ public final class FakeICloud: DAVTransport {
     public func send(_ request: DAVRequest, timeout: Duration) async throws -> DAVResponse {
         log.withLock { $0.append(request) }
         for route in routes {
-            if let response = route(request) { return response }
+            guard let response = route(request) else { continue }
+            // As the real transport does: an answer over the request's limit is never handed over.
+            let declared = response.headers["content-length"].flatMap { Int($0) }
+            if request.readsBody, max(declared ?? 0, response.body.count) > request.bodyLimit {
+                throw DAVTransportError.bodyTooLarge(declared: declared)
+            }
+            return response
         }
         return DAVResponse(status: 404, body: Data("not found".utf8))
     }

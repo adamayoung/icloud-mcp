@@ -118,7 +118,7 @@ struct FakeCalendarProvider: CalendarProviding {
         for text in ["\(feed)", String(reflecting: feed), dumped, "\(Optional(feed) as Any)"] {
             #expect(!text.contains("SECRET-TOKEN"), "\(text)")
         }
-        #expect(feed.url.absoluteString.hasSuffix("SECRET-TOKEN.ics"))
+        #expect(feed.href.hasSuffix("SECRET-TOKEN.ics"))
     }
 
     @Test func eventChangesKeepEverythingByDefault() {

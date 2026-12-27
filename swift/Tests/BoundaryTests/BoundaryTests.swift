@@ -41,8 +41,9 @@ enum Boundaries {
 
     static let app: [String: Set<String>] = [
         "App": [
-            "ICloudCore", "DAVKit", "JSONKit", "ServerSupport", "ICloudMail", "ICloudContacts",
-            "MCPToolKit", "OAuthServer", "MailTools", "CalendarTools", "ContactsTools", "AccountTools",
+            "ICloudCore", "DAVKit", "JSONKit", "ServerSupport", "ICloudMail", "ICloudCalendar",
+            "ICloudContacts", "MCPToolKit", "OAuthServer", "MailTools", "CalendarTools", "ContactsTools",
+            "AccountTools",
         ]
     ]
 

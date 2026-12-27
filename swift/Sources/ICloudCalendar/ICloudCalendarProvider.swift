@@ -1,0 +1,47 @@
+public import DAVKit
+public import ICloudCore
+
+/// The real calendars: iCloud over CalDAV. Make one for the life of the server; it holds no
+/// credentials, and each reader or writer it makes is for one tool call.
+public struct ICloudCalendarProvider: CalendarProviding {
+    private let endpoints: ICloudEndpoints
+    private let transport: any DAVTransport
+    private let feeds: any FeedTransport
+    private let userAgent: String
+
+    /// - Parameters:
+    ///   - transport: Carries the CalDAV requests, which hold the caller's credentials.
+    ///   - feeds: Fetches subscribed calendars' feeds, without credentials. Nil means the real one.
+    public init(
+        endpoints: ICloudEndpoints = .production,
+        transport: any DAVTransport,
+        feeds: (any FeedTransport)? = nil,
+        userAgent: String = "icloud-mcp"
+    ) {
+        self.endpoints = endpoints
+        self.transport = transport
+        self.feeds = feeds ?? PublicFeedTransport(userAgent: userAgent)
+        self.userAgent = userAgent
+    }
+
+    public func reader(for credentials: AppleCredentials) -> any CalendarReading {
+        client(for: credentials)
+    }
+
+    public func writer(for credentials: AppleCredentials) -> any CalendarWriting {
+        client(for: credentials)
+    }
+
+    private func client(for credentials: AppleCredentials) -> CalDAVCalendar {
+        CalDAVCalendar(
+            dav: DAVClient(
+                service: .calendar,
+                credentials: credentials,
+                endpoints: endpoints,
+                transport: transport,
+                userAgent: userAgent
+            ),
+            feeds: FeedFetcher(transport: feeds)
+        )
+    }
+}

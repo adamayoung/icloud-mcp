@@ -1,12 +1,14 @@
-import ICloudCore
+public import ICloudCore
 
 /// Records the steps of a connection check, with how long each took.
-struct DiagnosisLog {
-    private(set) var steps: [DiagnosisStep] = []
+public struct DiagnosisLog: Sendable {
+    public private(set) var steps: [DiagnosisStep] = []
+
+    public init() {}
 
     /// Runs one step. Nil means it failed, which is recorded in our own words plus a status, never
     /// upstream text.
-    mutating func step<Value>(
+    public mutating func step<Value>(
         _ name: String,
         detail: (Value) -> String? = { _ in nil },
         _ work: () async throws -> Value
