@@ -3,6 +3,10 @@ name: CI
 on:
   push:
     branches: [main]
+    # Deploy follows this workflow on main. A merge that only touches the Swift port must not
+    # redeploy the TypeScript server, so it does not run CI here. PRs always run it, because the
+    # checks are required to merge.
+    paths-ignore: ['swift/**', '.github/workflows/swift.yml']
   pull_request:
 
 permissions:

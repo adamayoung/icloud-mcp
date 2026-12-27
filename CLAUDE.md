@@ -13,6 +13,12 @@ Express 5, zod 4, vitest.
   (anything that changes iCloud), `icloud-smoke-test` (real iCloud, `npm run smoke`), `ship-pr`
   (check, PR, CI, merge, verify the deploy).
 
+`swift/` holds the Swift port, built beside this code and not deployed (plan approved by Adam
+2026-12-27; the tag `typescript-reference` marks the TypeScript-only starting point). Its rules,
+module layers and gate (`swift/scripts/check.sh`) are in `swift/README.md`. The TypeScript server
+stays the one in production until cutover: merges that only touch `swift/` skip CI on `main`, so
+they don't deploy. Everything below is about the TypeScript server.
+
 The repo is public: no real domains, Apple IDs, emails, Azure ids or local paths in files,
 commits or PRs. Use placeholders (`mcp.example.com`, `<owner>`, `you@icloud.com`).
 
@@ -25,6 +31,7 @@ npm test             # vitest only; `npx vitest run test/mail` for one area
 npm run format       # prettier --write (format:check fails otherwise)
 npm run dev          # tsx watch src/index.ts, listens on 0.0.0.0:3000
 npm run build        # tsc -> dist/ (src only)
+npm run parity       # compare the Swift port with this code, see docs/parity.md
 npm run smoke        # real-iCloud smoke test against a running server, see .claude/skills
 ```
 
@@ -171,6 +178,8 @@ src/tools/account/           tools spanning mail + DAV: changes feed (cursor.ts 
                              stateless cursor), identity, diagnose.ts (connection checks)
 test/                        mirrors src; test/mail/fakeSession.ts, test/calendar/fakeICloud.ts and
                              test/contacts/fakeICloud.ts are the fakes for IMAP, CalDAV, CardDAV
+test/parity/                 differential runner for the Swift port (docs/parity.md); its stored cases
+                             are in test/fixtures/parity, read by the Swift tests too
 scripts/smoke.ts             manual smoke test against real iCloud (not part of `check`); never
                              sends a confirmToken, so it changes nothing
 docs/                        architecture.md (how it fits together), deploy.md

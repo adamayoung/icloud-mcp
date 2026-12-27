@@ -1,0 +1,44 @@
+name: Swift
+
+# Builds and tests the Swift port in swift/. It is separate from CI on purpose: Deploy only follows
+# the CI workflow, so nothing here can deploy or replace the TypeScript server.
+on:
+  push:
+    branches: [main]
+    paths: ['swift/**', 'test/fixtures/**', '.github/workflows/swift.yml']
+  pull_request:
+    paths: ['swift/**', 'test/fixtures/**', '.github/workflows/swift.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: swift-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  swift:
+    runs-on: ubuntu-latest
+    # Pinned to the patch release so a new toolchain is a deliberate change.
+    container: swift:6.4.4-noble
+    steps:
+      - uses: actions/checkout@v5
+
+      # .build is 1 to 2.4 GB against a 10 GB limit per repo, so only main saves it.
+      - uses: actions/cache/restore@v4
+        id: cache
+        with:
+          path: swift/.build
+          key: swift-6.4.4-${{ runner.os }}-${{ hashFiles('swift/Package.swift', 'swift/Package.resolved') }}-${{ github.sha }}
+          restore-keys: |
+            swift-6.4.4-${{ runner.os }}-${{ hashFiles('swift/Package.swift', 'swift/Package.resolved') }}-
+            swift-6.4.4-${{ runner.os }}-
+
+      - name: Lint, build with warnings as errors, test
+        run: swift/scripts/check.sh
+
+      - uses: actions/cache/save@v4
+        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: swift/.build
+          key: ${{ steps.cache.outputs.cache-primary-key }}

@@ -8,6 +8,7 @@ docs
 infra
 scripts
 test
+swift
 *.md
 .env
 .env.*

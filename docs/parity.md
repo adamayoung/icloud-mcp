@@ -6,10 +6,13 @@ answers differently. Everything here is test code: none of it is in either serve
 ## Running it
 
 ```sh
-npm run parity -- --candidate "swift/.build/debug/ParityRunner" --op recur.rule --count 5000
-npm run parity -- --candidate "swift/.build/debug/ParityRunner" --case recur.rule/1/42
+swift build --package-path swift && BIN=$(swift build --package-path swift --show-bin-path)
+npm run parity -- --candidate "$BIN/recur-parity" --op recur.rule --count 5000
+npm run parity -- --candidate "$BIN/recur-parity" --case recur.rule/1/42
 npm run parity -- --help
 ```
+
+`recur-parity` answers the recurrence operations and `parity-runner` everything else.
 
 A run puts the stored corpus and then `--count` generated cases to both sides and prints the cases
 they answer differently. The same `--seed` always makes the same cases, and a case's id
