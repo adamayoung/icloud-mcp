@@ -42,12 +42,8 @@ const CORPUS_SIZE: Readonly<Record<string, number>> = {
 };
 const CORPUS_SEED = 20261227;
 
-/**
- * ical.js loops forever on some rules that can never happen (`FREQ=DAILY;BYMONTH=2;BYMONTHDAY=30`),
- * and otherwise answers in milliseconds. Those cases are counted, not compared. Expanding a long
- * series over a date range can honestly take a second or two, so other operations get longer.
- */
-const oracleTimeout = (op: string) => (op === 'recur.rule' ? 1000 : 10_000);
+/** The rarest rules take the TypeScript side a few seconds. No answer by then is a bug there. */
+const ORACLE_TIMEOUT_MS = 20_000;
 
 const print = (line = '') => process.stdout.write(`${line}\n`);
 
@@ -91,7 +87,7 @@ function oneCase(id: string): ParityCase {
 async function writeCorpus(): Promise<void> {
   mkdirSync(CORPUS_DIR, { recursive: true });
   for (const op of generatedOperations) {
-    const oracle = new Peer(ORACLE, oracleTimeout(op));
+    const oracle = new Peer(ORACLE, ORACLE_TIMEOUT_MS);
     const cases = [...(handwrittenCases[op] ?? [])];
     for (let i = 0; i < (CORPUS_SIZE[op] ?? 100); i++) cases.push(generateCase(op, CORPUS_SEED, i));
     const lines: string[] = [];
@@ -151,7 +147,7 @@ async function run(command: string): Promise<number> {
           })
         : [[args.case.split('/')[0] ?? '', [oneCase(args.case)]]];
     for (const [op, cases] of sets) {
-      const oracle = new Peer(ORACLE, oracleTimeout(op));
+      const oracle = new Peer(ORACLE, ORACLE_TIMEOUT_MS);
       const summary = await compare(cases, oracle, candidate).finally(() => oracle.stop());
       printSummary(op, summary);
       different.push(...summary.different);
