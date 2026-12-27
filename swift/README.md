@@ -76,6 +76,21 @@ in the PR.
 - `ParityRunner` (`parity-runner`) and `RecurParity` (`recur-parity`): executables the Node
   comparison runners start. They are separate products and are never in the server image.
 
+## HTMLText
+
+`PlainText` turns HTML into the text a model reads, for mail bodies and HTML attachments. It has its
+own parser and layout instead of a library: they follow htmlparser2 and html-to-text, which the
+TypeScript server uses, so both servers give the same text for the same mail, broken markup included.
+`EntityTable.swift` is the HTML standard's list of character references.
+
+It differs from the TypeScript server on purpose in these places:
+
+- Elements nested more than 100 deep are read as plain text, and spans, padding and indents stop
+  growing at a fixed budget. The TypeScript code runs out of stack or memory on such mail.
+- A list with a `start` that isn't a number counts from 1, not `NaN`.
+- A tag cut off by the end of the mail leaves nothing behind, where htmlparser2 sometimes leaves part of
+  its name.
+
 ## ContentLineKit
 
 Reads and writes iCalendar and vCard text. It has no date types: it hands out each value as text with
