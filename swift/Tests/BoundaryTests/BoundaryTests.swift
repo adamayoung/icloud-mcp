@@ -23,7 +23,7 @@ enum Boundaries {
     static let iCloud: [String: Set<String>] = [
         "ICloudMail": ["ICloudCore", "HTMLText"],
         "ICloudCalendar": ["ICloudCore", "DAVKit", "ContentLineKit", "ICalRecurrence"],
-        "ICloudContacts": ["ICloudCore", "DAVKit", "ContentLineKit"],
+        "ICloudContacts": ["ICloudCore", "DAVKit", "ContentLineKit", "JSONKit"],
         "AttachmentContent": ["HTMLText", "Charsets"],
     ]
 
@@ -41,15 +41,15 @@ enum Boundaries {
 
     static let app: [String: Set<String>] = [
         "App": [
-            "ICloudCore", "JSONKit", "ServerSupport", "ICloudMail", "MCPToolKit", "OAuthServer",
-            "MailTools", "CalendarTools", "ContactsTools", "AccountTools",
+            "ICloudCore", "DAVKit", "JSONKit", "ServerSupport", "ICloudMail", "ICloudContacts",
+            "MCPToolKit", "OAuthServer", "MailTools", "CalendarTools", "ContactsTools", "AccountTools",
         ]
     ]
 
     /// Executables for the comparison tests. They are separate products and never in the server image.
     static let testOnly: [String: Set<String>] = [
         "ParityRunner": [
-            "ICloudCore", "DAVKit", "ContentLineKit", "ICalRecurrence", "HTMLText",
+            "ICloudCore", "DAVKit", "ContentLineKit", "ICalRecurrence", "HTMLText", "JSONKit",
             "ICloudMail", "ICloudCalendar", "ICloudContacts", "AttachmentContent",
         ],
         "RecurParity": ["ICalRecurrence"],

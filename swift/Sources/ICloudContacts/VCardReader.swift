@@ -1,7 +1,7 @@
 import ContentLineKit
 
 /// What the tools can show of one vCard.
-package struct ParsedCard: Equatable, Encodable {
+package struct ParsedCard: Equatable {
     package var contact: Contact
     /// Apple keeps contact groups as cards of their own.
     package var isGroup: Bool

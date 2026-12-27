@@ -1,5 +1,6 @@
 import Foundation
 import ICloudCore
+import JSONKit
 import TestSupport
 import Testing
 
@@ -9,52 +10,37 @@ import Testing
 /// `test/fixtures/parity/contacts.*.jsonl` records.
 @Suite struct ParityCorpusTests {
     @Test func readsCardsAsTheTypeScriptServerDoes() throws {
-        for item in try ParityCase.load("contacts.read") {
-            let card = try #require(item.input["vcard"] as? String)
+        for item in try cases(of: "contacts.read") {
+            let card = try #require(item["input"]?["vcard"]?.stringValue)
             let parsed = VCardReader.parse(card, id: ContactID(rawValue: "card/x.vcf"))
-            let answer = try JSONSerialization.jsonObject(
-                with: JSONEncoder().encode(parsed), options: .fragmentsAllowed)
-            #expect(answer as? NSObject == item.expected, "\(item.id)")
+            let answer =
+                parsed.map { ["contact": $0.contact.json, "isGroup": .bool($0.isGroup)] } ?? JSON.null
+            #expect(answer == item["expected"], "\(String(describing: item["id"]))")
         }
     }
 
     @Test func writesCardsAsTheTypeScriptServerDoes() throws {
-        for item in try ParityCase.load("contacts.write") {
+        for item in try cases(of: "contacts.write") {
             let fields = try JSONDecoder().decode(
-                ContactChanges.self, from: JSONSerialization.data(withJSONObject: item.input["fields"] ?? [:])
-            )
-            let expected = try #require(item.expected as? [String: String])
+                ContactChanges.self, from: Data(try #require(item["input"]?["fields"]).text.utf8))
+            var answer: JSON
             do {
-                let card =
-                    if let stored = item.input["vcard"] as? String {
-                        try VCardEditor.apply(fields, to: stored)
-                    } else {
-                        try VCardEditor.create(fields)
-                    }
-                // Swift calls differently encoded accents equal; what is saved has to be the same bytes.
-                #expect(Data(card.utf8) == expected["vcard"].map { Data($0.utf8) }, "\(item.id): \(card)")
+                if let stored = item["input"]?["vcard"]?.stringValue {
+                    answer = ["vcard": .string(try VCardEditor.apply(fields, to: stored))]
+                } else {
+                    answer = ["vcard": .string(try VCardEditor.create(fields))]
+                }
             } catch ICloudError.refused(let message) {
-                #expect(expected == ["refused": message], "\(item.id)")
+                answer = ["refused": .string(message)]
             }
+            #expect(answer == item["expected"], "\(String(describing: item["id"]))")
         }
     }
-}
 
-private struct ParityCase {
-    var id: String
-    var input: [String: Any]
-    var expected: NSObject
-
-    static func load(_ operation: String) throws -> [ParityCase] {
+    private func cases(of operation: String) throws -> [JSON] {
         let file = RepoPaths.fixtures.appending(path: "parity/\(operation).jsonl")
-        let cases = try Data(contentsOf: file).split(separator: UInt8(ascii: "\n")).map { line in
-            let object = try #require(try JSONSerialization.jsonObject(with: line) as? [String: Any])
-            return ParityCase(
-                id: try #require(object["id"] as? String),
-                input: try #require(object["input"] as? [String: Any]),
-                expected: try #require(object["expected"] as? NSObject)
-            )
-        }
+        let cases = try Data(contentsOf: file).split(separator: UInt8(ascii: "\n"))
+            .map { try JSON(parsing: Data($0)) }
         try #require(!cases.isEmpty)
         return cases
     }
