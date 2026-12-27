@@ -107,3 +107,5 @@ BLACKBOX_SERVER="$BIN/icloud-mcp" npm run blackbox
 2. Write a generator in `test/parity/` and list it in `generate.ts`; add cases worth keeping
    forever to `handwritten.ts`.
 3. Run `npm run parity -- --write-corpus` and add a row to the table above.
+4. When the Swift code can answer it, add it to `swift/Sources/ParityRunner/Operations.swift`. An
+   error thrown there comes back as `{"unexpectedError": ...}`, which counts as a difference.
