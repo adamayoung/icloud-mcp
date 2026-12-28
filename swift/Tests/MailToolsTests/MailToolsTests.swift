@@ -676,6 +676,11 @@ extension ToolOutput {
         #expect(
             ReplyDraft.quote("Hi  \n", date: nil, from: nil, body: "one\n\ntwo")
                 == "Hi\n\nsomeone wrote:\n\n> one\n>\n> two\n")
+        // Spaces in the middle stay, and a long run of them costs no more than its length.
+        let gap = String(repeating: " ", count: 100_000)
+        #expect(
+            ReplyDraft.quote("a\(gap)b \r\n\t", date: nil, from: "Ada", body: "")
+                == "a\(gap)b\n\nAda wrote:\n\n>\n")
         #expect(ReplyDraft.readable(Date(timeIntervalSince1970: 1_788_244_200)) == "1 Sept 2026 at 06:30 UTC")
     }
 }

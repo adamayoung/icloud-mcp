@@ -377,19 +377,21 @@ enum RawCalendarText {
         var copied = 0
         var index = 0
         while index < lines.count {
-            guard isMarker(scalars[lines[index]], "BEGIN:VEVENT"),
-                let end = lines[index...].first(where: { isMarker(scalars[$0], "END:VEVENT") })
-            else {
+            guard isMarker(scalars[lines[index]], "BEGIN:VEVENT") else {
                 index += 1
                 continue
             }
-            let block = lines[index].lowerBound..<end.upperBound
+            // Each line is looked at a fixed number of times, however many events there are: the
+            // end's position is kept, and with no end below this line there is none further down.
+            guard let last = lines[index...].firstIndex(where: { isMarker(scalars[$0], "END:VEVENT") })
+            else { break }
+            let block = lines[index].lowerBound..<lines[last].upperBound
             out.append(contentsOf: scalars[copied..<block.lowerBound])
             if keep(String(String.UnicodeScalarView(scalars[block]))) {
                 out.append(contentsOf: scalars[block])
             }
             copied = block.upperBound
-            index = (lines.firstIndex(of: end) ?? index) + 1
+            index = last + 1
         }
         out.append(contentsOf: scalars[copied...])
         return String(out)

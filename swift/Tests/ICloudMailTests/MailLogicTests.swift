@@ -215,6 +215,8 @@ struct IMAPConversionTests {
         #expect(MessageDate.parse("Tue, 01 Dec 26 10:00:00 GMT") == expected)
         #expect(MessageDate.parse("not a date") == nil)
         #expect(MessageDate.parse("31 Feb 2026 10:00:00 +0000") == nil)
+        // A sender can put anything in the Date header. This took minutes before it was bounded.
+        #expect(MessageDate.parse(String(repeating: "(", count: 200_000)) == nil)
     }
 
     @Test func textSearchesOnlyAskForACharsetWhenNeeded() {

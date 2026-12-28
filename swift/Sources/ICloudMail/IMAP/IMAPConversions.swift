@@ -186,11 +186,15 @@ enum IMAPConversions {
         node.dispositionParameters = lowercasedKeys(disposition.parameters)
     }
 
+    /// Parameters by lower-case name, decoded: RFC 2231 (`filename*=utf-8''na%C3%AFve.txt`, or one
+    /// value split over `filename*0`, `filename*1`...) and RFC 2047 words. Mail apps write any file
+    /// name that is long or not ASCII this way, Apple Mail among them.
     private static func lowercasedKeys(_ pairs: OrderedDictionary<String, String>) -> [String: String] {
-        var result: [String: String] = [:]
+        var seen: Set<String> = []
+        var raw: [(name: String, value: String)] = []
         // The first of two parameters with one name wins.
-        for (key, value) in pairs where result[key.lowercased()] == nil { result[key.lowercased()] = value }
-        return result
+        for (key, value) in pairs where seen.insert(key.lowercased()).inserted { raw.append((key, value)) }
+        return MIMEDecoding.decodedParameters(raw)
     }
 
     // MARK: Writes
@@ -217,7 +221,12 @@ enum MessageDate {
         "mdt": -360, "pst": -480, "pdt": -420,
     ]
 
+    /// The longest text read as a date. A real one is a few dozen characters; the header is the
+    /// sender's, and the pattern below takes time that grows with the square of what it is given.
+    static let maxLength = 256
+
     static func parse(_ value: String) -> Date? {
+        guard value.utf8.count <= maxLength else { return nil }
         // Drop comments such as "(UTC)" and the day name before the comma.
         var text = value.replacing(/\([^)]*\)/, with: " ")
         if let comma = text.firstIndex(of: ",") { text = String(text[text.index(after: comma)...]) }

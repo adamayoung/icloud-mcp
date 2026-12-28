@@ -23,7 +23,10 @@ enum ReplyDraft {
         let quoted = body.split(separator: "\n", omittingEmptySubsequences: false)
             .map { $0.isEmpty ? ">" : "> \($0)" }
             .joined(separator: "\n")
-        return "\(text.replacing(/\s+$/, with: ""))\n\n\(when)\(from ?? "someone") wrote:\n\n\(quoted)\n"
+        // Not a pattern: `\s+$` takes time that grows with the square of a long run of spaces.
+        var text = text[...]
+        while let last = text.last, last.isWhitespace { text.removeLast() }
+        return "\(text)\n\n\(when)\(from ?? "someone") wrote:\n\n\(quoted)\n"
     }
 
     private static let months = [

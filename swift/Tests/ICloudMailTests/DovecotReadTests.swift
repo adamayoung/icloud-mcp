@@ -42,6 +42,42 @@ private let withAttachment = """
 
     """
 
+private let withEncodedNames = """
+    From: bob@example.com
+    To: you@icloud.com
+    Subject: Files
+    Date: Thu, 03 Dec 2026 09:30:00 +0000
+    Message-ID: <three@example.com>
+    MIME-Version: 1.0
+    Content-Type: multipart/mixed; boundary="b2"
+
+    --b2
+    Content-Type: text/plain; charset=utf-8
+
+    See attached.
+    --b2
+    Content-Type: application/pdf
+    Content-Disposition: attachment; filename*=utf-8''caf%C3%A9%20menu.pdf
+    Content-Transfer-Encoding: base64
+
+    AAEC
+    --b2
+    Content-Type: text/plain; charset=utf-8
+    Content-Disposition: inline;
+     filename*0*=utf-8''r%C3%A9sum%C3%A9;
+     filename*1=" final.txt"
+
+    Attached text.
+    --b2
+    Content-Type: image/png; name="=?UTF-8?B?4pyT?=.png"
+    Content-Disposition: attachment
+    Content-Transfer-Encoding: base64
+
+    AAEC
+    --b2--
+
+    """
+
 /// The read tools against a real IMAP server, through the public API.
 @Suite(.enabled(if: Dovecot.isRunning, "Needs scripts/mail-test-server.sh start"))
 struct DovecotReadTests {
@@ -132,6 +168,17 @@ struct DovecotReadTests {
         // Everything above read both messages in full. Neither is marked as read.
         #expect(try raw.flags(of: first, in: "INBOX").contains("\\Seen") == false)
         #expect(try raw.flags(of: second, in: "INBOX").contains("\\Seen") == false)
+    }
+
+    @Test func decodesAttachmentNamesHoweverTheyAreWritten() async throws {
+        let account = try Dovecot.newAccount()
+        let uid = try Dovecot.raw(account).append(withEncodedNames)
+        let message = try await Dovecot.connector().withReadSession(account) {
+            try await $0.message(in: "INBOX", uid: uid, maxBodyCharacters: 1000)
+        }
+        #expect(message.attachments.map(\.filename) == ["café menu.pdf", "résumé final.txt", "✓.png"])
+        // A named text file is an attachment, not part of the body.
+        #expect(message.body == "See attached.")
     }
 
     @Test func missingFolderAndMessageAreNotFound() async throws {

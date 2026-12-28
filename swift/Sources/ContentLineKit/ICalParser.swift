@@ -230,6 +230,20 @@ struct ICalParser {
         var isLast = false
         var count = 0
 
+        // The first colon at or after a position. Positions only grow, so one found earlier is
+        // still the answer until it is passed; searching the rest of the line again for every
+        // parameter took time that grew with the square of a long line.
+        var lastSearch: (from: Int, found: Int?)?
+        func firstColon(from start: Int) -> Int? {
+            if let lastSearch, start >= lastSearch.from {
+                guard let found = lastSearch.found else { return nil }
+                if found >= start { return found }
+            }
+            let found = line.firstIndex(of: ":", from: start)
+            lastSearch = (start, found)
+            return found
+        }
+
         while !isLast, let equals = line.firstIndex(of: "=", from: position + 1) {
             let name = line.slice(nameStart, equals).string.lowercased()
             count += 1
@@ -251,7 +265,7 @@ struct ICalParser {
                 valueEnd = quote
                 position = quote
                 let next = line.firstIndex(of: ";", from: quote)
-                let colon = line.firstIndex(of: ":", from: quote)
+                let colon = firstColon(from: quote)
                 if let next, colon.map({ next <= $0 }) ?? true {
                     nameStart = next + 1
                 } else {
@@ -259,7 +273,7 @@ struct ICalParser {
                 }
             } else {
                 let next = line.firstIndex(of: ";", from: valueStart)
-                let colon = line.firstIndex(of: ":", from: valueStart)
+                let colon = firstColon(from: valueStart)
                 if let next, colon.map({ next <= $0 }) ?? true {
                     valueEnd = next
                     nameStart = next + 1

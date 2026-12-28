@@ -25,6 +25,32 @@ import Testing
             .map(\.event)
     }
 
+    /// A subscribed feed is someone else's text, up to 20 MB of it. These took minutes when the time
+    /// to read one grew with the square of its size.
+    @Test(.timeLimit(.minutes(1))) func readsALargeFeedWithABadEventOrAVeryLongLine() throws {
+        var feed = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n"
+        for index in 0..<20_000 {
+            feed += "BEGIN:VEVENT\r\nUID:u\(index)@example.com\r\nDTSTART:20261201T100000Z\r\n"
+            if index == 7 { feed += "NOT A CONTENT LINE\r\n" }
+            feed += "SUMMARY:Event \(index)\r\nEND:VEVENT\r\n"
+        }
+        feed += "END:VCALENDAR\r\n"
+        let found = EventReader.expand(
+            feed, source: Self.source,
+            range: try Self.at("2026-12-01T00:00:00Z")..<(try Self.at("2026-12-02T00:00:00Z")),
+            format: Self.utc)
+        #expect(found.events.count == 19_999)
+        #expect(found.unreadable == ["Event 7"])
+
+        let parameters =
+            String(repeating: ";X-A=b", count: 900) + ";CN=" + String(repeating: "a", count: 2_000_000)
+        let long =
+            "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:x\r\nDTSTART:20261201T100000Z\r\nSUMMARY:Long\r\n"
+            + "ATTENDEE\(parameters):mailto:a@example.com\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+        #expect(
+            try Self.expand(long, "2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z").map(\.title) == ["Long"])
+    }
+
     @Test func returnsATimedEventInItsOwnZoneResolvedThroughTheVTIMEZONE() throws {
         let events = try Self.expand(
             try Self.fixture("single-event"), "2026-12-01T00:00:00Z", "2026-12-08T00:00:00Z")
