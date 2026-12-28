@@ -36,7 +36,7 @@ public struct PublicFeedTransport: FeedTransport {
             guard resolved.allSatisfy(PublicAddress.isPublic), let address = PublicAddress.text(resolved[0])
             else { throw .notPublic }
             // Connect to the address that was checked, not to whatever the name resolves to next.
-            configuration.dnsOverride = [host: address]
+            for name in Self.pinnedNames(for: url, host: host) { configuration.dnsOverride[name] = address }
         }
 
         let client = HTTPClient(eventLoopGroupProvider: .singleton, configuration: configuration)
@@ -55,6 +55,23 @@ public struct PublicFeedTransport: FeedTransport {
         }
         try? await client.shutdown()
         return try result.get()
+    }
+
+    /// Every spelling of the host the address is pinned under.
+    ///
+    /// The client looks a pin up by the host exactly as it reads it from the URL, and a pin it
+    /// doesn't find means it resolves the name again by itself. So the pin is filed under the
+    /// client's reading as well as ours, and in lower case, and a name written in capitals or
+    /// with escapes can't go unpinned.
+    static func pinnedNames(for url: URL, host: String) -> Set<String> {
+        var names: Set = [host, host.lowercased()]
+        for reading in [url.host(percentEncoded: true), URL(string: url.absoluteString)?.host] {
+            guard var name = reading, !name.isEmpty else { continue }
+            if name.hasPrefix("[") && name.hasSuffix("]") { name = String(name.dropFirst().dropLast()) }
+            names.insert(name)
+            names.insert(name.lowercased())
+        }
+        return names
     }
 
     private func send(_ url: URL, with client: HTTPClient, limits: FeedLimits) async throws -> FeedResponse {

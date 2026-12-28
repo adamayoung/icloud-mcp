@@ -7,12 +7,15 @@ public struct ICloudContactsProvider: ContactsProviding {
     private let endpoints: ICloudEndpoints
     private let transport: any DAVTransport
     private let userAgent: String
+    private let advice: ContactsAdvice
 
     public init(
         endpoints: ICloudEndpoints = .production,
         transport: any DAVTransport,
-        userAgent: String = "icloud-mcp"
+        userAgent: String = "icloud-mcp",
+        advice: ContactsAdvice = .plain
     ) {
+        self.advice = advice
         self.endpoints = endpoints
         self.transport = transport
         self.userAgent = userAgent
@@ -34,7 +37,8 @@ public struct ICloudContactsProvider: ContactsProviding {
                 endpoints: endpoints,
                 transport: transport,
                 userAgent: userAgent
-            )
+            ),
+            advice: advice
         )
     }
 }

@@ -142,6 +142,20 @@ private final class ScriptedFeeds: FeedTransport {
         }
     }
 
+    @Test(arguments: [
+        "https://Feeds.EXAMPLE.com/cal.ics", "https://feeds.example.com:8443/cal.ics",
+        "https://feeds%2Eexample.com/cal.ics", "https://b\u{FC}cher.example/cal.ics",
+    ])
+    func pinsTheCheckedAddressUnderEverySpellingOfTheHost(_ address: String) throws {
+        let url = try #require(URL(string: address))
+        let host = try #require(url.host(percentEncoded: false))
+        let names = PublicFeedTransport.pinnedNames(for: url, host: host)
+        // What the HTTP client looks the pin up by: the host of the address as text, read again.
+        let clientReads = try #require(URL(string: url.absoluteString)?.host)
+        #expect(names.contains(clientReads))
+        #expect(names.contains(host.lowercased()))
+    }
+
     @Test func passesSizeAndTimeLimitsToEveryRequest() async throws {
         let transport = ScriptedFeeds(FeedResponse(status: 200, body: Self.ics))
         let limits = FeedLimits(timeout: .milliseconds(5), maxBytes: 10)

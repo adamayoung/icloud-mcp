@@ -130,7 +130,7 @@ import Testing
         await #expect(
             throws: ICloudError.unconfirmedWrite(
                 "iCloud Contacts returned HTTP 504; the change may or may not have been saved. "
-                    + "Look for the contact with contacts_search_contacts before trying again.")
+                    + "Search for the contact before trying again.")
         ) { try await contacts.commit(plan) }
         #expect(book.puts.count == 1)
     }

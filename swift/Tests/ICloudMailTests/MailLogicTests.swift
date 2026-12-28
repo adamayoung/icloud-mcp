@@ -277,11 +277,13 @@ struct MailReaderWriterTests {
     @Test func aMissingFolderIsNotFound() async throws {
         let reader = MailReader(client: FakeIMAP(.mailbox()), text: .marking)
         do {
-            _ = try await mappingFailures { try await reader.search(MailSearch(folder: "Nope", limit: 5)) }
+            _ = try await mappingFailures(.plain) {
+                try await reader.search(MailSearch(folder: "Nope", limit: 5))
+            }
             Issue.record("expected an error")
         } catch let error as ICloudError {
             #expect(
-                error == .notFound("That folder does not exist. Use mail_list_folders to see valid paths."))
+                error == .notFound("That folder does not exist. List the folders to see valid paths."))
         }
     }
 

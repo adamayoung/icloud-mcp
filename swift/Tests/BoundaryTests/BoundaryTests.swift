@@ -186,6 +186,18 @@ struct SourceFile {
         }
     }
 
+    /// What a caller can do next is worded by the layer that has the tools (`MailAdvice.tools` and
+    /// its siblings), so a module below them works the same under another front end.
+    @Test func modulesBelowTheToolsNameNoTool() {
+        let toolName = /\b(?:mail|calendar|contacts|account)_[a-z]+_[a-z_]+/
+        let below = Set(Boundaries.shared.keys).union(Boundaries.iCloud.keys)
+        for file in files where below.contains(file.target) {
+            #expect(
+                !file.text.contains(toolName),
+                "\(file.path) names an MCP tool; put the wording in the tool target's advice")
+        }
+    }
+
     /// The server logs through its logger only, as the TypeScript `no-console` lint rule required.
     @Test func serverCodeNeverPrints() {
         let call = /(?:^|[^\w.])(?:print|debugPrint|dump)\(/

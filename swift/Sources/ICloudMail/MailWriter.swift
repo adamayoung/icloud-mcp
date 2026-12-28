@@ -29,12 +29,12 @@ final class MailWriter<Client: IMAPWriteClient>: Sendable {
             try await client.store(flag, add: on, uid: message.uid)
         } catch IMAPFailure.refused {
             throw ICloudError.refused(
-                "iCloud did not apply the change. Check the message with mail_read_message before trying again."
+                "iCloud did not apply the change. \(reader.advice.checkMessage)"
             )
         } catch IMAPFailure.noAnswer {
             throw ICloudError.unconfirmedWrite(
-                "iCloud did not confirm the change; it may or may not have been applied. Check the message "
-                    + "with mail_read_message before trying again.")
+                "iCloud did not confirm the change; it may or may not have been applied. "
+                    + reader.advice.checkMessage)
         }
     }
 
@@ -107,12 +107,11 @@ final class MailWriter<Client: IMAPWriteClient>: Sendable {
                 folder: draftsFolder, uid: try await client.appendDraft(content, to: draftsFolder))
         } catch IMAPFailure.refused {
             throw ICloudError.refused(
-                "iCloud did not save the draft. Check Drafts with mail_search_messages before trying again.")
+                "iCloud did not save the draft. \(reader.advice.checkDrafts)")
         } catch IMAPFailure.noAnswer {
             throw ICloudError.unconfirmedWrite(
                 "iCloud did not confirm the draft; it may or may not have been saved to \"\(draftsFolder)\". "
-                    + "Look for it there with mail_search_messages before trying again, because saving it "
-                    + "again would add a second copy.")
+                    + reader.advice.findDraft)
         }
     }
 }

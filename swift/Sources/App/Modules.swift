@@ -17,11 +17,12 @@ import OAuthServer
 /// credentials; each tool call still makes its own client with its own.
 func toolModules(endpoints: ICloudEndpoints, transport: any DAVTransport) -> [any ToolModule] {
     let userAgent = "\(App.name)/\(ServerVersion.current)"
-    let mail = ICloudMailConnector(endpoints: endpoints)
+    let mail = ICloudMailConnector(endpoints: endpoints, advice: .tools)
     let calendar = ICloudCalendarProvider(
         endpoints: endpoints, transport: transport, userAgent: userAgent,
-        productID: "-//\(App.name)//\(ServerVersion.current)//EN")
-    let contacts = ICloudContactsProvider(endpoints: endpoints, transport: transport, userAgent: userAgent)
+        productID: "-//\(App.name)//\(ServerVersion.current)//EN", advice: .tools)
+    let contacts = ICloudContactsProvider(
+        endpoints: endpoints, transport: transport, userAgent: userAgent, advice: .tools)
     return [
         MailTools(mail: mail),
         CalendarTools(calendar: calendar),

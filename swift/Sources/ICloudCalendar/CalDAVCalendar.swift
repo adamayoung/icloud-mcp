@@ -15,6 +15,8 @@ struct CalDAVCalendar: CalendarReading {
     /// The time a write is stamped with, and the UID of a new event.
     var clock: @Sendable () -> Date = { Date() }
     var newUID: @Sendable () -> String = { UUID().uuidString.uppercased() }
+    /// What error messages tell the caller to do next.
+    var advice = CalendarAdvice.plain
 
     /// The most two time zones' clocks can differ: UTC+14 against UTC-12.
     private static let maxZoneDifference: TimeInterval = 26 * 60 * 60
@@ -91,7 +93,7 @@ struct CalDAVCalendar: CalendarReading {
         var selected = all
         if let ids = query.calendarIDs {
             let unknown = ids.filter { id in !all.contains { $0.calendar.id == id } }
-            if !unknown.isEmpty { throw ICloudError.notFound(Self.unknownCalendars(unknown, all)) }
+            if !unknown.isEmpty { throw ICloudError.notFound(unknownCalendars(unknown, all)) }
             selected = all.filter { ids.contains($0.calendar.id) }
         }
 
@@ -144,7 +146,7 @@ struct CalDAVCalendar: CalendarReading {
     }
 
     /// Callers often pass a calendar's name, so a name that matches is answered with the id to use.
-    private static func unknownCalendars(_ unknown: [String], _ all: [Located]) -> String {
+    private func unknownCalendars(_ unknown: [String], _ all: [Located]) -> String {
         let hints = unknown.flatMap { given in
             all.map(\.calendar).filter {
                 guard let name = $0.displayName else { return false }
@@ -153,7 +155,7 @@ struct CalDAVCalendar: CalendarReading {
         }
         return "Unknown calendar id(s): \(unknown.joined(separator: ", ")). "
             + (hints.isEmpty ? "" : "calendarIds takes ids, not names: \(hints.joined(separator: "; ")). ")
-            + "Use calendar_list_calendars to find the ids."
+            + advice.listCalendars
     }
 
     private func read(_ located: Located, _ query: EventQuery) async throws(ICloudError) -> Part {
@@ -235,8 +237,8 @@ struct CalDAVCalendar: CalendarReading {
         return dav.resources(in: try await dav.report(calendar, body: body))
     }
 
-    private static func noEvent(_ id: EventID) -> String {
-        "No event with id \(id.rawValue). Use calendar_list_events or calendar_search_events to find ids."
+    private func noEvent(_ id: EventID) -> String {
+        "No event with id \(id.rawValue). \(advice.findEvents)"
     }
 
     /// An event's resource, or its calendar's feed.
@@ -261,7 +263,7 @@ struct CalDAVCalendar: CalendarReading {
             return (.feed(try await feed(of: calendar)), source)
         }
         guard let resource = try await dav.resource(at: url) else {
-            throw ICloudError.notFound(Self.noEvent(id))
+            throw ICloudError.notFound(noEvent(id))
         }
         return (.resource(resource), source)
     }
@@ -277,7 +279,7 @@ struct CalDAVCalendar: CalendarReading {
         case .feed(let ics):
             feedOwner = EventReader.feedOwner(of: ics)
             found = EventReader.findInFeed(ics, source: source, recurrenceID: recurrenceID, format: format)
-            if found == nil && recurrenceID == nil { throw ICloudError.notFound(Self.noEvent(id)) }
+            if found == nil && recurrenceID == nil { throw ICloudError.notFound(noEvent(id)) }
         case .resource(let resource):
             version = resource.etag
             found = EventReader.find(
@@ -331,14 +333,14 @@ struct CalDAVCalendar: CalendarReading {
                 stored.ics, recurrenceID: recurrenceID, format: format, feed: subscribed ? source : nil)
         else {
             throw ICloudError.notFound(
-                recurrenceID.map { "Event \(id.rawValue) has no occurrence \($0)" } ?? Self.noEvent(id))
+                recurrenceID.map { "Event \(id.rawValue) has no occurrence \($0)" } ?? noEvent(id))
         }
         guard index >= 1, index <= all.count else {
             throw ICloudError.notFound(
                 all.isEmpty
                     ? "This event has no attachments."
                     : "This event has \(all.count) attachment(s); there is no index \(index). "
-                        + "Use calendar_get_event to list them.")
+                        + advice.listAttachments)
         }
         let found = all[index - 1]
         func checkSize() throws(ICloudError) {
@@ -394,7 +396,7 @@ struct CalDAVCalendar: CalendarReading {
         limit: Int,
         displayTimeZone: String?
     ) async throws -> CalendarChanges {
-        let calendar = try CalendarResource.calendar(calendarID, in: try await dav.home())
+        let calendar = try CalendarResource.calendar(calendarID, in: try await dav.home(), advice: advice)
         guard
             case .changes(let token, let changed, let removed) = try await dav.syncCollection(
                 calendar, token: syncToken)

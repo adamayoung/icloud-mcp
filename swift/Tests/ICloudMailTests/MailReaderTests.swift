@@ -459,7 +459,7 @@ extension FakeIMAP {
     }
 
     private static let missing = ICloudError.notFound(
-        "Folder \"Nope\" does not exist or has no UIDs. Use mail_list_folders to see valid paths.")
+        "Folder \"Nope\" does not exist or has no UIDs. List the folders to see valid paths.")
 
     @Test func aMissingFolderIsNotFound() async throws {
         let (_, reader) = reader([])
