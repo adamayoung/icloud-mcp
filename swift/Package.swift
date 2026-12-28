@@ -22,10 +22,12 @@ let settings: [SwiftSetting] =
 func library(
     _ name: String,
     _ dependencies: [Target.Dependency] = [],
-    tests: [Target.Dependency] = []
+    tests: [Target.Dependency] = [],
+    linking: [LinkerSetting] = []
 ) -> [Target] {
     [
-        .target(name: name, dependencies: dependencies, swiftSettings: settings),
+        .target(
+            name: name, dependencies: dependencies, swiftSettings: settings, linkerSettings: linking),
         .testTarget(
             name: "\(name)Tests",
             dependencies: [.target(name: name), "TestSupport"] + tests,
@@ -65,7 +67,8 @@ let shared: [Target] =
     // HTML to readable text, for mail bodies and HTML attachments.
     + library("HTMLText")
     // Bytes to text by charset label, for mail bodies and text attachments.
-    + library("Charsets")
+    // iconv is part of glibc but a library of its own on a Mac.
+    + library("Charsets", linking: [.linkedLibrary("iconv", .when(platforms: [.macOS]))])
     // One JSON value type that keeps the order of keys, and its text as JavaScript writes it.
     + library("JSONKit")
     // Token sealer, limiters, JSON line logger, audit log.

@@ -15,6 +15,9 @@ swift format --in-place --recursive --configuration .swift-format Package.swift 
 Swift 6.4.4, language mode 6. CI (`.github/workflows/swift.yml`) runs `scripts/check.sh` in the
 `swift:6.4.4-noble` image. `Package.swift` opens in Xcode as it is.
 
+It also builds and passes its tests on a Mac. There the PDF tests are skipped unless `pdftotext` is
+installed (`brew install poppler`), and the memory limit on `pdftotext` does not apply.
+
 ## Server and image
 
 `App` reads the same environment variables as the TypeScript server (see `ServerConfig`) and serves
