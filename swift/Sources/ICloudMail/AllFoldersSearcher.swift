@@ -196,7 +196,10 @@ struct AllFoldersSearcher<Client: IMAPReadClient>: Sendable {
             failedFolders: failed.sorted { position($0) < position($1) }, unknownFolders: unknownFolders,
             cappedFolders: capped.sorted { position($0.folder) < position($1.folder) },
             connections: await progress.workers.count, elapsed: now() - started,
-            note: complete ? nil : Self.note(notSearched: notSearched.count, failed: failed, capped: capped))
+            note: complete
+                ? nil
+                : Self.note(
+                    notSearched: notSearched.count, failed: failed, capped: capped, advice: primary.advice))
     }
 
     /// One connection taking folders from the queue until there are none, time runs out, or it fails.
@@ -388,7 +391,8 @@ struct AllFoldersSearcher<Client: IMAPReadClient>: Sendable {
     }
 
     private static func note(
-        notSearched: Int, failed: [String], capped: [AllFoldersSearchResult.CappedFolder]
+        notSearched: Int, failed: [String], capped: [AllFoldersSearchResult.CappedFolder],
+        advice: MailAdvice
     ) -> String {
         var parts: [String] = []
         if notSearched > 0 {
@@ -401,7 +405,7 @@ struct AllFoldersSearcher<Client: IMAPReadClient>: Sendable {
         if !capped.isEmpty {
             parts.append(
                 "Some folders had more than \(AllFoldersSearch.maxMatchesPerFolder) matches; only their newest "
-                    + "are included. Narrow the filters or use mail_search_messages on those folders.")
+                    + "are included. \(advice.searchOneFolder)")
         }
         return parts.joined(separator: " ")
     }

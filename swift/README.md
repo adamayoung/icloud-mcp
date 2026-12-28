@@ -61,6 +61,13 @@ module happens to be built, so the test is the one to trust. It also fails on `p
 code. To change a boundary, change `Package.swift` and the table in the test together, and say why
 in the PR.
 
+The iCloud modules also name no MCP tool. Where an error says what to do next ("Use
+`mail_list_folders` to see valid paths."), the sentence comes from an advice value the module is
+given: `MailAdvice`, `CalendarAdvice`, `ContactsAdvice`. Each has a `plain` wording, and the tool
+target beside it defines `.tools`, which `App/Modules.swift` passes in. A new message that points at
+a tool gets a new field there. `Tests/BoundaryTests` fails when a tool name appears in a module
+below the tools.
+
 ## Public APIs
 
 - `ICloudCore` is implemented: `AppleCredentials` (redacts itself everywhere), `ICloudError` (the

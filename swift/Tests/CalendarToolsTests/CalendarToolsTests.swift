@@ -52,7 +52,8 @@ struct Setup {
                 calendar: ICloudCalendarProvider(
                     transport: home.iCloud, feeds: feeds, productID: "-//icloud-mcp//test//EN",
                     // 3 December 2026, 12:00 UTC.
-                    clock: { Date(timeIntervalSince1970: 1_796_299_200) }, newUID: { "NEW-UID-1" })))
+                    clock: { Date(timeIntervalSince1970: 1_796_299_200) }, newUID: { "NEW-UID-1" },
+                    advice: .tools)))
     }
 
     init(_ events: [String: String] = [:], routes: [FakeICloud.Route] = []) {

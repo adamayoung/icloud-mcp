@@ -15,7 +15,8 @@ private struct Setup {
 
     init(routes: [FakeICloud.Route] = []) throws {
         book = FakeAddressBook(routes: routes)
-        tester = ToolTester(ContactsTools(contacts: ICloudContactsProvider(transport: book.iCloud)))
+        tester = ToolTester(
+            ContactsTools(contacts: ICloudContactsProvider(transport: book.iCloud, advice: .tools)))
     }
 
     func call(_ name: String, _ arguments: JSONObject = [:]) async throws -> ToolOutput {

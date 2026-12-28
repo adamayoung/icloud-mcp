@@ -50,7 +50,7 @@ import Testing
         let contacts = try FakeAddressBook().contacts()
         await #expect(
             throws: ICloudError.notFound(
-                "No contact with id \(id). Use contacts_search_contacts to find ids.")
+                "No contact with id \(id). Search the contacts to find ids.")
         ) { try await contacts.contact(ContactID(rawValue: id)) }
     }
 

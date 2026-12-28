@@ -25,8 +25,10 @@ public enum EventEdits {
     /// - Parameters:
     ///   - defaultZone: The zone for times when neither the caller nor the event names one.
     ///   - floatingZone: The zone floating recurrence ids were listed in.
+    ///   - advice: What a refusal tells the caller to do next.
     public static func apply(
-        _ edit: Edit, to ics: String, defaultZone: String, floatingZone: String, now: Date
+        _ edit: Edit, to ics: String, defaultZone: String, floatingZone: String, now: Date,
+        advice: CalendarAdvice = .plain
     ) -> Outcome {
         do {
             switch edit {
@@ -52,7 +54,8 @@ public enum EventEdits {
                     kept: nil)
             }
         } catch let error as CalendarEditError {
-            return .refused(error.message)
+            return .refused(
+                error.noSuchOccurrence ? "\(error.message) \(advice.findOccurrence)" : error.message)
         } catch {
             return .failed
         }

@@ -6,9 +6,18 @@ import ICloudCore
 /// A change the caller asked for that can't be made. The message is safe to show.
 struct CalendarEditError: Error, Equatable {
     var message: String
+    /// The caller named an occurrence the event doesn't have, so the message is followed by where
+    /// to find the ones it has.
+    var noSuchOccurrence = false
 
     init(_ message: String) {
         self.message = message
+    }
+
+    static func noOccurrence(_ wanted: String) -> CalendarEditError {
+        var error = CalendarEditError("The event has no occurrence \(wanted).")
+        error.noSuchOccurrence = true
+        return error
     }
 }
 
@@ -617,8 +626,7 @@ enum EventEditor {
                 if EventReader.jsGreater(formatted, wanted) { break }
             }
         }
-        throw CalendarEditError(
-            "The event has no occurrence \(wanted). Use the recurrenceId from calendar_list_events.")
+        throw CalendarEditError.noOccurrence(wanted)
     }
 
     // MARK: Updating

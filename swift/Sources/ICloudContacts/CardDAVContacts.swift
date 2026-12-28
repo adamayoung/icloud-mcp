@@ -11,6 +11,8 @@ struct CardDAVContacts: ContactsWriting {
     /// Replaced in tests, so a commit writes a card they can predict.
     var now: @Sendable () -> Date = { Date() }
     var newUID: @Sendable () -> String = { UUID().uuidString }
+    /// What error messages tell the caller to do next.
+    var advice = ContactsAdvice.plain
 
     /// vCards per multiget. Kept modest because cards with photos are large.
     private static let batchSize = 100
@@ -116,19 +118,21 @@ struct CardDAVContacts: ContactsWriting {
             body: card,
             precondition: precondition,
             depth: 2,
-            messages: Self.writeMessages
+            messages: writeMessages
         )
         guard let saved = VCardReader.parse(card, id: id) else { throw VCardEditor.unreadable }
         return ContactRecord(contact: saved.contact, version: etag)
     }
 
-    private static let writeMessages = DAVWriteMessages(
-        changed: "The contact changed in iCloud after the preview, so nothing was saved. Call again "
-            + "without confirmToken for a new preview.",
-        exists: "A contact with that id already exists, so nothing was saved.",
-        checkHint: "Look for the contact with contacts_search_contacts before trying again.",
-        outsideHome: "Refusing to write outside your own address book"
-    )
+    private var writeMessages: DAVWriteMessages {
+        DAVWriteMessages(
+            changed: "The contact changed in iCloud after the preview, so nothing was saved. Call again "
+                + "without confirmToken for a new preview.",
+            exists: "A contact with that id already exists, so nothing was saved.",
+            checkHint: advice.checkContact,
+            outsideHome: "Refusing to write outside your own address book"
+        )
+    }
 
     // MARK: CardDAV
 
@@ -200,7 +204,7 @@ struct CardDAVContacts: ContactsWriting {
         guard let card = try await dav.resource(at: try await url(of: id)),
             let parsed = VCardReader.parse(card.data, id: id), !parsed.isGroup
         else {
-            throw .notFound("No contact with id \(id.rawValue). Use contacts_search_contacts to find ids.")
+            throw .notFound("No contact with id \(id.rawValue). \(advice.findContacts)")
         }
         return (ContactRecord(contact: parsed.contact, version: card.etag), card.data)
     }

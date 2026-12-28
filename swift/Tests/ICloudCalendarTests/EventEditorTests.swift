@@ -72,7 +72,12 @@ import Testing
             else { return ["missing": true] }
             edit = .update(changes, recurrenceID: recurrenceID, current: current)
         }
-        switch EventEdits.apply(edit, to: ics, defaultZone: zone, floatingZone: zone, now: now) {
+        // The stored answers are the TypeScript server's, which names its tool here.
+        var advice = CalendarAdvice.plain
+        advice.findOccurrence = "Use the recurrenceId from calendar_list_events."
+        switch EventEdits.apply(
+            edit, to: ics, defaultZone: zone, floatingZone: zone, now: now, advice: advice)
+        {
         case .failed: return ["error": true]
         case .refused(let message): return ["refused": message]
         case .resource(let ics, let kept):

@@ -152,11 +152,11 @@ protocol IMAPWriteClient: IMAPReadClient {
 extension IMAPFailure {
     /// The error tools see. Auth failures and missing folders get their own cases; the rest is
     /// "iCloud could not be reached" with a short code for the log.
-    var asICloudError: ICloudError {
+    func asICloudError(_ advice: MailAdvice) -> ICloudError {
         switch self {
         case .authenticationRejected: .authenticationRejected
         case .noSuchMailbox:
-            .notFound("That folder does not exist. Use mail_list_folders to see valid paths.")
+            .notFound("That folder does not exist. \(advice.listFolders)")
         case .refused(let code), .noAnswer(let code): .unavailable(.init(code: code))
         }
     }

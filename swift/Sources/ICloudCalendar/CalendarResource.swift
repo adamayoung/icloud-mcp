@@ -38,9 +38,9 @@ enum CalendarResource {
     }
 
     /// The collection of the calendar with this id under `home`.
-    static func calendar(_ id: String, in home: URL) throws(ICloudError) -> URL {
+    static func calendar(_ id: String, in home: URL, advice: CalendarAdvice) throws(ICloudError) -> URL {
         guard isSafe(id), let url = URL(string: home.absoluteString + encode(id) + "/") else {
-            throw .notFound("Unknown calendar id(s): \(id). Use calendar_list_calendars to find the ids.")
+            throw .notFound("Unknown calendar id(s): \(id). \(advice.listCalendars)")
         }
         return url
     }

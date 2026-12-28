@@ -18,7 +18,8 @@ import ToolTestSupport
         let book = FakeAddressBook()
         // The recording's fake iCloud numbers its versions this way.
         book["jane.vcf"]?.etag = "\"v1\""
-        tester = ToolTester(ContactsTools(contacts: ICloudContactsProvider(transport: book.iCloud)))
+        tester = ToolTester(
+            ContactsTools(contacts: ICloudContactsProvider(transport: book.iCloud, advice: .tools)))
     }
 
     @Test(

@@ -10,14 +10,16 @@ import ICloudCore
 /// caller's own calendar home, conditional on the version the plan read (or on the resource not
 /// existing, for a create). Subscribed and read-only calendars are refused.
 extension CalDAVCalendar: CalendarWriting {
-    private static let messages = DAVWriteMessages(
-        changed: "The event changed in iCloud since the preview, so nothing was written. Call the tool "
-            + "again without confirmToken for a new preview.",
-        exists: "An event with this id already exists in iCloud, so nothing was written. Call the "
-            + "tool again without confirmToken for a new preview.",
-        checkHint: "Check the event with calendar_get_event before trying again.",
-        outsideHome: "Refusing to write outside your own calendars"
-    )
+    private var messages: DAVWriteMessages {
+        DAVWriteMessages(
+            changed: "The event changed in iCloud since the preview, so nothing was written. Call the tool "
+                + "again without confirmToken for a new preview.",
+            exists: "An event with this id already exists in iCloud, so nothing was written. Call the "
+                + "tool again without confirmToken for a new preview.",
+            checkHint: advice.checkEvent,
+            outsideHome: "Refusing to write outside your own calendars"
+        )
+    }
 
     /// The calendar's own zone when it's an IANA name; iCloud can hold Windows names like
     /// "Pacific Standard Time".
@@ -30,7 +32,7 @@ extension CalDAVCalendar: CalendarWriting {
         guard let found = try await located().first(where: { $0.calendar.id == id }),
             found.calendar.holdsEvents
         else {
-            throw .refused("No calendar with id \(id). Use calendar_list_calendars to find the id.")
+            throw .refused("No calendar with id \(id). \(advice.findCalendar)")
         }
         let name = found.calendar.displayName ?? id
         if found.calendar.subscription != nil {
@@ -61,7 +63,7 @@ extension CalDAVCalendar: CalendarWriting {
         let calendar = try await writableCalendar(calendarID).calendar
         guard let object = try await dav.resource(at: url) else {
             throw .refused(
-                "No event with id \(id.rawValue). Use calendar_list_events or calendar_search_events to find ids."
+                "No event with id \(id.rawValue). \(advice.findEvents)"
             )
         }
         guard let etag = object.etag else {
@@ -148,11 +150,11 @@ extension CalDAVCalendar: CalendarWriting {
         recurrenceID != nil ? .occurrence : detail.summary.recurring ? .series : .event
     }
 
-    private static func invitationRefusal(_ from: String?, _ what: String) -> ICloudError {
+    private func invitationRefusal(_ from: String?, _ what: String) -> ICloudError {
         .refused(
-            "This is an invitation from \(from ?? "someone else"), so only they can \(what) it. Use "
-                + "calendar_respond_to_invitation to accept, decline or reply maybe. If that address is "
-                + "yours but not on your iCloud account, pass it in myEmails.")
+            "This is an invitation from \(from ?? "someone else"), so only they can \(what) it. "
+                + "\(advice.answerInvitation) If that address is yours but not on your iCloud account, "
+                + "pass it in myEmails.")
     }
 
     private static func view(_ event: EventDetail) -> EventView {
@@ -185,7 +187,8 @@ extension CalDAVCalendar: CalendarWriting {
         _ edit: EventEdits.Edit, _ ics: String, defaultZone: String, floatingZone: String
     ) throws(ICloudError) -> (ics: String?, kept: [KeptOccurrence]) {
         switch EventEdits.apply(
-            edit, to: ics, defaultZone: defaultZone, floatingZone: floatingZone, now: clock())
+            edit, to: ics, defaultZone: defaultZone, floatingZone: floatingZone, now: clock(),
+            advice: advice)
         {
         case .resource(let ics, let kept): return (ics, kept ?? [])
         case .refused(let message): throw .refused(message)
@@ -199,7 +202,7 @@ extension CalDAVCalendar: CalendarWriting {
         _ event: NewEvent, in calendarID: String?, options: EventWriteOptions
     ) async throws -> PlannedEventWrite {
         guard let calendarID else {
-            throw ICloudError.refused("Pass calendarId from calendar_list_calendars.")
+            throw ICloudError.refused(advice.nameCalendar)
         }
         let calendar = try await writableCalendar(calendarID).calendar
         let uid = newUID()
@@ -226,7 +229,7 @@ extension CalDAVCalendar: CalendarWriting {
             Self.invitations(in: loaded, recurrenceID: recurrenceID), myEmails: options.myEmails)
         var notifies: [String] = []
         switch role {
-        case .invited(_, let from): throw Self.invitationRefusal(from, "change")
+        case .invited(_, let from): throw invitationRefusal(from, "change")
         case .organizer(_, let addresses): notifies = addresses
         case .own: break
         }
@@ -258,7 +261,7 @@ extension CalDAVCalendar: CalendarWriting {
             Self.invitations(in: loaded, recurrenceID: recurrenceID), myEmails: options.myEmails)
         var notifies: [String] = []
         switch role {
-        case .invited(_, let from): throw Self.invitationRefusal(from, "delete")
+        case .invited(_, let from): throw invitationRefusal(from, "delete")
         case .organizer(_, let addresses): notifies = addresses
         case .own: break
         }
@@ -311,7 +314,7 @@ extension CalDAVCalendar: CalendarWriting {
             guard let ics = plan.iCalendar else { throw ICloudError.refused("Nothing to create") }
             do {
                 let etag = try await dav.put(
-                    url, body: ics, precondition: .create, depth: 2, messages: Self.messages)
+                    url, body: ics, precondition: .create, depth: 2, messages: messages)
                 return EventWriteResult(id: plan.id, version: etag)
             } catch ICloudError.unconfirmedWrite(let message) {
                 // A retry gets a new UID, so iCloud can't tell it's the same event.
@@ -323,11 +326,11 @@ extension CalDAVCalendar: CalendarWriting {
             guard let etag = plan.version else { throw ICloudError.refused("Nothing to change") }
             guard let ics = plan.iCalendar else {
                 guard plan.kind == .delete else { throw ICloudError.refused("Nothing to change") }
-                try await dav.delete(url, etag: etag, depth: 2, messages: Self.messages)
+                try await dav.delete(url, etag: etag, depth: 2, messages: messages)
                 return EventWriteResult(id: plan.id)
             }
             let saved = try await dav.put(
-                url, body: ics, precondition: .etag(etag), depth: 2, messages: Self.messages)
+                url, body: ics, precondition: .etag(etag), depth: 2, messages: messages)
             return EventWriteResult(id: plan.id, version: saved)
         }
     }

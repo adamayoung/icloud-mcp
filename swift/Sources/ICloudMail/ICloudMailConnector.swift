@@ -9,13 +9,22 @@ public struct ICloudMailConnector: MailConnecting {
     private let port: Int
     private let security: IMAPConnection.Security
     private let limits: IMAPConnection.Limits
+    private let advice: MailAdvice
 
     /// Connects to `endpoints`' IMAP server over implicit TLS, checking its certificate and name.
-    public init(endpoints: ICloudEndpoints = .production) {
-        self.init(host: endpoints.imapHost, port: endpoints.imapPort, security: .tls, limits: .init())
+    ///
+    /// - Parameter advice: What error messages tell the caller to do next.
+    public init(endpoints: ICloudEndpoints = .production, advice: MailAdvice = .plain) {
+        self.init(
+            host: endpoints.imapHost, port: endpoints.imapPort, security: .tls, limits: .init(),
+            advice: advice)
     }
 
-    init(host: String, port: Int, security: IMAPConnection.Security, limits: IMAPConnection.Limits) {
+    init(
+        host: String, port: Int, security: IMAPConnection.Security, limits: IMAPConnection.Limits,
+        advice: MailAdvice = .plain
+    ) {
+        self.advice = advice
         self.host = host
         self.port = port
         self.security = security
@@ -32,7 +41,7 @@ public struct ICloudMailConnector: MailConnecting {
     #endif
 
     private func open(_ credentials: AppleCredentials) async throws -> IMAPSession {
-        try await mappingFailures {
+        try await mappingFailures(advice) {
             try await IMAPSession.open(
                 host: host, port: port, security: security, credentials: credentials, limits: limits)
         }
@@ -58,7 +67,7 @@ public struct ICloudMailConnector: MailConnecting {
         _ work: @Sendable (any MailReadSession) async throws -> Result
     ) async throws -> Result {
         let session = try await open(credentials)
-        let reader = MailReader(client: ReadOnlyIMAPSession(session: session), text: .live)
+        let reader = MailReader(client: ReadOnlyIMAPSession(session: session), text: .live, advice: advice)
         return try await with(session) { try await work(IMAPMailReadSession(reader: reader)) }
     }
 
@@ -67,7 +76,7 @@ public struct ICloudMailConnector: MailConnecting {
         _ work: @Sendable (any MailWriteSession) async throws -> Result
     ) async throws -> Result {
         let session = try await open(credentials)
-        let writer = MailWriter(reader: MailReader(client: session, text: .live))
+        let writer = MailWriter(reader: MailReader(client: session, text: .live, advice: advice))
         return try await with(session) { try await work(IMAPMailWriteSession(writer: writer)) }
     }
 
@@ -77,12 +86,16 @@ public struct ICloudMailConnector: MailConnecting {
     ) async throws -> AllFoldersSearchResult {
         let session = try await open(credentials)
         var searcher = AllFoldersSearcher(
-            primary: MailReader(client: ReadOnlyIMAPSession(session: session), text: .live))
+            primary: MailReader(client: ReadOnlyIMAPSession(session: session), text: .live, advice: advice))
         searcher.openExtra = {
-            MailReader(client: ReadOnlyIMAPSession(session: try await self.open(credentials)), text: .live)
+            MailReader(
+                client: ReadOnlyIMAPSession(session: try await self.open(credentials)), text: .live,
+                advice: advice)
         }
         let ready = searcher
-        return try await with(session) { try await mappingFailures { try await ready.search(search) } }
+        return try await with(session) {
+            try await mappingFailures(advice) { try await ready.search(search) }
+        }
     }
 
     public func verifyLogin(_ credentials: AppleCredentials) async throws {
@@ -123,14 +136,15 @@ public struct ICloudMailConnector: MailConnecting {
             return diagnosis
         }
         diagnosis.authenticated = true
-        let reader = MailReader(client: ReadOnlyIMAPSession(session: session), text: .live)
+        let reader = MailReader(client: ReadOnlyIMAPSession(session: session), text: .live, advice: advice)
         diagnosis.server = await IMAPMailReadSession(reader: reader).serverInfo
         // LIST and STATUS only: no mailbox is opened.
         let folders = await step(
-            "list folders", { try await mappingFailures { try await reader.folders() } },
+            "list folders", { try await mappingFailures(advice) { try await reader.folders() } },
             detail: { "\($0.count) folders" })
         let inbox = await step(
-            "status INBOX", { try await mappingFailures { try await reader.mailboxState(of: "INBOX") } },
+            "status INBOX",
+            { try await mappingFailures(advice) { try await reader.mailboxState(of: "INBOX") } },
             detail: { "\($0.messages.map(String.init) ?? "?") messages" })
         diagnosis.ok = folders != nil && inbox != nil
         await session.logout()

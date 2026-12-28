@@ -8,12 +8,14 @@ import Synchronization
 final class MailReader<Client: IMAPReadClient>: Sendable {
     let client: Client
     let text: MailText
+    let advice: MailAdvice
     /// The mailbox the connection has open and how, so the same one is not opened twice in a row.
     private let open = Mutex<(path: String, writable: Bool)?>(nil)
 
-    init(client: Client, text: MailText) {
+    init(client: Client, text: MailText, advice: MailAdvice = .plain) {
         self.client = client
         self.text = text
+        self.advice = advice
     }
 
     // MARK: Limits
@@ -68,7 +70,7 @@ final class MailReader<Client: IMAPReadClient>: Sendable {
 
     func mailboxState(of path: String) async throws -> MailboxState {
         let missing = ICloudError.notFound(
-            "Folder \"\(path)\" does not exist or has no UIDs. Use mail_list_folders to see valid paths.")
+            "Folder \"\(path)\" does not exist or has no UIDs. \(advice.listFolders)")
         let status: IMAPStatus?
         do {
             status = try await client.status(of: path)
@@ -260,7 +262,7 @@ final class MailReader<Client: IMAPReadClient>: Sendable {
         let layout = MessageLayout(try await fetchOne(folder, uid, .bodyStructure).structure)
         guard let attachment = layout.attachments.first(where: { $0.info.part == part }) else {
             throw ICloudError.notFound(
-                "Message \(uid) has no attachment with part \"\(part)\". Use mail_get_attachments to list them."
+                "Message \(uid) has no attachment with part \"\(part)\". \(advice.listAttachments)"
             )
         }
         // The structure gives the encoded size. Only refuse on it when the attachment must be over
@@ -341,8 +343,7 @@ final class MailReader<Client: IMAPReadClient>: Sendable {
             return name
         }
         throw ICloudError.refused(
-            "This account has no \(special.rawValue.dropFirst()) folder. Use mail_list_folders to pick one "
-                + "with mail_move_message instead.")
+            "This account has no \(special.rawValue.dropFirst()) folder. \(advice.pickFolder)")
     }
 
     /// Most of the original quoted in a reply.

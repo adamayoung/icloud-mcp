@@ -12,6 +12,7 @@ public struct ICloudCalendarProvider: CalendarProviding {
     private let productID: String
     private let clock: @Sendable () -> Date
     private let newUID: @Sendable () -> String
+    private let advice: CalendarAdvice
 
     /// - Parameters:
     ///   - transport: Carries the CalDAV requests, which hold the caller's credentials.
@@ -19,6 +20,7 @@ public struct ICloudCalendarProvider: CalendarProviding {
     ///   - productID: PRODID of the events this creates, such as `-//icloud-mcp//1.0.0//EN`.
     ///   - clock: The time a write is stamped with. Tests pass a fixed one.
     ///   - newUID: The UID of a new event. Tests pass a fixed one.
+    ///   - advice: What error messages tell the caller to do next.
     public init(
         endpoints: ICloudEndpoints = .production,
         transport: any DAVTransport,
@@ -26,8 +28,10 @@ public struct ICloudCalendarProvider: CalendarProviding {
         userAgent: String = "icloud-mcp",
         productID: String = "-//icloud-mcp//EN",
         clock: @escaping @Sendable () -> Date = { Date() },
-        newUID: @escaping @Sendable () -> String = { UUID().uuidString.uppercased() }
+        newUID: @escaping @Sendable () -> String = { UUID().uuidString.uppercased() },
+        advice: CalendarAdvice = .plain
     ) {
+        self.advice = advice
         self.productID = productID
         self.clock = clock
         self.newUID = newUID
@@ -57,7 +61,8 @@ public struct ICloudCalendarProvider: CalendarProviding {
             feeds: FeedFetcher(transport: feeds),
             productID: productID,
             clock: clock,
-            newUID: newUID
+            newUID: newUID,
+            advice: advice
         )
     }
 }

@@ -115,7 +115,11 @@ private struct EditInput: Decodable {
                     recurrenceRule: fields.recurrenceRule),
                 recurrenceID: recurrenceId, current: current)
         }
-        return EventEdits.apply(edit, to: ics, defaultZone: zone, floatingZone: zone, now: at)
+        // The TypeScript answer names its tool here. This runner sits below the tools, so it says so itself.
+        var advice = CalendarAdvice.plain
+        advice.findOccurrence = "Use the recurrenceId from calendar_list_events."
+        return EventEdits.apply(
+            edit, to: ics, defaultZone: zone, floatingZone: zone, now: at, advice: advice)
     }
 }
 
