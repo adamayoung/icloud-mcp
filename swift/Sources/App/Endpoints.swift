@@ -24,6 +24,7 @@ struct EdgeContext: RequestContext {
 
 /// Every route the server answers, and the one log line each request gets.
 struct Endpoints: HTTPResponder {
+    let commit: String?
     let trustedProxy: ServerConfig.TrustedProxy
     let hostCheck: HostCheck
     let mcp: MCPEndpoint
@@ -54,7 +55,7 @@ struct Endpoints: HTTPResponder {
         // As Express matched them: any case, with or without a slash at the end.
         switch path.lowercased() {
         case "/healthz", "/healthz/":
-            if request.method == .get || request.method == .head { return Self.health }
+            if request.method == .get || request.method == .head { return health }
         case "/mcp", "/mcp/":
             if let refusal = hostCheck.refusal(of: request.head.authority) { return refusal }
             return await mcp.respond(to: request, from: address)
@@ -64,9 +65,15 @@ struct Endpoints: HTTPResponder {
         return .json(.notFound, ["error": "Not found"])
     }
 
-    /// The JSON the App Service health check and the availability test read.
-    private static var health: Response {
-        .json(.ok, ["status": "ok", "version": .string(ServerVersion.current)])
+    /// The JSON the App Service health check and the availability test read. An image built with its
+    /// commit adds that too, which the staging deploy waits for.
+    private var health: Response {
+        .json(
+            .ok,
+            [
+                "status": "ok", "version": .string(ServerVersion.current),
+                "commit": commit.map { .string($0) },
+            ])
     }
 }
 

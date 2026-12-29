@@ -13,7 +13,7 @@ import UnixSignals
 
 /// The HTTP edge of the server and the only target that may import the HTTP framework: settings, the
 /// MCP endpoint, sign-in routes and shutdown. Until cutover the TypeScript server in `src/` is the one
-/// that is deployed.
+/// in production, and this one is deployed to staging only.
 @main
 enum App {
     static let name = "icloud-mcp"
@@ -100,6 +100,7 @@ func makeEndpoints(
             ))
     }
     return Endpoints(
+        commit: config.commit,
         trustedProxy: config.trustedProxy,
         hostCheck: HostCheck(allowed: config.allowedHosts),
         mcp: MCPEndpoint(

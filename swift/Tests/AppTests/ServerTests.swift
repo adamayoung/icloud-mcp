@@ -21,6 +21,12 @@ private let list: JSON = ["jsonrpc": "2.0", "id": 1, "method": "tools/list"]
         #expect(answer.text == #"{"status":"ok","version":"\#(ServerVersion.current)"}"#)
     }
 
+    @Test func healthzNamesTheCommitTheImageWasBuiltFrom() async throws {
+        let answer = try await TestServer(["BUILD_COMMIT": "0123abc"]).send(.get, "/healthz")
+        #expect(
+            answer.text == #"{"status":"ok","version":"\#(ServerVersion.current)","commit":"0123abc"}"#)
+    }
+
     @Test func anythingElseIsNotFound() async throws {
         let server = try TestServer()
         for (path, method) in [("/", HTTPRequest.Method.get), ("/healthz", .post), ("/mcp/more", .post)] {

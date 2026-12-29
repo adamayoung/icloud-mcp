@@ -28,6 +28,9 @@ struct ServerConfig: Sendable {
         init(_ invalid: OAuthConfiguration.Invalid) { message = invalid.description }
     }
 
+    /// The commit the image was built from. `swift/Dockerfile` bakes it in, so it names the image that is
+    /// running and not the one the app was last told to run.
+    var commit: String?
     var host: String
     var port: Int
     var logLevel: ServerLogger.Level
@@ -45,6 +48,7 @@ struct ServerConfig: Sendable {
 
     init(environment: [String: String]) throws(Invalid) {
         let settings = Settings(environment)
+        commit = settings["BUILD_COMMIT"]
         host = settings["HOST"] ?? "0.0.0.0"
         port = try settings.integer("PORT", default: 3000, in: 1...65_535)
 
