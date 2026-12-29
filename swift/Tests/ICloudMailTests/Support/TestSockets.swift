@@ -16,7 +16,15 @@ final class TestSocket: Sendable {
     private let pending = Mutex<[UInt8]>([])
     private let closed = Atomic<Bool>(false)
 
-    init(descriptor: Int32) { self.descriptor = descriptor }
+    init(descriptor: Int32) {
+        self.descriptor = descriptor
+        #if canImport(Darwin)
+            // Darwin has no MSG_NOSIGNAL, so without this a send to a closed connection ends the tests.
+            var yes: Int32 = 1
+            setsockopt(
+                descriptor, SOL_SOCKET, SO_NOSIGPIPE, &yes, socklen_t(MemoryLayout<Int32>.size))
+        #endif
+    }
 
     /// Connects to a server on this machine.
     static func connect(port: Int) throws -> TestSocket {
@@ -257,34 +265,43 @@ final class ScriptedServer: Sendable {
     }
 }
 
-/// A port on this machine that refuses connections for as long as this object lives: it is
-/// bound, so no other test can be given it, but nothing listens on it.
-final class RefusingPort: Sendable {
-    let port: Int
-    private let descriptor: Int32
+#if os(Linux)
+    /// A port on this machine that refuses connections for as long as this object lives: it is
+    /// bound, so no other test can be given it, but nothing listens on it.
+    final class RefusingPort: Sendable {
+        let port: Int
+        private let descriptor: Int32
 
-    init() throws {
-        #if os(Linux)
+        init() throws {
             let descriptor = socket(AF_INET, Int32(SOCK_STREAM.rawValue), 0)
-        #else
-            let descriptor = socket(AF_INET, SOCK_STREAM, 0)
-        #endif
-        guard descriptor >= 0 else { throw POSIXError(.EADDRNOTAVAIL) }
-        var address = TestSocket.loopback(port: 0)
-        let bound = withUnsafePointer(to: &address) { pointer in
-            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                bind(descriptor, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            guard descriptor >= 0 else { throw POSIXError(.EADDRNOTAVAIL) }
+            var address = TestSocket.loopback(port: 0)
+            let bound = withUnsafePointer(to: &address) { pointer in
+                pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    bind(descriptor, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+                }
             }
+            guard bound == 0 else { throw POSIXError(.EADDRNOTAVAIL) }
+            var actual = sockaddr_in()
+            var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+            _ = withUnsafeMutablePointer(to: &actual) { pointer in
+                pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    getsockname(descriptor, $0, &length)
+                }
+            }
+            self.descriptor = descriptor
+            self.port = Int(in_port_t(bigEndian: actual.sin_port))
         }
-        guard bound == 0 else { throw POSIXError(.EADDRNOTAVAIL) }
-        var actual = sockaddr_in()
-        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
-        _ = withUnsafeMutablePointer(to: &actual) { pointer in
-            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(descriptor, $0, &length) }
-        }
-        self.descriptor = descriptor
-        self.port = Int(in_port_t(bigEndian: actual.sin_port))
-    }
 
-    deinit { _ = systemClose(descriptor) }
-}
+        deinit { _ = systemClose(descriptor) }
+    }
+#else
+    /// A port on this machine that refuses connections. macOS ignores a connection to a port that is
+    /// bound without a listener, where Linux refuses it. Nothing listens on port 1, and the system
+    /// never hands it to another test.
+    final class RefusingPort: Sendable {
+        let port = 1
+
+        init() throws {}
+    }
+#endif

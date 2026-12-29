@@ -97,8 +97,19 @@ import Testing
     }
 }
 
+/// Only a Mac may go without `pdftotext`. On Linux, where the server runs, its tests fail when it is missing.
+private enum PDFToText {
+    #if os(Linux)
+        static let mayRun = true
+    #else
+        static let mayRun = ["/usr/local/bin", "/usr/bin", "/bin", "/opt/homebrew/bin"].contains {
+            FileManager.default.isExecutableFile(atPath: "\($0)/pdftotext")
+        }
+    #endif
+}
+
 /// These run the real `pdftotext`, so poppler-utils has to be installed.
-@Suite struct PDFTests {
+@Suite(.enabled(if: PDFToText.mayRun, "Needs pdftotext: brew install poppler")) struct PDFTests {
     let converter = AttachmentConverter()
 
     func convert(_ data: Data) async throws -> ConvertedAttachment.Text {
@@ -194,8 +205,14 @@ import Testing
     @Test func givesTheProgramNoSecretsOrOpenFiles() async throws {
         setenv("ATTACHMENT_TEST_SECRET", "hunter2", 1)
         // A descriptor that a program started carelessly would inherit.
-        let descriptor = open("/dev/null", O_RDONLY)
-        defer { close(descriptor) }
+        // Its number is one the shell doesn't use for files of its own, such as 3 and 255.
+        let original = open("/dev/null", O_RDONLY)
+        let descriptor = fcntl(original, F_DUPFD, 100)
+        defer {
+            close(original)
+            close(descriptor)
+        }
+        try #require(descriptor >= 100)
         let output = try await pages("env; for f in /dev/fd/*; do echo \"$f\"; done; printf '\\014'")
         let text = try #require(output.first)
         #expect(text.contains("LC_ALL=C.UTF-8"))
@@ -203,9 +220,12 @@ import Testing
         #expect(!text.split(separator: "\n").contains("/dev/fd/\(descriptor)"))
     }
 
-    @Test func limitsMemory() async throws {
-        #expect(try await pages("ulimit -v; printf '\\014'").first?.hasPrefix("524288") == true)
-    }
+    // macOS has no memory limit to set.
+    #if os(Linux)
+        @Test func limitsMemory() async throws {
+            #expect(try await pages("ulimit -v; printf '\\014'").first?.hasPrefix("524288") == true)
+        }
+    #endif
 }
 
 /// Makes small PDFs.
