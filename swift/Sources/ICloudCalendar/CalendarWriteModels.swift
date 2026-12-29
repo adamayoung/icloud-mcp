@@ -117,15 +117,16 @@ public enum InvitationReply: String, Sendable, Equatable, CaseIterable {
 
 /// What a calendar write needs to know about the caller.
 public struct EventWriteOptions: Sendable, Equatable {
-    /// The IANA zone for times when neither the caller nor the event names one.
-    public var defaultTimeZone: String
+    /// The IANA zone for times when neither the caller nor the event names one. Nil means the
+    /// calendar's own zone, or UTC when it has none with an IANA name.
+    public var defaultTimeZone: String?
     /// The zone a floating recurrence id was listed in.
     public var listedTimeZone: String?
     /// More addresses of the account owner, so an event they organised under an alias counts as theirs.
     public var myEmails: [String]
 
     public init(
-        defaultTimeZone: String,
+        defaultTimeZone: String? = nil,
         listedTimeZone: String? = nil,
         myEmails: [String] = []
     ) {
@@ -164,8 +165,19 @@ public struct PlannedEventWrite: Sendable, Equatable {
         case reply
     }
 
+    /// What the write acts on: a one-off event, a whole series, or one occurrence of a series.
+    public enum Scope: String, Sendable, Equatable {
+        case event
+        case series
+        case occurrence
+    }
+
     public var kind: Kind
     public var id: EventID
+    /// The calendar the event is in.
+    public var calendarID: String
+    public var calendarName: String?
+    public var scope: Scope
     /// Set when the write acts on one occurrence of a series.
     public var recurrenceID: String?
     /// The ETag the plan was made against. Nil when creating.
@@ -176,10 +188,15 @@ public struct PlannedEventWrite: Sendable, Equatable {
     public var after: EventView?
     /// The names of the fields that differ between `before` and `after`.
     public var changed: [String]
-    /// People iCloud will email about this write, because the user organised an event with
+    /// The addresses iCloud will email about this write, because the user organised an event with
     /// attendees. Previews must list them.
-    public var notifies: [EventPerson]
+    public var notifies: [String]
     public var keptOccurrences: [KeptOccurrence]
+    /// For a reply: who sent the invitation, the owner's reply now (nil when they could not be
+    /// found among the attendees) and the reply that would be saved.
+    public var organizer: EventPerson?
+    public var replyFrom: String?
+    public var reply: InvitationReply?
     /// The resource that would be written. Nil when the whole resource is deleted. Never shown to a
     /// model or logged.
     public var iCalendar: String?
@@ -187,17 +204,29 @@ public struct PlannedEventWrite: Sendable, Equatable {
     public init(
         kind: Kind,
         id: EventID,
+        calendarID: String = "",
+        calendarName: String? = nil,
+        scope: Scope = .event,
         recurrenceID: String? = nil,
         version: String? = nil,
         before: EventView? = nil,
         after: EventView? = nil,
         changed: [String] = [],
-        notifies: [EventPerson] = [],
+        notifies: [String] = [],
         keptOccurrences: [KeptOccurrence] = [],
+        organizer: EventPerson? = nil,
+        replyFrom: String? = nil,
+        reply: InvitationReply? = nil,
         iCalendar: String? = nil
     ) {
         self.kind = kind
         self.id = id
+        self.calendarID = calendarID
+        self.calendarName = calendarName
+        self.scope = scope
+        self.organizer = organizer
+        self.replyFrom = replyFrom
+        self.reply = reply
         self.recurrenceID = recurrenceID
         self.version = version
         self.before = before

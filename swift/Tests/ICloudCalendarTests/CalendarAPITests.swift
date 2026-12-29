@@ -33,7 +33,9 @@ struct FakeCalendar: CalendarWriting {
         throw ICloudError.notFound("The event has no attachment \(index)")
     }
 
-    func changes(in calendarID: String, since syncToken: String, limit: Int) async throws -> CalendarChanges {
+    func changes(
+        in calendarID: String, since syncToken: String, limit: Int, displayTimeZone: String?
+    ) async throws -> CalendarChanges {
         .expired
     }
 
@@ -58,7 +60,7 @@ struct FakeCalendar: CalendarWriting {
     ) async throws -> PlannedEventWrite {
         PlannedEventWrite(
             kind: .delete, id: id, version: "\"1\"",
-            notifies: [EventPerson(name: "Sam", email: "sam@example.com")])
+            notifies: ["sam@example.com"])
     }
 
     func planReply(
@@ -99,7 +101,7 @@ struct FakeCalendarProvider: CalendarProviding {
     @Test func aStalePlanIsNotWritten() async throws {
         let calendar = try writer()
         var plan = try await calendar.planDelete(FakeCalendar.id, recurrenceID: nil, options: options)
-        #expect(plan.notifies.map(\.email) == ["sam@example.com"])
+        #expect(plan.notifies == ["sam@example.com"])
         plan.version = "stale"
         await #expect(throws: ICloudError.self) { try await calendar.commit(plan) }
     }
@@ -116,7 +118,7 @@ struct FakeCalendarProvider: CalendarProviding {
         for text in ["\(feed)", String(reflecting: feed), dumped, "\(Optional(feed) as Any)"] {
             #expect(!text.contains("SECRET-TOKEN"), "\(text)")
         }
-        #expect(feed.url.absoluteString.hasSuffix("SECRET-TOKEN.ics"))
+        #expect(feed.href.hasSuffix("SECRET-TOKEN.ics"))
     }
 
     @Test func eventChangesKeepEverythingByDefault() {

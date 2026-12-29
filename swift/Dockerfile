@@ -8,9 +8,10 @@
 FROM ubuntu:noble
 
 # glibc base on purpose. libcurl4: FoundationNetworking, which the MCP SDK imports. tzdata: time
-# zones for calendar. poppler-utils: pdftotext, run as a subprocess for PDF attachments.
+# zones for calendar. libxml2: FoundationXML, which DAVKit parses CalDAV and CardDAV answers with.
+# poppler-utils: pdftotext, run as a subprocess for PDF attachments.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates libcurl4 tzdata poppler-utils \
+ && apt-get install -y --no-install-recommends ca-certificates libcurl4 libxml2 tzdata poppler-utils \
  && rm -rf /var/lib/apt/lists/*
 
 COPY --chmod=0755 icloud-mcp /usr/local/bin/icloud-mcp

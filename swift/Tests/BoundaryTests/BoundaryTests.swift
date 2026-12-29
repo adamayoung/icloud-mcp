@@ -15,36 +15,42 @@ enum Boundaries {
         "ContentLineKit": [],
         "ICalRecurrence": [],
         "HTMLText": [],
-        "ServerSupport": [],
+        "Charsets": [],
+        "JSONKit": [],
+        "ServerSupport": ["JSONKit"],
     ]
 
     static let iCloud: [String: Set<String>] = [
-        "ICloudMail": ["ICloudCore", "HTMLText"],
+        "ICloudMail": ["ICloudCore", "HTMLText", "Charsets"],
         "ICloudCalendar": ["ICloudCore", "DAVKit", "ContentLineKit", "ICalRecurrence"],
-        "ICloudContacts": ["ICloudCore", "DAVKit", "ContentLineKit"],
-        "AttachmentContent": ["HTMLText"],
+        "ICloudContacts": ["ICloudCore", "DAVKit", "ContentLineKit", "JSONKit"],
+        "AttachmentContent": ["HTMLText", "Charsets"],
     ]
 
     static let mcp: [String: Set<String>] = [
-        "MCPToolKit": ["ICloudCore", "ServerSupport"],
+        "MCPToolKit": ["ICloudCore", "JSONKit", "ServerSupport"],
         "OAuthServer": ["ICloudCore", "ServerSupport"],
-        "MailTools": ["MCPToolKit", "ICloudCore", "ICloudMail", "AttachmentContent"],
-        "CalendarTools": ["MCPToolKit", "ICloudCore", "ICloudCalendar", "AttachmentContent"],
-        "ContactsTools": ["MCPToolKit", "ICloudCore", "ICloudContacts"],
-        "AccountTools": ["MCPToolKit", "ICloudCore", "ICloudMail", "ICloudCalendar", "ICloudContacts"],
+        "MailTools": ["MCPToolKit", "JSONKit", "ICloudCore", "ICloudMail", "AttachmentContent"],
+        "CalendarTools": ["MCPToolKit", "JSONKit", "ICloudCore", "ICloudCalendar", "AttachmentContent"],
+        "ContactsTools": ["MCPToolKit", "JSONKit", "ICloudCore", "ICloudContacts"],
+        "AccountTools": [
+            "MCPToolKit", "JSONKit", "ServerSupport", "ICloudCore", "ICloudMail", "ICloudCalendar",
+            "ICloudContacts",
+        ],
     ]
 
     static let app: [String: Set<String>] = [
         "App": [
-            "ICloudCore", "ServerSupport", "ICloudMail", "MCPToolKit", "OAuthServer",
-            "MailTools", "CalendarTools", "ContactsTools", "AccountTools",
+            "ICloudCore", "DAVKit", "JSONKit", "ServerSupport", "ICloudMail", "ICloudCalendar",
+            "ICloudContacts", "MCPToolKit", "OAuthServer", "MailTools", "CalendarTools", "ContactsTools",
+            "AccountTools",
         ]
     ]
 
     /// Executables for the comparison tests. They are separate products and never in the server image.
     static let testOnly: [String: Set<String>] = [
         "ParityRunner": [
-            "ICloudCore", "DAVKit", "ContentLineKit", "ICalRecurrence", "HTMLText",
+            "ICloudCore", "DAVKit", "ContentLineKit", "ICalRecurrence", "HTMLText", "JSONKit",
             "ICloudMail", "ICloudCalendar", "ICloudContacts", "AttachmentContent",
         ],
         "RecurParity": ["ICalRecurrence"],
@@ -55,16 +61,17 @@ enum Boundaries {
         .merging(app) { a, _ in a }
         .merging(testOnly) { a, _ in a }
 
-    /// The MCP SDK's module. Only the MCP layer (not sign-in) and the HTTP edge may see it.
+    /// The MCP SDK's module. Tools are written against MCPToolKit, so only it and the HTTP edge see it.
     static let mcpSDK = "MCP"
-    static let mayImportMCPSDK: Set<String> = Set(mcp.keys).subtracting(["OAuthServer"]).union(["App"])
+    static let mayImportMCPSDK: Set<String> = ["MCPToolKit", "App"]
 
     /// The HTTP framework's modules start with this. Only `App` may import them.
     static let httpFrameworkPrefix = "Hummingbird"
 
-    /// Targets whose sources may import nothing but Foundation.
+    /// Targets whose sources may import nothing but Foundation, and `Synchronization` from the
+    /// standard library for `Mutex` (a time zone caches its expanded changes behind one).
     static let foundationOnly: Set<String> = ["ICalRecurrence"]
-    static let foundationModules: Set<String> = ["Foundation", "FoundationEssentials"]
+    static let foundationModules: Set<String> = ["Foundation", "FoundationEssentials", "Synchronization"]
 
     /// Targets that may write to stdout, because that is how the Node runner reads them.
     static let mayPrint: Set<String> = ["ParityRunner", "RecurParity"]
@@ -159,7 +166,7 @@ struct SourceFile {
         }
     }
 
-    @Test func onlyTheMCPLayerImportsTheMCPSDK() {
+    @Test func onlyTheToolkitAndTheHTTPEdgeImportTheMCPSDK() {
         for file in files where !Boundaries.mayImportMCPSDK.contains(file.target) {
             #expect(
                 !file.imports.contains(Boundaries.mcpSDK),
@@ -176,6 +183,18 @@ struct SourceFile {
                     "\(file.path) imports \(module); \(file.target) may import Foundation only"
                 )
             }
+        }
+    }
+
+    /// What a caller can do next is worded by the layer that has the tools (`MailAdvice.tools` and
+    /// its siblings), so a module below them works the same under another front end.
+    @Test func modulesBelowTheToolsNameNoTool() {
+        let toolName = /\b(?:mail|calendar|contacts|account)_[a-z]+_[a-z_]+/
+        let below = Set(Boundaries.shared.keys).union(Boundaries.iCloud.keys)
+        for file in files where below.contains(file.target) {
+            #expect(
+                !file.text.contains(toolName),
+                "\(file.path) names an MCP tool; put the wording in the tool target's advice")
         }
     }
 

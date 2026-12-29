@@ -97,6 +97,10 @@ BLACKBOX_SERVER="$BIN/icloud-mcp" npm run blackbox
   replaced (`normalise.ts`), including the `.ics` or `.vcf` sent to iCloud and the audit line.
   After a deliberate change, `npm run blackbox -- -u` stores the TypeScript server's new answers.
   Never use `-u` together with `BLACKBOX_SERVER`.
+- `swift/scripts/blackbox.sh` runs it against the debug build of the Swift server, and so does the
+  Swift workflow. The Swift server has every area. For a server that doesn't, `BLACKBOX_PENDING`
+  names the missing areas or tool-name prefixes (`calendar,account`), whose tests are skipped;
+  switching one on fails the suite until its name is taken out.
 - There is no fake IMAP server, so mail tools and checking a password at sign-in aren't covered.
   Sign-in is tested from the authorization code on, with codes sealed by the test.
 
@@ -107,3 +111,5 @@ BLACKBOX_SERVER="$BIN/icloud-mcp" npm run blackbox
 2. Write a generator in `test/parity/` and list it in `generate.ts`; add cases worth keeping
    forever to `handwritten.ts`.
 3. Run `npm run parity -- --write-corpus` and add a row to the table above.
+4. When the Swift code can answer it, add it to `swift/Sources/ParityRunner/Operations.swift`. An
+   error thrown there comes back as `{"unexpectedError": ...}`, which counts as a difference.

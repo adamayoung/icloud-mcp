@@ -5,9 +5,9 @@ name: Swift
 on:
   push:
     branches: [main]
-    paths: ['swift/**', 'test/fixtures/**', '.github/workflows/swift.yml']
+    paths: ['swift/**', 'test/fixtures/**', 'test/blackbox/**', '.github/workflows/swift.yml']
   pull_request:
-    paths: ['swift/**', 'test/fixtures/**', '.github/workflows/swift.yml']
+    paths: ['swift/**', 'test/fixtures/**', 'test/blackbox/**', '.github/workflows/swift.yml']
 
 permissions:
   contents: read
@@ -34,8 +34,29 @@ jobs:
             swift-6.4.4-${{ runner.os }}-${{ hashFiles('swift/Package.swift', 'swift/Package.resolved') }}-
             swift-6.4.4-${{ runner.os }}-
 
+      # A real IMAP server for the mail tests. Like iCloud it offers no MOVE, so moves take the
+      # copy-then-remove path. It listens on 127.0.0.1 only and holds no real mail.
+      - name: Start Dovecot for the mail tests
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends dovecot-imapd
+          swift/scripts/mail-test-server.sh start >> "$GITHUB_ENV"
+
+      # The attachment tests run the real pdftotext, from the same Ubuntu release as the image.
+      - name: Install pdftotext
+        run: apt-get update && apt-get install -y --no-install-recommends poppler-utils
+
       - name: Lint, build with warnings as errors, test
         run: swift/scripts/check.sh
+
+      # Here and not in a job of its own, because the debug build needs this image's Swift libraries.
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - name: Black-box tests against the Swift server
+        run: |
+          npm ci
+          swift/scripts/blackbox.sh
 
       - name: Build the release binary for the image
         run: swift/scripts/build-release.sh
@@ -81,6 +102,7 @@ jobs:
               echo "$body" | grep -q '"status":"ok"'
               echo "$body" | grep -q "\"commit\":\"$GITHUB_SHA\""
               test "$(docker exec server id -u)" != 0
+              docker exec -i server pdftotext - - < test/fixtures/attachment/one-page.pdf | grep -q 'Invoice 42'
               docker stop -t 10 server
               exit 0
             fi
